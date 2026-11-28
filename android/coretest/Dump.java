@@ -117,11 +117,43 @@ public class Dump {
                     out.println("bad");
                 }
             }
+            Object[][] bads2 = {{"rtpPt", 95L}, {"rtpPt", Boolean.TRUE}, {"hop", 20500L}, {"hop", 40000L}, {"encPad", "50-1-2.1-0-1"},
+                    {"encPad", "100-1-2;id"}, {"xpad", "1-2-3"}, {"ssrcC", "zz000000"}};
+            for (Object[] kb : bads2) {
+                Map<String, Object> dd = new java.util.LinkedHashMap<String, Object>(d);
+                dd.put((String) kb[0], kb[1]);
+                try {
+                    Dialect.check(dd, true);
+                    out.println("accepted");
+                } catch (IllegalArgumentException e) {
+                    out.println("bad");
+                }
+            }
+            Map<String, Object> old26 = new java.util.LinkedHashMap<String, Object>();
+            for (String k : new String[]{"path", "query", "host", "ua", "server", "ctype", "padMin", "padMax"}) {
+                old26.put(k, d.get(k));
+            }
+            out.println(Json.canonical(Dialect.check(old26)));
+            try {
+                Dialect.check(old26, true);
+                out.println("accepted");
+            } catch (IllegalArgumentException e) {
+                out.println("bad");
+            }
+            out.println(Dialect.hopRange(d));
+            out.println(Json.canonical(Dialect.udpMask(d, pw, false, "")));
+            out.println(Json.canonical(Dialect.udpMask(d, pw, true, "203.0.113.10")));
+            out.println(Json.canonical(Dialect.udpMask(d, pw, true, "vpn.example.org")));
+            out.println(Json.canonical(Dialect.xhttpServer(d)));
+            out.println(Json.canonical(Dialect.xhttpExtra(d)));
             out.println(Json.canonical(Vps.protoServerConfig(d, uid, pw)));
             out.print(Vps.protoScript(d, uid, pw));
+            out.print(Vps.protoScript(d, uid, pw, "vpc0"));
             Map<String, Object> badHost = new java.util.LinkedHashMap<String, Object>(d);
             badHost.put("host", "x;y");
-            Object[][] args = {{d, "x;reboot", pw}, {d, uid, "$(reboot)aaaaaaaaaaaa"}, {badHost, uid, pw}};
+            Map<String, Object> badHop = new java.util.LinkedHashMap<String, Object>(d);
+            badHop.put("hop", 20001L);
+            Object[][] args = {{d, "x;reboot", pw}, {d, uid, "$(reboot)aaaaaaaaaaaa"}, {badHost, uid, pw}, {badHop, uid, pw}, {old26, uid, pw}};
             for (Object[] pa : args) {
                 try {
                     @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) pa[0];
@@ -131,22 +163,48 @@ public class Dump {
                     out.println("bad");
                 }
             }
-            for (String rr : new String[]{"80|26.11.9|" + enc, "80|26.11.9", "22|26.11.9|" + enc, "8080|x|" + enc, "8080|26.11.9|" + enc + ";id"}) {
+            try {
+                Vps.protoScript(d, uid, pw, "eth0;id");
+                out.println("accepted");
+            } catch (Vps.VpsError e) {
+                out.println("bad");
+            }
+            enc = "mlkem768x25519plus.random.0rtt.100-111-1111.75-0-111.50-0-3333.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf";
+            Vps.ProtoResult res = null;
+            for (String rr : new String[]{"80|26.11.9|" + enc, "80|26.11.9", "22|26.11.9|" + enc, "8080|x|" + enc, "8080|26.11.9|" + enc + ";id",
+                    "8080|8880|3478|21000|26.11.9|" + enc, "8080|8880|3478|0|26.11.9|" + enc, "80|80|3478|0|26.11.9|" + enc,
+                    "80|8080|53|0|26.11.9|" + enc, "80|8080|3478|20500|26.11.9|" + enc, "80|8080|3478|0|26.11.9|" + enc + " x"}) {
                 try {
-                    Object[] x = Vps.parseProtoResult(rr);
-                    out.println(x[0] + " " + x[1] + " " + x[2]);
+                    Vps.ProtoResult x = Vps.parseProtoResult(rr);
+                    out.println(x.tcp + " " + x.http + " " + x.udp + " " + x.hop + " " + x.ver + " " + x.enc);
+                    if (x.hop == 21000) {
+                        res = x;
+                    }
                 } catch (Vps.VpsError e) {
                     out.println("bad");
                 }
             }
-            String link = Vps.makeProtoLink("203.0.113.10", 8080, uid, enc, d, pw, "Germany · Свой протокол");
-            out.println(link);
-            Server srv = Links.parseLink(link);
-            out.println(Json.canonical(srv.outbound));
-            out.println((Dialect.isVproto(srv) ? "True" : "False") + " " + (srv.insecure ? "True" : "False"));
-            for (String ver : new String[]{"26.9.30", "26.11.9"}) {
-                out.println(Json.canonical(XrayConfig.proxyOutbounds(srv, "proxy", false, ver)));
+            for (String host : new String[]{"203.0.113.10", "vpn.example.org", "2001:db8::1"}) {
+                for (String[] kl : Vps.makeProtoLinks(host, res, uid, d, pw, "Germany · Свой протокол")) {
+                    out.println(kl[0] + " " + kl[1]);
+                    Server srv = Links.parseLink(kl[1]);
+                    out.println(Json.canonical(srv.outbound));
+                    out.println(Dialect.kind(srv) + " " + (Dialect.isVproto(srv) ? "True" : "False") + " " + (srv.insecure ? "True" : "False"));
+                    for (String ver : new String[]{"26.9.30", "26.11.9"}) {
+                        out.println(Json.canonical(XrayConfig.proxyOutbounds(srv, "proxy", false, ver)));
+                    }
+                }
             }
+            out.println(Vps.makeProtoUdpLink("203.0.113.10", 3478, uid, enc, d, pw, "X", 0));
+            for (String other : new String[]{
+                    "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:443?type=xhttp&security=reality&pbk=abc&sni=a.ru&path=%2Fx#R",
+                    "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=kcp#K",
+                    "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=xhttp&security=none&encryption=" + enc + "&mode=packet-up#H"}) {
+                out.println("'" + Dialect.kind(Links.parseLink(other)) + "'");
+            }
+            String link = Vps.makeProtoLink("203.0.113.10", 8080, uid, enc, old26, pw, "Germany · 1.26");
+            out.println(link);
+            out.println(Dialect.kind(Links.parseLink(link)));
         }
         if (mode.equals("vpsxdns")) {
             String uid = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", pw = "kAbcdefghijklmnopqrstuvwx_-1";

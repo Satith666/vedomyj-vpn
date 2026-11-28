@@ -702,8 +702,10 @@ def check_xdns(paths: xray.Paths) -> None:
 
 
 def check_proto(paths: xray.Paths) -> None:
-    """1.26: свой протокол VEDOMYJ на этом компьютере по-настоящему: ключ VLESS от ядра, служба и клиент по ссылке
-    программы (sudoku «текст» + HTTP-приветствие) на одной машине."""
+    """Свой протокол VEDOMYJ 2 на этом компьютере по-настоящему: ключ VLESS от ядра (вид «полностью случайный»
+    и свой паддинг, как делает скрипт сервера), служба с тремя входами и клиенты по ссылкам программы —
+    TCP (sudoku «текст» + HTTP-приветствие), HTTP (XHTTP) и UDP (mKCP под видом RTP) на одной машине."""
+    import re as _re
     from pult import dialect, vps
     ver = xray.xray_version(paths, paths.xray) or ""
     if xray._ver(ver) < dialect.PROTO_MIN:
@@ -711,7 +713,6 @@ def check_proto(paths: xray.Paths) -> None:
         return
     out = subprocess.run([paths.xray, "vlessenc"], capture_output=True, text=True, timeout=30,
                          creationflags=xray.NO_WINDOW).stdout
-    import re as _re
     encs = _re.findall(r'"encryption": *"([^"]+)"', out)
     decs = _re.findall(r'"decryption": *"([^"]+)"', out)
     i = next((k for k, e in enumerate(encs) if len(e) < 300), -1)
@@ -719,33 +720,46 @@ def check_proto(paths: xray.Paths) -> None:
         add("error", T("Свой протокол: ядро не создало ключ шифрования VLESS", "Own protocol: the core did not make a VLESS key"), out[-200:])
         return
     uid, pw, dial = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", vps.xdns_password(), dialect.make()
-    sport, cport = netutil.find_free_ports(2, start=24400)
-    scfg = vps.proto_server_config(dial, uid, pw, decryption=decs[i], port=sport, listen="127.0.0.1")
-    srv = links.parse_link(vps.make_proto_link("127.0.0.1", sport, uid, encs[i], dial, pw, "CI"))
-    ccfg = {"log": {"loglevel": "warning"},
-            "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": cport, "protocol": "http", "settings": {}}],
-            "outbounds": xray.proxy_outbounds(srv, "proxy", False, ver) + [{"tag": "direct", "protocol": "freedom"}],
-            "routing": {"rules": [{"type": "field", "inboundTag": ["in"], "outboundTag": "proxy"}]}}
+    rx = _re.compile(r"^mlkem768x25519plus\.native\.([a-z0-9]+)\.([A-Za-z0-9_-]+)$")  # как sed в скрипте сервера
+
+    def rnd(key: str) -> str:
+        return rx.sub(lambda m: f"mlkem768x25519plus.random.{m.group(1)}.{dial['encPad']}.{m.group(2)}", key)
+    enc, dec = rnd(encs[i]), rnd(decs[i])
+    p1, p2, pu, c1, c2, c3 = netutil.find_free_ports(6, start=24400)
+    scfg = vps.proto_server_config(dial, uid, pw, decryption=dec, ports=(p1, p2, pu), listen="127.0.0.1")
+    made = vps.make_proto_links("127.0.0.1", {"tcp": p1, "http": p2, "udp": pu, "hop": 0, "enc": enc}, uid, dial, pw, "CI")
+    cports = dict(zip(("tcp", "http", "udp"), (c1, c2, c3)))
+    obs, ins, rules = [], [], []
+    for kind, link in made:
+        srv = links.parse_link(link)
+        obs += xray.proxy_outbounds(srv, f"proxy-{kind}", False, ver)
+        ins.append({"tag": f"in-{kind}", "listen": "127.0.0.1", "port": cports[kind], "protocol": "http", "settings": {}})
+        rules.append({"type": "field", "inboundTag": [f"in-{kind}"], "outboundTag": f"proxy-{kind}"})
+    ccfg = {"log": {"loglevel": "warning"}, "inbounds": ins, "outbounds": obs + [{"tag": "direct", "protocol": "freedom"}],
+            "routing": {"rules": rules}}
     procs = []
     try:
-        for name, cfg, wait in (("server", scfg, [sport]), ("client", ccfg, [cport])):
+        for name, cfg, wait in (("server", scfg, [p1, p2]), ("client", ccfg, [c1, c2, c3])):
             p = xray.XrayProcess(paths)
             p.start(cfg, os.path.join(paths.data_dir, f"field-check-proto-{name}.json"), wait_for=wait)
             procs.append(p)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{cport}",
-                                                                          "https": f"http://127.0.0.1:{cport}"}))
-        code, t0 = 0, time.time()
-        for _ in range(2):
-            try:
-                with opener.open("https://www.gstatic.com/generate_204", timeout=30) as r:
-                    code = r.status
-                break
-            except OSError as exc:
-                code = str(exc)[:120]
-        tail = "" if code == 204 else " | " + " / ".join(
-            f"{n}: " + " ; ".join(list(p.lines)[-3:])[-300:] for n, p in zip(("server", "client"), procs))
-        add("ok" if code == 204 else "error", T("Свой протокол на этом компьютере: сайт открывается",
-                                                "Own protocol on this computer: a site opens"), f"{code}, {time.time() - t0:.1f} s{tail}")
+        for kind, label in (("tcp", "TCP"), ("http", "HTTP"), ("udp", "UDP")):
+            cport = cports[kind]
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{cport}",
+                                                                              "https": f"http://127.0.0.1:{cport}"}))
+            code, t0 = 0, time.time()
+            for _ in range(2):
+                try:
+                    with opener.open("https://www.gstatic.com/generate_204", timeout=30) as r:
+                        code = r.status
+                    break
+                except OSError as exc:
+                    code = str(exc)[:120]
+            tail = "" if code == 204 else " | " + " / ".join(
+                f"{n}: " + " ; ".join(list(p.lines)[-3:])[-300:] for n, p in zip(("server", "client"), procs))
+            add("ok" if code == 204 else "error", T(f"Свой протокол ({label}) на этом компьютере: сайт открывается",
+                                                    f"Own protocol ({label}) on this computer: a site opens"),
+                f"{code}, {time.time() - t0:.1f} s{tail}")
     except xray.XrayError as exc:
         add("error", T("Свой протокол: ядро не запустилось", "Own protocol: the core did not start"), str(exc))
     finally:

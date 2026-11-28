@@ -446,7 +446,7 @@ def proto_check() -> None:
        "Шифрование: вид «полностью случайный» и свой паддинг длин", r["enc"][:60] + "…")
     conf = sh("cat /usr/local/etc/xray-proto/config.json").stdout
     perm = sh("stat -c '%a %U' /usr/local/etc/xray-proto/config.json").stdout.strip()
-    ok("__" not in conf and r["enc"].split(".")[-1] not in conf and conf.count('"decryption":"mlkem768x25519plus.random.') == 3
+    ok(not any(m in conf for m in ("__PORT__", "__PORT2__", "__UPORT__", "__DEC__")) and r["enc"].split(".")[-1] not in conf and conf.count('"decryption":"mlkem768x25519plus.random.') == 3
        and perm == "640 root", "Ключ шифрования — на сервере, у всех трёх входов; настройки закрыты от чужих глаз", perm)
     hop_rule = f"-i vpc0 -p udp --dport {r['hop']}:{r['hop'] + 999} -j REDIRECT --to-ports {r['udp']}"
     ok(sh(f"iptables -t nat -C PREROUTING {hop_rule}").returncode == 0, "Прыжки: блок портов перенаправлен на порт UDP")
@@ -532,14 +532,14 @@ def proto_check() -> None:
         hits = next((int(ln.split()[0]) for ln in nat.splitlines()
                      if f"dpts:{r['hop']}:{r['hop'] + 999}" in ln and "redir ports" in ln), 0)
         ok(hits > 0, "UDP: пакеты идут на порты из блока прыжков (сервер перенаправляет их)", f"пакетов через прыжки: {hits}")
-        try:
-            ct = open("/proc/net/nf_conntrack").read()
-            ports = {ln.split("dport=")[1].split()[0] for ln in ct.splitlines()
-                     if " udp " in ln and f"src={NS_IP} dst={HOST_IP}" in ln and "dport=" in ln}
-            used = sorted(int(p) for p in ports if r["hop"] <= int(p) <= r["hop"] + 999)
-            print(f"[INFO] UDP: разных портов из блока прыжков за проверку — {len(used)}", flush=True)
-        except OSError:
-            print("[INFO] UDP: таблица соединений ядра недоступна — сколько портов использовано, не видно", flush=True)
+        # счётчик правила nat считает только первые пакеты новых потоков: столько соединений ушло на порты прыжков
+        sh("command -v conntrack >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq conntrack >/dev/null 2>&1")
+        ct = sh(f"conntrack -L -p udp -s {NS_IP} 2>/dev/null").stdout
+        ports = {ln.split("dport=")[1].split()[0] for ln in ct.splitlines() if f"dst={HOST_IP}" in ln and "dport=" in ln}
+        used = sorted(int(p) for p in ports if p.isdigit() and r["hop"] <= int(p) <= r["hop"] + 999)
+        print(f"[INFO] UDP: разных портов из блока прыжков сейчас в таблице соединений — {len(used)}"
+              + (f" (например {', '.join(map(str, used[:6]))})" if used else "") if ct else
+              "[INFO] UDP: таблица соединений ядра недоступна — сколько портов использовано, не видно", flush=True)
 
         # 3. блокировка как у ТСПУ: любое соединение TCP к серверу замирает после 25 пакетов (в обе стороны)
         sh(f"ip netns exec {NS} sysctl -qw net.netfilter.nf_conntrack_acct=1")

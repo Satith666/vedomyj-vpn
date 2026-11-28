@@ -842,7 +842,7 @@
         ${h.awg ? `<button class="btn wide" data-act="vps-awgdev" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("plus")}${esc(t("vps_awg_dev_btn"))}</button>`
           : `<button class="btn wide" data-act="vps-awg" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("shield")}${esc(t("vps_awg_btn"))}</button>`}
         ${S.settings.exp_proto && !h.bridge_of ? `<button class="btn wide" data-act="vps-proto" data-id="${esc(h.id)}" data-again="${h.proto ? 1 : ""}" ${busy ? "disabled" : ""}>${icon(h.proto ? "refresh" : "shield")}${esc(t(h.proto ? "vps_proto_again" : "vps_proto_btn"))}</button>` : ""}
-        ${h.proto && S.settings.exp_proto ? `<p class="hint">${esc(t("vps_proto_have", { p: h.proto }))}</p>` : ""}
+        ${h.proto && S.settings.exp_proto ? `<p class="hint">${esc(protoHave(h))}</p>` : ""}
         ${S.settings.exp_xdns && !h.bridge_of ? `<button class="btn wide" data-act="vps-xdns" data-id="${esc(h.id)}" data-host="${esc(h.host)}" data-d="${esc(h.xdns || "")}" ${busy ? "disabled" : ""}>${icon("globe")}${esc(t("vps_xdns_btn"))}</button>` : ""}
         ${h.xdns && S.settings.exp_xdns ? `<p class="hint">${esc(t("vps_xdns_have", { d: h.xdns }))}</p>` : ""}
         ${(h.awg_devices || []).map((d) => `<button class="row" data-act="awgdev-open" data-id="${esc(d.id)}" data-n="${esc(d.name)}">${icon("qr")}<span class="main"><span class="title"><span>${esc(d.name)}</span></span>
@@ -2136,3 +2136,12 @@
   poll();
   setInterval(poll, 1000);
 })();
+
+// Свой протокол у своего сервера: «TCP 8080, HTTP 8880, UDP 3478 (прыжки 21000–21999)» — как на ПК
+function protoHave(h) {
+  const pp = h.proto_ports || {};
+  let s = "TCP " + h.proto;
+  if (pp.http) s += ", HTTP " + pp.http;
+  if (pp.udp) s += ", UDP " + pp.udp + (pp.hop ? " " + t("vps_proto_hop", { a: pp.hop, b: pp.hop + 999 }) : "");
+  return t("vps_proto_have", { p: s });
+}

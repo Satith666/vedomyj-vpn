@@ -78,8 +78,10 @@ public final class Vps {
                     "Xray on the server did not create the tunnel encryption key");
             case "proto_xray": return Text.t("на сервере старое ядро Xray, а обновить его не вышло — у сервера нет доступа к GitHub",
                     "the server has an old Xray core and it could not be updated — the server has no access to GitHub");
-            case "proto_port": return Text.t("на сервере заняты все обычные порты HTTP (80, 8080, 8880, 2052, 2082, 2086, 2095)",
-                    "all usual HTTP ports on the server are busy (80, 8080, 8880, 2052, 2082, 2086, 2095)");
+            case "proto_port": return Text.t("на сервере заняты обычные порты HTTP (80, 8080, 8880, 2052, 2082, 2086, 2095) — нужно два свободных",
+                    "the usual HTTP ports on the server are busy (80, 8080, 8880, 2052, 2082, 2086, 2095) — two free ones are needed");
+            case "proto_uport": return Text.t("на сервере заняты порты UDP для видеозвонков (3478–3481, 5349, 19302–19304)",
+                    "the UDP ports for video calls on the server are busy (3478–3481, 5349, 19302–19304)");
             case "proto_keys": return Text.t("Xray на сервере не создал ключ шифрования протокола",
                     "Xray on the server did not create the protocol encryption key");
             case "proto_config": return Text.t("Xray не принял настройки своего протокола", "Xray did not accept the own protocol settings");
@@ -930,21 +932,29 @@ public final class Vps {
                 + "#" + Text.quote(name);
     }
 
-    // ---------- Свой протокол VEDOMYJ (1.26, эксперимент) — как proto_* в pult/vps.py ----------
+    // ---------- Свой протокол VEDOMYJ — как proto_* в pult/vps.py (1.28: три варианта — TCP, HTTP, UDP + прыжки) ----------
 
-    /** Настройки службы своего протокола; в скрипте порт и ключ — метки "__PORT__" и __DEC__ (выбирает сервер). */
+    /** Настройки службы своего протокола; в скрипте порты и ключ — метки "__PORT__", "__PORT2__", "__UPORT__"
+     * и __DEC__ (выбирает сервер). */
     public static java.util.Map<String, Object> protoServerConfig(java.util.Map<String, Object> dial, String uuid, String password) {
+        java.util.Map<String, Object> client = Json.obj("clients", Json.arr(Json.obj("id", uuid)), "decryption", "__DEC__");
         return Json.obj(
                 "log", Json.obj("loglevel", "warning"),
-                "inbounds", Json.arr(Json.obj("tag", "vproto", "listen", "0.0.0.0", "port", "__PORT__", "protocol", "vless",
-                        "settings", Json.obj("clients", Json.arr(Json.obj("id", uuid)), "decryption", "__DEC__"),
-                        "streamSettings", Json.obj("network", "raw", "finalmask", Dialect.mask(dial, password)))),
+                "inbounds", Json.arr(
+                        Json.obj("tag", "vproto", "listen", "0.0.0.0", "port", "__PORT__", "protocol", "vless", "settings", client,
+                                "streamSettings", Json.obj("network", "raw", "finalmask", Dialect.mask(dial, password))),
+                        Json.obj("tag", "vproto-http", "listen", "0.0.0.0", "port", "__PORT2__", "protocol", "vless", "settings", client,
+                                "streamSettings", Json.obj("network", "xhttp", "xhttpSettings", Dialect.xhttpServer(dial))),
+                        Json.obj("tag", "vproto-udp", "listen", "0.0.0.0", "port", "__UPORT__", "protocol", "vless", "settings", client,
+                                "streamSettings", Json.obj("network", "kcp", "kcpSettings", Dialect.kcpServer(),
+                                        "finalmask", Dialect.udpMask(dial, password, false, "")))),
                 "outbounds", Json.arr(Json.obj("tag", "direct", "protocol", "freedom"), Json.obj("tag", "block", "protocol", "blackhole")),
                 "routing", Json.obj("rules", Json.arr(Json.obj("type", "field", "ip", Json.arr("geoip:private"), "outboundTag", "block"))));
     }
 
     static final String PROTO_SCRIPT = "#!/bin/bash\n"
             + "# VEDOMYJ VPN: own protocol (VLESS Encryption + per-server dialect) as a separate small Xray service.\n"
+            + "# Three entrances with one key: TCP, HTTP (XHTTP, many short requests), UDP (mKCP like a video call) + port hopping.\n"
             + "say()  { echo \"PULT_STEP:$1\"; }\n"
             + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
             + "[ \"$(id -u)\" = \"0\" ] || fail root\n"
@@ -963,11 +973,35 @@ public final class Vps {
             + "  newer \"$HAVE\" || fail proto_xray\n"
             + "fi\n"
             + "systemctl stop vedomyj-proto >/dev/null 2>&1 || true\n"
-            + "PORT=\"\"\n"
+            + "tcp_busy() { ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE \":$1\\$\"; }\n"
+            + "udp_busy() { ss -Hlun 2>/dev/null | awk '{print $4}' | grep -qE \":$1\\$\"; }\n"
+            + "P1=\"\"; P2=\"\"\n"
             + "for p in __PORTS__; do\n"
-            + "  ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE \":$p\\$\" || { PORT=$p; break; }\n"
+            + "  tcp_busy $p && continue\n"
+            + "  if [ -z \"$P1\" ]; then P1=$p; elif [ -z \"$P2\" ]; then P2=$p; break; fi\n"
             + "done\n"
-            + "[ -n \"$PORT\" ] || fail proto_port\n"
+            + "[ -n \"$P2\" ] || fail proto_port\n"
+            + "U=\"\"\n"
+            + "for p in __UPORTS__; do udp_busy $p || { U=$p; break; }; done\n"
+            + "[ -n \"$U\" ] || fail proto_uport\n"
+            + "# port hopping: a block of __HOPSIZE__ UDP ports redirected to $U; a block with someone's UDP service is skipped\n"
+            + "if ! command -v iptables >/dev/null 2>&1; then\n"
+            + "  if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq iptables >/dev/null 2>&1\n"
+            + "  elif command -v dnf >/dev/null 2>&1; then dnf install -y -q iptables >/dev/null 2>&1\n"
+            + "  elif command -v yum >/dev/null 2>&1; then yum install -y -q iptables >/dev/null 2>&1; fi\n"
+            + "fi\n"
+            + "HOP=0\n"
+            + "if command -v iptables >/dev/null 2>&1; then\n"
+            + "  USED=$(ss -Hlun 2>/dev/null | awk '{print $4}' | sed 's/.*://')\n"
+            + "  h=__HOP__; n=0\n"
+            + "  while [ $n -lt __HOPBLOCKS__ ]; do\n"
+            + "    e=$((h + __HOPSIZE__ - 1)); clash=0\n"
+            + "    for q in $USED; do case \"$q\" in ''|*[!0-9]*) ;; *) [ \"$q\" -ge \"$h\" ] && [ \"$q\" -le \"$e\" ] && clash=1 ;; esac; done\n"
+            + "    [ $clash = 0 ] && { HOP=$h; break; }\n"
+            + "    h=$((h + __HOPSIZE__)); [ $h -ge $((__HOPFIRST__ + __HOPBLOCKS__ * __HOPSIZE__)) ] && h=__HOPFIRST__\n"
+            + "    n=$((n+1))\n"
+            + "  done\n"
+            + "fi\n"
             + "G=nogroup; getent group nogroup >/dev/null 2>&1 || G=nobody\n"
             + "# VLESS Encryption key (X25519 authentication, the short one): the private part stays here\n"
             + "VE=$($X vlessenc 2>/dev/null)\n"
@@ -981,13 +1015,40 @@ public final class Vps {
             + "RX='^mlkem768x25519plus\\.[A-Za-z0-9_.-]{20,300}$'\n"
             + "printf '%s' \"$ENC\" | grep -qE \"$RX\" || fail proto_keys\n"
             + "printf '%s' \"$DEC\" | grep -qE \"$RX\" || fail proto_keys\n"
+            + "# fully random look + own padding of lengths and pauses (if the key has the expected shape; otherwise as is)\n"
+            + "RND='s/^mlkem768x25519plus\\.native\\.([a-z0-9]+)\\.([A-Za-z0-9_-]+)$/mlkem768x25519plus.random.\\1.__PAD__.\\2/'\n"
+            + "OK2='^mlkem768x25519plus\\.random\\.[a-z0-9]+\\.__PADRX__\\.[A-Za-z0-9_-]{20,}$'\n"
+            + "E2=$(printf '%s' \"$ENC\" | sed -E \"$RND\"); D2=$(printf '%s' \"$DEC\" | sed -E \"$RND\")\n"
+            + "if printf '%s' \"$E2\" | grep -qE \"$OK2\" && printf '%s' \"$D2\" | grep -qE \"$OK2\"; then ENC=$E2; DEC=$D2; fi\n"
             + "mkdir -p /usr/local/etc/xray-proto\n"
             + "cat > /usr/local/etc/xray-proto/config.json <<'JSON'\n"
             + "__CONFIG__\n"
             + "JSON\n"
-            + "sed -i \"s|__DEC__|$DEC|; s|\\\"__PORT__\\\"|$PORT|\" /usr/local/etc/xray-proto/config.json\n"
+            + "sed -i \"s|__DEC__|$DEC|g; s|\\\"__PORT__\\\"|$P1|; s|\\\"__PORT2__\\\"|$P2|; s|\\\"__UPORT__\\\"|$U|\" /usr/local/etc/xray-proto/config.json\n"
             + "chown root:$G /usr/local/etc/xray-proto/config.json; chmod 640 /usr/local/etc/xray-proto/config.json\n"
             + "XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c /usr/local/etc/xray-proto/config.json >/tmp/pult-proto-test.log 2>&1 || fail proto_config\n"
+            + "NATPRE=\"\"; NATPOST=\"\"\n"
+            + "if [ \"$HOP\" != 0 ]; then\n"
+            + "  cat > /usr/local/sbin/vedomyj-proto-nat <<'NAT'\n"
+            + "#!/bin/sh\n"
+            + "# VEDOMYJ VPN: UDP @HOP@-@HOPEND@ -> @U@ (port hopping of the own protocol), only on the interface with the default route.\n"
+            + "IF=__IFACE__\n"
+            + "[ -n \"$IF\" ] || IF=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i==\"dev\"){print $(i+1); exit}}')\n"
+            + "[ -n \"$IF\" ] || exit 0\n"
+            + "R=\"-i $IF -p udp --dport @HOP@:@HOPEND@ -j REDIRECT --to-ports @U@\"\n"
+            + "case \"$1\" in\n"
+            + "  add) iptables -t nat -C PREROUTING $R 2>/dev/null || iptables -t nat -I PREROUTING $R\n"
+            + "       if command -v ip6tables >/dev/null 2>&1; then ip6tables -t nat -C PREROUTING $R 2>/dev/null || ip6tables -t nat -I PREROUTING $R 2>/dev/null; fi ;;\n"
+            + "  del) while iptables -t nat -D PREROUTING $R 2>/dev/null; do :; done\n"
+            + "       if command -v ip6tables >/dev/null 2>&1; then while ip6tables -t nat -D PREROUTING $R 2>/dev/null; do :; done; fi ;;\n"
+            + "esac\n"
+            + "exit 0\n"
+            + "NAT\n"
+            + "  sed -i \"s|@HOP@|$HOP|g; s|@HOPEND@|$((HOP + __HOPSIZE__ - 1))|g; s|@U@|$U|g\" /usr/local/sbin/vedomyj-proto-nat\n"
+            + "  chmod 755 /usr/local/sbin/vedomyj-proto-nat\n"
+            + "  NATPRE=\"ExecStartPre=+/usr/local/sbin/vedomyj-proto-nat add\"\n"
+            + "  NATPOST=\"ExecStopPost=+/usr/local/sbin/vedomyj-proto-nat del\"\n"
+            + "fi\n"
             + "cat > /etc/systemd/system/vedomyj-proto.service <<UNIT\n"
             + "[Unit]\n"
             + "Description=VEDOMYJ VPN own protocol (Xray)\n"
@@ -1000,7 +1061,9 @@ public final class Vps {
             + "Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray\n"
             + "AmbientCapabilities=CAP_NET_BIND_SERVICE\n"
             + "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n"
+            + "$NATPRE\n"
             + "ExecStart=$X run -c /usr/local/etc/xray-proto/config.json\n"
+            + "$NATPOST\n"
             + "Restart=on-failure\n"
             + "RestartSec=3\n"
             + "NoNewPrivileges=yes\n"
@@ -1010,69 +1073,177 @@ public final class Vps {
             + "WantedBy=multi-user.target\n"
             + "UNIT\n"
             + "if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then\n"
-            + "  ufw allow $PORT/tcp >/dev/null 2>&1\n"
+            + "  ufw allow $P1/tcp >/dev/null 2>&1; ufw allow $P2/tcp >/dev/null 2>&1; ufw allow $U/udp >/dev/null 2>&1\n"
+            + "  [ \"$HOP\" != 0 ] && ufw allow $HOP:$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1\n"
             + "fi\n"
             + "if command -v firewall-cmd >/dev/null 2>&1; then\n"
-            + "  firewall-cmd --permanent --add-port=$PORT/tcp >/dev/null 2>&1; firewall-cmd --reload >/dev/null 2>&1 || true\n"
+            + "  firewall-cmd --permanent --add-port=$P1/tcp --add-port=$P2/tcp --add-port=$U/udp >/dev/null 2>&1\n"
+            + "  [ \"$HOP\" != 0 ] && firewall-cmd --permanent --add-port=$HOP-$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1\n"
+            + "  firewall-cmd --reload >/dev/null 2>&1 || true\n"
             + "fi\n"
             + "systemctl daemon-reload\n"
             + "systemctl enable vedomyj-proto >/dev/null 2>&1 || true\n"
             + "systemctl restart vedomyj-proto >/dev/null 2>&1\n"
             + "sleep 2\n"
             + "systemctl is-active --quiet vedomyj-proto || fail proto_service\n"
-            + "echo \"PULT_RESULT:$PORT|$HAVE|$ENC\"\n";
+            + "echo \"PULT_RESULT:$P1|$P2|$U|$HOP|$HAVE|$ENC\"\n";
 
     public static String protoScript(java.util.Map<String, Object> dial, String uuid, String password) throws VpsError {
+        return protoScript(dial, uuid, password, "");
+    }
+
+    /** iface — только для проверок (сетевое пространство); на сервере — интерфейс маршрута по умолчанию. */
+    public static String protoScript(java.util.Map<String, Object> dial, String uuid, String password, String iface) throws VpsError {
         java.util.Map<String, Object> d;
         try {
-            d = Dialect.check(dial);
+            d = Dialect.check(dial, true);
         } catch (IllegalArgumentException e) {
             throw new VpsError(Text.t("неверные параметры своего протокола", "wrong own protocol parameters"));
         }
-        if (uuid == null || !uuid.matches(RX_UUID) || password == null || !password.matches(RX_SECRET)) {
+        if (uuid == null || !uuid.matches(RX_UUID) || password == null || !password.matches(RX_SECRET)
+                || (iface != null && !iface.isEmpty() && !iface.matches(RX_IFACE))) {
             throw new VpsError(Text.t("неверные параметры своего протокола", "wrong own protocol parameters"));
         }
-        StringBuilder ports = new StringBuilder();
-        for (int p : Dialect.PORTS) {
-            ports.append(ports.length() == 0 ? "" : " ").append(p);
-        }
+        String pad = (String) d.get("encPad");
         return PROTO_SCRIPT.replace("__CONFIG__", Json.write(protoServerConfig(d, uuid, password)))
                 .replace("__MIN__", Dialect.PROTO_MIN[0] + "." + Dialect.PROTO_MIN[1] + "." + Dialect.PROTO_MIN[2])
-                .replace("__PORTS__", ports.toString());
+                .replace("__PORTS__", join(Dialect.PORTS)).replace("__UPORTS__", join(Dialect.UPORTS))
+                .replace("__HOPFIRST__", String.valueOf(Dialect.HOP_FIRST)).replace("__HOPBLOCKS__", String.valueOf(Dialect.HOP_BLOCKS))
+                .replace("__HOPSIZE__", String.valueOf(Dialect.HOP_SIZE)).replace("__HOP__", String.valueOf(d.get("hop")))
+                .replace("__PADRX__", pad.replace(".", "\\.")).replace("__PAD__", pad)
+                .replace("__IFACE__", iface == null ? "" : iface);
     }
 
-    /** Ответ скрипта «порт|версия Xray|открытая часть ключа VLESS Encryption» → {порт, версия, ключ}. */
-    public static Object[] parseProtoResult(String result) throws VpsError {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{2,5})\\|([0-9][0-9.]{2,20})\\|(" + RX_VLESSENC + ")")
-                .matcher(result == null ? "" : result.trim());
-        boolean known = false;
-        if (m.matches()) {
-            for (int p : Dialect.PORTS) {
-                known |= p == Integer.parseInt(m.group(1));
+    private static String join(int[] ports) {
+        StringBuilder b = new StringBuilder();
+        for (int p : ports) {
+            b.append(b.length() == 0 ? "" : " ").append(p);
+        }
+        return b.toString();
+    }
+
+    private static boolean in(int[] ports, int p) {
+        for (int x : ports) {
+            if (x == p) {
+                return true;
             }
         }
-        if (!known) {
-            throw new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
-        }
-        return new Object[]{Integer.parseInt(m.group(1)), m.group(2), m.group(3)};
+        return false;
     }
 
-    /** Ссылка на свой протокол: VLESS с шифрованием поверх голого TCP, диалект — в маскировке fm. */
+    /** Ответ скрипта своего протокола: порты трёх вариантов, начало прыжков (0 — без них), версия Xray, ключ. */
+    public static final class ProtoResult {
+        public final int tcp, http, udp, hop;
+        public final String ver, enc;
+
+        ProtoResult(int tcp, int http, int udp, int hop, String ver, String enc) {
+            this.tcp = tcp;
+            this.http = http;
+            this.udp = udp;
+            this.hop = hop;
+            this.ver = ver;
+            this.enc = enc;
+        }
+    }
+
+    /** «TCP|HTTP|UDP|прыжки|версия|ключ»; ответ 1.26 («порт|версия|ключ») — только вариант TCP. */
+    public static ProtoResult parseProtoResult(String result) throws VpsError {
+        String r = result == null ? "" : result.trim();
+        VpsError bad = new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(\\d{2,5})\\|(\\d{2,5})\\|(\\d{2,5})\\|(\\d{1,5})\\|([0-9][0-9.]{2,20})\\|(" + RX_VLESSENC + ")").matcher(r);
+        if (m.matches()) {
+            int p1 = Integer.parseInt(m.group(1)), p2 = Integer.parseInt(m.group(2)), pu = Integer.parseInt(m.group(3));
+            int hop = Integer.parseInt(m.group(4));
+            boolean hopOk = hop == 0 || (hop >= Dialect.HOP_FIRST && hop < Dialect.HOP_FIRST + Dialect.HOP_BLOCKS * Dialect.HOP_SIZE
+                    && (hop - Dialect.HOP_FIRST) % Dialect.HOP_SIZE == 0);
+            if (!in(Dialect.PORTS, p1) || !in(Dialect.PORTS, p2) || p1 == p2 || !in(Dialect.UPORTS, pu) || !hopOk) {
+                throw bad;
+            }
+            return new ProtoResult(p1, p2, pu, hop, m.group(5), m.group(6));
+        }
+        m = java.util.regex.Pattern.compile("(\\d{2,5})\\|([0-9][0-9.]{2,20})\\|(" + RX_VLESSENC + ")").matcher(r);
+        if (!m.matches() || !in(Dialect.PORTS, Integer.parseInt(m.group(1)))) {
+            throw bad;
+        }
+        return new ProtoResult(Integer.parseInt(m.group(1)), 0, 0, 0, m.group(2), m.group(3));
+    }
+
+    private static VpsError protoBad() {
+        return new VpsError(Text.t("неверные параметры своего протокола", "wrong own protocol parameters"));
+    }
+
+    private static void protoOk(String uuid, String password, String enc, int port) throws VpsError {
+        if (uuid == null || !uuid.matches(RX_UUID) || password == null || !password.matches(RX_SECRET)
+                || enc == null || !enc.matches(RX_VLESSENC) || port <= 0 || port >= 65536) {
+            throw protoBad();
+        }
+    }
+
+    /** Вариант TCP: VLESS с шифрованием поверх голого TCP, диалект — в маскировке fm. */
     public static String makeProtoLink(String host, int port, String uuid, String enc, java.util.Map<String, Object> dial,
                                        String password, String name) throws VpsError {
         java.util.Map<String, Object> d;
         try {
             d = Dialect.check(dial);
         } catch (IllegalArgumentException e) {
-            throw new VpsError(Text.t("неверные параметры своего протокола", "wrong own protocol parameters"));
+            throw protoBad();
         }
-        if (uuid == null || !uuid.matches(RX_UUID) || password == null || !password.matches(RX_SECRET)
-                || enc == null || !enc.matches(RX_VLESSENC) || port <= 0 || port >= 65536) {
-            throw new VpsError(Text.t("неверные параметры своего протокола", "wrong own protocol parameters"));
-        }
+        protoOk(uuid, password, enc, port);
         String fm = Json.write(Dialect.mask(d, password));
         String hp = host.contains(":") ? "[" + host + "]" : host;
         return "vless://" + uuid + "@" + hp + ":" + port + "?encryption=" + enc + "&type=raw&security=none&fm=" + Text.quote(fm)
                 + "#" + Text.quote(name);
+    }
+
+    /** Вариант HTTP: XHTTP по обычному HTTP, путь и сайт — из диалекта. */
+    public static String makeProtoHttpLink(String host, int port, String uuid, String enc, java.util.Map<String, Object> dial,
+                                           String name) throws VpsError {
+        java.util.Map<String, Object> d;
+        try {
+            d = Dialect.check(dial, true);
+        } catch (IllegalArgumentException e) {
+            throw protoBad();
+        }
+        protoOk(uuid, "xxxxxxxxxxxxxxxx", enc, port);
+        String extra = Json.write(Dialect.xhttpExtra(d));
+        String hp = host.contains(":") ? "[" + host + "]" : host;
+        return "vless://" + uuid + "@" + hp + ":" + port + "?encryption=" + enc + "&type=xhttp&security=none"
+                + "&path=" + Text.quote((String) d.get("path")) + "&host=" + Text.quote((String) d.get("host")) + "&mode=packet-up"
+                + "&extra=" + Text.quote(extra) + "#" + Text.quote(name);
+    }
+
+    /** Вариант UDP: mKCP под видом RTP, прыжки по блоку портов hop… (0 — без прыжков). */
+    public static String makeProtoUdpLink(String host, int port, String uuid, String enc, java.util.Map<String, Object> dial,
+                                          String password, String name, int hop) throws VpsError {
+        java.util.Map<String, Object> d;
+        try {
+            java.util.Map<String, Object> dd = new java.util.LinkedHashMap<String, Object>(dial);
+            if (hop != 0) {
+                dd.put("hop", (long) hop);
+            }
+            d = Dialect.check(dd, true);
+        } catch (IllegalArgumentException e) {
+            throw protoBad();
+        }
+        protoOk(uuid, password, enc, port);
+        String fm = Json.write(Dialect.udpMask(d, password, true, hop != 0 ? host : ""));
+        String hp = host.contains(":") ? "[" + host + "]" : host;
+        return "vless://" + uuid + "@" + hp + ":" + port + "?encryption=" + enc + "&type=kcp&security=none&fm=" + Text.quote(fm)
+                + "#" + Text.quote(name);
+    }
+
+    /** Все варианты по ответу скрипта: [{вариант, ссылка}] — TCP, HTTP, UDP (сколько поставил сервер). */
+    public static java.util.List<String[]> makeProtoLinks(String host, ProtoResult r, String uuid, java.util.Map<String, Object> dial,
+                                                          String password, String name) throws VpsError {
+        java.util.List<String[]> out = new java.util.ArrayList<String[]>();
+        out.add(new String[]{"tcp", makeProtoLink(host, r.tcp, uuid, r.enc, dial, password, name + Dialect.kindName("tcp"))});
+        if (r.http != 0) {
+            out.add(new String[]{"http", makeProtoHttpLink(host, r.http, uuid, r.enc, dial, name + Dialect.kindName("http"))});
+        }
+        if (r.udp != 0) {
+            out.add(new String[]{"udp", makeProtoUdpLink(host, r.udp, uuid, r.enc, dial, password, name + Dialect.kindName("udp"), r.hop)});
+        }
+        return out;
     }
 }

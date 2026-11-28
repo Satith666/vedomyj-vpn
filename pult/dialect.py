@@ -126,16 +126,6 @@ def hop_range(d: dict) -> str:
     return f"{d['hop']}-{d['hop'] + HOP_SIZE - 1}"
 
 
-def enc_random(key: str, pad: str) -> str:
-    """Ключ VLESS Encryption из «xray vlessenc» (вид native) → вид «полностью случайный» + паддинг длин и паузы.
-    mlkem768x25519plus.native.0rtt.КЛЮЧ → mlkem768x25519plus.random.0rtt.ПАДДИНГ.КЛЮЧ (у сервера — 600s вместо 0rtt).
-    На сервере то же делает скрипт (sed) — здесь для проверок и телефона."""
-    parts = key.split(".")
-    if len(parts) < 4 or parts[0] != "mlkem768x25519plus" or not _RX2["encPad"].fullmatch(pad):
-        raise ValueError("vlessenc")
-    return ".".join([parts[0], "random", parts[2], pad, parts[-1]])
-
-
 def request(d: dict) -> str:
     return (f"GET {d['path']}?{d['query']} HTTP/1.1\r\nHost: {d['host']}\r\nUser-Agent: {d['ua']}\r\n"
             f"Accept: */*\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n")

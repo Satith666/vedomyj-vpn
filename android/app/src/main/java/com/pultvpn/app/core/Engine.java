@@ -6014,7 +6014,9 @@ public final class Engine {
                         "status", st == null ? new LinkedHashMap<String, Object>() : st, "friends", fr, "bridge_of", Json.str(h, "bridge_of"),
                         "awg", Json.map(h, "awg") != null, "awg_devices", awgDevs(h),
                         "xdns", Json.str(Json.map(h, "xdns"), "domain"),
-                        "proto", Json.map(h, "proto") == null ? 0L : Json.num(Json.map(h, "proto"), "port", 0)));
+                        "proto", Json.map(h, "proto") == null ? 0L : Json.num(Json.map(h, "proto"), "port", 0),
+                        "proto_ports", Json.obj("http", Json.num(Json.map(h, "proto"), "http", 0),
+                                "udp", Json.num(Json.map(h, "proto"), "udp", 0), "hop", Json.num(Json.map(h, "proto"), "hop", 0))));
             }
         }
         return out;
@@ -6233,7 +6235,8 @@ public final class Engine {
         });
     }
 
-    /** 1.26, эксперимент: свой протокол VEDOMYJ — как vps_proto. Повторный вызов — новый диалект. */
+    /** Свой протокол VEDOMYJ (эксперимент) — как vps_proto: 1.28 — три варианта (TCP, HTTP, UDP), «Авто» берёт тот,
+     * что работает в этой сети. Повторный вызов — новый диалект у всех трёх (прежние ссылки заменяются). */
     public void vpsProto(final String id, final String password) throws Vps.VpsError {
         if (!Json.bool(settings, "exp_proto", false)) {
             throw new Vps.VpsError(Text.t("Сначала включи эксперимент «Свой протокол» в профессиональных настройках.",
@@ -6251,18 +6254,22 @@ public final class Engine {
                 String result = vpsRun(h, password, body, "Свой протокол не установился", "The own protocol was not installed");
                 String srv = Json.str(h, "name");
                 final String name = (srv.isEmpty() ? "VPS" : srv) + " · " + Text.t(Dialect.NAME, "Own protocol");
-                Object[] r;
-                String link;
+                Vps.ProtoResult r;
+                List<String[]> made;
                 try {
                     r = Vps.parseProtoResult(result);
-                    link = Vps.makeProtoLink(Json.str(h, "host"), (Integer) r[0], uid, (String) r[2], dial, pw, name);
+                    made = Vps.makeProtoLinks(Json.str(h, "host"), r, uid, dial, pw, name);
                 } catch (Vps.VpsError e) {
                     throw new UserError(Text.t("Свой протокол не установился: ", "The own protocol was not installed: ") + e.getMessage());
                 }
-                List<String> old = new ArrayList<String>(); // новый диалект: прежняя ссылка больше не подходит
+                List<String> names = new ArrayList<String>();
+                for (String k : Dialect.KINDS) {
+                    names.add(name + Dialect.kindName(k));
+                }
+                List<String> old = new ArrayList<String>(); // новый диалект: прежние ссылки больше не подходят
                 synchronized (lock) {
                     for (Server x : servers) {
-                        if (x.subId.isEmpty() && x.name.equals(name) && Dialect.isVproto(x)) {
+                        if (x.subId.isEmpty() && names.contains(x.name) && Dialect.isVproto(x)) {
                             old.add(x.key());
                         }
                     }
@@ -6270,11 +6277,18 @@ public final class Engine {
                 for (String k : old) {
                     removeServer(k);
                 }
-                vpsAwgSave(h, "proto", Json.obj("port", (long) (Integer) r[0], "ts", System.currentTimeMillis() / 1000));
+                vpsAwgSave(h, "proto", Json.obj("port", (long) r.tcp, "http", (long) r.http, "udp", (long) r.udp, "hop", (long) r.hop,
+                        "ts", System.currentTimeMillis() / 1000));
                 saveSettings();
-                addServers(link);
-                log("Свой сервер «" + srv + "»: свой протокол установлен, он добавлен в свои серверы.",
-                        "Own server “" + srv + "”: the own protocol is installed and added to your servers.");
+                StringBuilder all = new StringBuilder();
+                StringBuilder kinds = new StringBuilder();
+                for (String[] m : made) {
+                    all.append(all.length() == 0 ? "" : "\n").append(m[1]);
+                    kinds.append(kinds.length() == 0 ? "" : ", ").append(m[0].toUpperCase(java.util.Locale.ROOT));
+                }
+                addServers(all.toString());
+                log("Свой сервер «" + srv + "»: свой протокол установлен (" + kinds + "), он добавлен в свои серверы.",
+                        "Own server “" + srv + "”: the own protocol is installed (" + kinds + ") and added to your servers.");
                 say(Text.t("Свой протокол на своём сервере готов.", "The own protocol on your server is ready."), "ok");
             }
         });

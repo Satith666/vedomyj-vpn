@@ -3865,6 +3865,26 @@ def t_vps_proto():
               "добавлены все три варианта на портах сервера (TCP, HTTP, UDP + прыжки)")
         check(all(e.server_info(x)["protocol"] == dialect.LABEL for x in trio), "в списке подписаны VEDOMYJ")
         check(all(x in e.pool() for x in trio), "эксперимент включён — «Авто» пробует все три варианта")
+        # блокировка как у ТСПУ: TCP-соединения замирают после ~25 пакетов — проверка «16 КБ» опускает TCP и HTTP,
+        # «Авто» берёт UDP, хотя пинг у него хуже
+        for x in e.servers:
+            x.result = {"ok": False, "ping_ms": None, "ts": time.time(), "error": "нет ответа"}
+        for x, ping in zip(trio, (40, 50, 90)):
+            x.result = {"ok": True, "ping_ms": ping, "ts": time.time()}
+        old_probe = tester.probe_data
+        try:
+            tester.probe_data = lambda paths, servers, stop_event=None, exe=None, mask=None: [
+                {"ok": dialect.kind(x) == "udp", "bytes": 70000 if dialect.kind(x) == "udp" else 30000, "ms": 300,
+                 "error": ""} for x in servers]
+            e.settings["stall_check"] = True
+            first = e.best()
+            e.stall_check()
+            check(first is not None and dialect.kind(first) == "tcp" and e.best() is trio[2]
+                  and trio[0].result.get("cut") and trio[1].result.get("cut"),
+                  f"замёрзшие TCP и HTTP уходят вниз, «Авто» берёт UDP: {first and first.name} → {e.best() and e.best().name}")
+        finally:
+            tester.probe_data = old_probe
+            e.settings["stall_check"] = False
         e.settings["exp_proto"] = False
         check(all(x not in e.pool() and x in e.servers for x in trio),
               "эксперимент выключен — «Авто» их не трогает, серверы в списке")

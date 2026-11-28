@@ -390,7 +390,7 @@ public class CoreTest {
             }
             if (script.contains("own protocol (VLESS Encryption + per-server dialect)")) { // свой протокол
                 out.line("PULT_STEP:proto");
-                out.line("PULT_RESULT:8080|26.11.9|mlkem768x25519plus.native.0rtt.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf");
+                out.line("PULT_RESULT:8080|8880|3478|21000|26.11.9|mlkem768x25519plus.random.0rtt.100-111-1111.75-0-111.50-0-3333.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf");
                 return;
             }
             if (script.contains("DNS tunnel (Xray XDNS)")) { // DNS-туннель на своём сервере
@@ -1251,11 +1251,32 @@ public class CoreTest {
                     "пароль у сервера и телефона один, шифрование VLESS — ядро телефона запустит");
             check(Json.num(Json.map(Json.list(Json.map(full.outbound, "settings"), "vnext").get(0)), "port", 0) == 8080,
                     "порт — тот, что выбрал сервер");
-            check(e.inPool(full), "эксперимент включён — «Авто» пробует свой протокол");
+            Server[] trio = new Server[3];
+            String[] sfx = {"", " HTTP", " UDP"};
+            for (int i = 0; i < 3; i++) {
+                Map<String, Object> m = serverByName(e, name + sfx[i]);
+                trio[i] = m == null ? null : e.find(Json.str(m, "key"));
+            }
+            check(trio[1] != null && trio[2] != null && "http".equals(Dialect.kind(trio[1])) && "udp".equals(Dialect.kind(trio[2]))
+                    && "tcp".equals(Dialect.kind(trio[0])), "добавлены все три варианта: TCP, HTTP и UDP");
+            check(trio[2] != null && Json.num(Json.map(Json.list(Json.map(trio[2].outbound, "settings"), "vnext").get(0)), "port", 0) == 3478
+                    && Json.write(trio[2].outbound).contains("\"remotePorts\":\"21000-21999\"") == false
+                    && Json.write(Json.map(trio[2].outbound, "streamSettings")).contains("\"mkcp-legacy\"")
+                    && Json.write(Json.map(trio[2].outbound, "streamSettings")).contains("\"value\":\"" + pw + "\""),
+                    "UDP: свой порт, тот же пароль; сервер задан именем — без прыжков (ядру нужен IP)");
+            check(trio[2] != null && trio[2].usable() && trio[1] != null && trio[1].usable(), "ядро телефона запустит HTTP и UDP");
+            check(e.inPool(full) && e.inPool(trio[1]) && e.inPool(trio[2]), "эксперимент включён — «Авто» пробует все три варианта");
+            Map<String, Object> mine = null;
+            for (Object o : Json.list(e.state(), "vps")) {
+                if (id.equals(Json.str(Json.map(o), "id"))) mine = Json.map(o);
+            }
+            check(Json.num(Json.map(mine, "proto_ports"), "udp", 0) == 3478 && Json.num(Json.map(mine, "proto_ports"), "hop", 0) == 21000,
+                    "в окне — порты всех вариантов");
             in.put("exp_proto", false);
             e.setSettings(in);
             waitIdle(e);
-            check(!e.inPool(full) && serverByName(e, name) != null, "эксперимент выключен — «Авто» не трогает, сервер в списке");
+            check(!e.inPool(full) && !e.inPool(trio[2]) && serverByName(e, name) != null,
+                    "эксперимент выключен — «Авто» не трогает, серверы в списке");
             in.put("exp_proto", true);
             e.setSettings(in);
             waitIdle(e);
@@ -1272,13 +1293,21 @@ public class CoreTest {
             List<Object> tcp2 = Json.list(Json.map(Json.map(again.outbound, "streamSettings"), "finalmask"), "tcp");
             String pw2 = Json.str(Json.map(Json.map(tcp2.get(0)), "settings"), "password");
             check(n == 1 && !pw2.equals(pw), "«Новый диалект»: одна ссылка, ключи новые");
+            int nu = 0, nh = 0;
+            for (Object o : Json.list(e.state(), "servers")) {
+                nh += (name + " HTTP").equals(Json.str(Json.map(o), "name")) ? 1 : 0;
+                nu += (name + " UDP").equals(Json.str(Json.map(o), "name")) ? 1 : 0;
+            }
+            check(nh == 1 && nu == 1, "«Новый диалект» меняет все три варианта, старые ссылки убраны");
             String logs = String.join("\n", e.logLines());
             check(!logs.contains(pw) && !logs.contains("vless://"), "пароль и ссылка не в журнале");
             check(XrayConfig.needsNewCore(full, "26.7.31") && !XrayConfig.needsNewCore(full, "26.11.9"), "старое ядро — подсказка");
             in.put("exp_proto", false);
             e.setSettings(in);
             waitIdle(e);
-            e.removeServer(Json.str(serverByName(e, name), "key"));
+            for (String suf : sfx) {
+                e.removeServer(Json.str(serverByName(e, name + suf), "key"));
+            }
             e.vpsForget(id);
         });
 

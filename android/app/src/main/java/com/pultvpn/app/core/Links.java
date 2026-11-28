@@ -374,6 +374,8 @@ public final class Links {
             String dom = "kcp".equals(net) ? xdnsDomainOf(ss) : "";
             if (!dom.isEmpty()) {
                 ss.put("kcpSettings", xdnsKcp(dom)); // DNS-туннель: маленькие пакеты mKCP, свои настройки скорости
+            } else if ("kcp".equals(net) && Dialect.isVprotoSs(ss)) {
+                ss.put("kcpSettings", Dialect.kcp()); // свой протокол, вариант UDP: свои размеры пакета и скорости
             }
         }
         return ss;

@@ -87,27 +87,70 @@ elif mode == "vproto":
             print("accepted")
         except ValueError:
             print("bad")
+    for key, bad in (("rtpPt", 95), ("rtpPt", True), ("hop", 20500), ("hop", 40000), ("encPad", "50-1-2.1-0-1"),
+                     ("encPad", "100-1-2;id"), ("xpad", "1-2-3"), ("ssrcC", "zz000000")):
+        try:
+            dialect.check(dict(d, **{key: bad}), full=True)
+            print("accepted")
+        except ValueError:
+            print("bad")
+    old26 = {k: d[k] for k in ("path", "query", "host", "ua", "server", "ctype", "padMin", "padMax")}
+    print(canon(dialect.check(old26)))
+    try:
+        dialect.check(old26, full=True)
+        print("accepted")
+    except ValueError:
+        print("bad")
+    print(dialect.hop_range(d))
+    print(canon(dialect.udp_mask(d, pw)))
+    print(canon(dialect.udp_mask(d, pw, True, "203.0.113.10")))
+    print(canon(dialect.udp_mask(d, pw, True, "vpn.example.org")))
+    print(canon(dialect.xhttp_server(d)))
+    print(canon(dialect.xhttp_extra(d)))
     print(canon(vps.proto_server_config(d, uid, pw)))
     sys.stdout.write(vps.proto_script(d, uid, pw))
-    for args in ((d, "x;reboot", pw), (d, uid, "$(reboot)aaaaaaaaaaaa"), (dict(d, host="x;y"), uid, pw)):
+    sys.stdout.write(vps.proto_script(d, uid, pw, iface="vpc0"))
+    for args in ((d, "x;reboot", pw), (d, uid, "$(reboot)aaaaaaaaaaaa"), (dict(d, host="x;y"), uid, pw),
+                 (dict(d, hop=20001), uid, pw), (old26, uid, pw)):
         try:
             vps.proto_script(*args)
             print("accepted")
         except vps.VpsError:
             print("bad")
-    for r in ("80|26.11.9|" + enc, "80|26.11.9", "22|26.11.9|" + enc, "8080|x|" + enc, "8080|26.11.9|" + enc + ";id"):
+    try:
+        vps.proto_script(d, uid, pw, iface="eth0;id")
+        print("accepted")
+    except vps.VpsError:
+        print("bad")
+    enc = "mlkem768x25519plus.random.0rtt.100-111-1111.75-0-111.50-0-3333.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf"
+    res = None
+    for r in ("80|26.11.9|" + enc, "80|26.11.9", "22|26.11.9|" + enc, "8080|x|" + enc, "8080|26.11.9|" + enc + ";id",
+              "8080|8880|3478|21000|26.11.9|" + enc, "8080|8880|3478|0|26.11.9|" + enc, "80|80|3478|0|26.11.9|" + enc,
+              "80|8080|53|0|26.11.9|" + enc, "80|8080|3478|20500|26.11.9|" + enc, "80|8080|3478|0|26.11.9|" + enc + " x"):
         try:
             x = vps.parse_proto_result(r)
-            print(f"{x[0]} {x[1]} {x[2]}")
+            print(f"{x['tcp']} {x['http']} {x['udp']} {x['hop']} {x['ver']} {x['enc']}")
+            if x["hop"] == 21000:
+                res = x
         except vps.VpsError:
             print("bad")
-    link = vps.make_proto_link("203.0.113.10", 8080, uid, enc, d, pw, "Germany · Свой протокол")
+    for host in ("203.0.113.10", "vpn.example.org", "2001:db8::1"):
+        for kind, link in vps.make_proto_links(host, res, uid, d, pw, "Germany · Свой протокол"):
+            print(kind, link)
+            srv = links.parse_link(link)
+            print(canon(srv.outbound))
+            print(dialect.kind(srv), dialect.is_vproto(srv), srv.insecure)
+            for ver in ("26.9.30", "26.11.9"):
+                print(canon(xray.proxy_outbounds(srv, "proxy", False, ver)))
+    print(vps.make_proto_udp_link("203.0.113.10", 3478, uid, enc, d, pw, "X", 0))
+    for other in ("vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:443?type=xhttp&security=reality&pbk=abc&sni=a.ru&path=%2Fx#R",
+                  "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=kcp#K",
+                  "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=xhttp&security=none&encryption=" + enc + "&mode=packet-up#H"):
+        srv = links.parse_link(other)
+        print(repr(dialect.kind(srv)))
+    link = vps.make_proto_link("203.0.113.10", 8080, uid, enc, old26, pw, "Germany · 1.26")
     print(link)
-    srv = links.parse_link(link)
-    print(canon(srv.outbound))
-    print(dialect.is_vproto(srv), srv.insecure)
-    for ver in ("26.9.30", "26.11.9"):
-        print(canon(xray.proxy_outbounds(srv, "proxy", False, ver)))
+    print(dialect.kind(links.parse_link(link)))
 elif mode == "vpsxdns":
     from pult import xray
     uid, pw = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", "kAbcdefghijklmnopqrstuvwx_-1"

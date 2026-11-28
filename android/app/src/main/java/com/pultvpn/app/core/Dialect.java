@@ -6,8 +6,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Свой протокол VEDOMYJ (1.26, эксперимент) — как pult/dialect.py: шифрование VLESS Encryption ядра Xray,
- * вид трафика — свой «диалект» у каждого сервера (HTTP-приветствие и дальше sudoku «текст» с паддингом).
+ * Свой протокол VEDOMYJ — как pult/dialect.py: шифрование VLESS Encryption ядра Xray (вид «полностью случайный»,
+ * свой паддинг), вид трафика — свой «диалект» у каждого сервера. 1.28 (VEDOMYJ 2) — три варианта: TCP (HTTP-приветствие
+ * и дальше sudoku «текст»), HTTP (XHTTP, много коротких запросов) и UDP (mKCP под видом RTP, прыжки по портам).
  * Порядок обращений к генератору случайных чисел тот же, что на ПК, — сверка Dump vproto.
  */
 public final class Dialect {
@@ -18,6 +19,23 @@ public final class Dialect {
     public static final String LABEL = "VEDOMYJ";
     public static final String NAME = "Свой протокол";
     public static final int[] PORTS = {80, 8080, 8880, 2052, 2082, 2086, 2095};
+    public static final int[] UPORTS = {3478, 3479, 3480, 3481, 5349, 19302, 19303, 19304};
+    public static final int HOP_FIRST = 20000, HOP_BLOCKS = 12, HOP_SIZE = 1000;
+    public static final String[] KINDS = {"tcp", "http", "udp"};
+
+    /** mKCP варианта UDP у клиента и у сервера — как KCP и KCP_SERVER на ПК. */
+    public static Map<String, Object> kcp() {
+        return Json.obj("mtu", 1300L, "tti", 20L, "uplinkCapacity", 20L, "downlinkCapacity", 100L);
+    }
+
+    public static Map<String, Object> kcpServer() {
+        return Json.obj("mtu", 1300L, "tti", 20L, "uplinkCapacity", 100L, "downlinkCapacity", 20L);
+    }
+
+    /** Приставка к имени сервера в списке: «», « HTTP», « UDP». */
+    public static String kindName(String kind) {
+        return "http".equals(kind) ? " HTTP" : "udp".equals(kind) ? " UDP" : "";
+    }
 
     static final String[] SYL = {"ba", "ve", "do", "mi", "ra", "lo", "ki", "su", "ne", "to", "za", "pe", "ri", "mo", "la",
             "ny", "te", "vi", "go", "sa", "ku", "re", "na", "bo"};
@@ -43,6 +61,12 @@ public final class Dialect {
             {"ua", "[A-Za-z0-9 ()/.,;:_-]{10,160}"},
             {"server", "[A-Za-z0-9/._-]{2,24}"},
             {"ctype", "[a-z/+.-]{3,40}(; charset=utf-8)?"},
+    };
+    static final String[][] RX2 = { // 1.28: поля вариантов HTTP и UDP (у диалектов 1.26 их нет — только вариант TCP)
+            {"encPad", "100-\\d{1,4}-\\d{1,5}(\\.\\d{1,3}-\\d{1,4}-\\d{1,5}){1,4}"},
+            {"xpad", "\\d{1,4}-\\d{1,4}"},
+            {"ssrcC", "[0-9a-f]{8}"},
+            {"ssrcS", "[0-9a-f]{8}"},
     };
 
     /** Случайный диалект сервера (rnd == null — надёжный генератор). */
@@ -74,11 +98,33 @@ public final class Dialect {
         d.put("ctype", CTYPES[r.next(CTYPES.length)]);
         d.put("padMin", (long) padMin);
         d.put("padMax", (long) (padMin + 4 + r.next(15)));
+        // 1.28 (порядок обращений к генератору — только дописываем в конец: сверка с ПК)
+        int a1 = 64 + r.next(137), a2 = 600 + r.next(801), b1 = 50 + r.next(41), b2 = 20 + r.next(101);
+        int c1 = 30 + r.next(41), c2 = 800 + r.next(2201);
+        d.put("encPad", "100-" + a1 + "-" + a2 + "." + b1 + "-0-" + b2 + "." + c1 + "-0-" + c2);
+        int x1 = 50 + r.next(151), x2 = 600 + r.next(801);
+        d.put("xpad", x1 + "-" + x2);
+        d.put("rtpPt", (long) (96 + r.next(32)));
+        StringBuilder sc = new StringBuilder(), ss = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            sc.append(HEX.charAt(r.next(HEX.length())));
+        }
+        for (int i = 0; i < 8; i++) {
+            ss.append(HEX.charAt(r.next(HEX.length())));
+        }
+        d.put("ssrcC", sc.toString());
+        d.put("ssrcS", ss.toString());
+        d.put("hop", (long) (HOP_FIRST + r.next(HOP_BLOCKS) * HOP_SIZE));
         return d;
     }
 
     /** Диалект попадает в скрипт сервера и настройки ядра: только известные поля и безопасные знаки. */
     public static Map<String, Object> check(Map<String, Object> d) {
+        return check(d, false);
+    }
+
+    /** full — нужны и поля 1.28 (варианты HTTP и UDP); без него они проверяются, только если есть. */
+    public static Map<String, Object> check(Map<String, Object> d, boolean full) {
         if (d == null) {
             throw new IllegalArgumentException("dialect");
         }
@@ -91,7 +137,7 @@ public final class Dialect {
             out.put(kv[0], v);
         }
         Object lo = d.get("padMin"), hi = d.get("padMax");
-        if (!(lo instanceof Number) || !(hi instanceof Number) || lo instanceof Double || hi instanceof Double) {
+        if (!isInt(lo) || !isInt(hi)) {
             throw new IllegalArgumentException("dialect: padding");
         }
         long a = ((Number) lo).longValue(), b = ((Number) hi).longValue();
@@ -100,7 +146,44 @@ public final class Dialect {
         }
         out.put("padMin", a);
         out.put("padMax", b);
+        boolean any = d.containsKey("rtpPt") || d.containsKey("hop");
+        for (String[] kv : RX2) {
+            any |= d.containsKey(kv[0]);
+        }
+        if (!full && !any) {
+            return out;
+        }
+        for (String[] kv : RX2) {
+            Object v = d.get(kv[0]);
+            if (!(v instanceof String) || !((String) v).matches(kv[1])) {
+                throw new IllegalArgumentException("dialect: " + kv[0]);
+            }
+            out.put(kv[0], v);
+        }
+        Object pt = d.get("rtpPt"), hop = d.get("hop");
+        if (!isInt(pt) || ((Number) pt).longValue() < 96 || ((Number) pt).longValue() > 127) {
+            throw new IllegalArgumentException("dialect: rtpPt");
+        }
+        if (!isInt(hop)) {
+            throw new IllegalArgumentException("dialect: hop");
+        }
+        long h = ((Number) hop).longValue();
+        if (h < HOP_FIRST || h >= HOP_FIRST + (long) HOP_BLOCKS * HOP_SIZE || (h - HOP_FIRST) % HOP_SIZE != 0) {
+            throw new IllegalArgumentException("dialect: hop");
+        }
+        out.put("rtpPt", ((Number) pt).longValue());
+        out.put("hop", h);
         return out;
+    }
+
+    private static boolean isInt(Object v) {
+        return v instanceof Long || v instanceof Integer || v instanceof Short || v instanceof Byte;
+    }
+
+    /** Порты прыжков UDP: «20000-20999». */
+    public static String hopRange(Map<String, Object> d) {
+        long h = ((Number) d.get("hop")).longValue();
+        return h + "-" + (h + HOP_SIZE - 1);
     }
 
     public static String request(Map<String, Object> d) {
@@ -124,20 +207,98 @@ public final class Dialect {
                         "servers", Json.arr(Json.arr(Json.obj("delay", 0L, "type", "str", "packet", response(d))))))));
     }
 
-    public static boolean isVprotoSs(Map<String, Object> ss) {
-        List<Object> tcp = Json.list(Json.map(ss, "finalmask"), "tcp");
-        List<String> types = new ArrayList<String>();
-        for (Object x : tcp == null ? new ArrayList<Object>() : tcp) {
-            Map<String, Object> m = Json.map(x);
-            if (m != null && m.get("type") instanceof String) {
-                types.add((String) m.get("type"));
-            }
-        }
-        return types.contains("sudoku") && types.contains("header-custom");
+    /** 12 байт заголовка RTP: версия 2, свой тип полезной нагрузки, случайные номер и время, постоянный SSRC. */
+    static List<Object> rtpHeader(long pt, String ssrc) {
+        String hex = Long.toHexString(pt);
+        return Json.arr(Json.obj("type", "hex", "packet", "80" + (hex.length() < 2 ? "0" + hex : hex)),
+                Json.obj("rand", 6L), Json.obj("type", "hex", "packet", ssrc));
     }
 
-    /** Сервер говорит на своём протоколе (sudoku + HTTP-приветствие поверх голого TCP). */
+    /** Finalmask варианта UDP, как udp_mask на ПК: шифрование пакетов mKCP, у клиента «шум», снаружи RTP,
+     * hopIp — адрес сервера (только IP): каждое соединение — на свой порт из блока прыжков. */
+    public static Map<String, Object> udpMask(Map<String, Object> dial, String password, boolean client, String hopIp) {
+        Map<String, Object> d = check(dial, true);
+        List<Object> layers = Json.arr(Json.obj("type", "mkcp-legacy", "settings", Json.obj("header", "", "value", password)));
+        if (client) {
+            layers.add(Json.obj("type", "noise", "settings", Json.obj("reset", "30-60",
+                    "noise", Json.arr(Json.obj("rand", "40-180", "delay", "5-20")))));
+        }
+        long pt = (Long) d.get("rtpPt");
+        layers.add(Json.obj("type", "header-custom", "settings", Json.obj(
+                "client", rtpHeader(pt, (String) d.get("ssrcC")), "server", rtpHeader(pt, (String) d.get("ssrcS")))));
+        String ip = hopIp == null ? "" : hopIp.replace("[", "").replace("]", "");
+        if (client && !ip.isEmpty() && Text.isIp(ip)) {
+            layers.add(Json.obj("type", "udphop", "settings", Json.obj("mode", "perconnremote", "remoteIPs", Json.arr(ip),
+                    "remotePorts", hopRange(d))));
+        }
+        return Json.obj("udp", layers);
+    }
+
+    /** Вариант HTTP на сервере: путь и сайт диалекта, паддинг запросов — только свой. */
+    public static Map<String, Object> xhttpServer(Map<String, Object> dial) {
+        Map<String, Object> d = check(dial, true);
+        return Json.obj("path", d.get("path"), "host", d.get("host"), "mode", "auto", "xPaddingBytes", d.get("xpad"));
+    }
+
+    /** Вариант HTTP у клиента: свой паддинг запросов (тот же, что ждёт сервер). */
+    public static Map<String, Object> xhttpExtra(Map<String, Object> dial) {
+        return Json.obj("xPaddingBytes", check(dial, true).get("xpad"));
+    }
+
+    private static List<String> types(Map<String, Object> fm, String key) {
+        List<String> out = new ArrayList<String>();
+        List<Object> l = Json.list(fm, key);
+        for (Object x : l == null ? new ArrayList<Object>() : l) {
+            Map<String, Object> m = Json.map(x);
+            if (m != null && m.get("type") instanceof String) {
+                out.add((String) m.get("type"));
+            }
+        }
+        return out;
+    }
+
+    /** Маскировка своего протокола: TCP (sudoku + HTTP-приветствие) или UDP (mKCP + RTP, не DNS-туннель). */
+    public static boolean isVprotoSs(Map<String, Object> ss) {
+        Map<String, Object> fm = Json.map(ss, "finalmask");
+        List<String> tcp = types(fm, "tcp"), udp = types(fm, "udp");
+        return tcp.contains("sudoku") && tcp.contains("header-custom")
+                || udp.contains("mkcp-legacy") && udp.contains("header-custom") && !udp.contains("xdns");
+    }
+
+    private static boolean vlessEnc(Map<String, Object> ob) {
+        try {
+            Map<String, Object> user = Json.map(Json.list(Json.map(Json.list(Json.map(ob, "settings"), "vnext").get(0)), "users").get(0));
+            Object e = user.get("encryption");
+            return e instanceof String && ((String) e).startsWith("mlkem768x25519plus.");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Вариант своего протокола ("tcp", "http", "udp") или "" — это не свой протокол. */
+    public static String kind(Server s) {
+        if (s == null || s.outbound == null) {
+            return "";
+        }
+        Map<String, Object> ss = Json.map(s.outbound, "streamSettings");
+        if (ss == null) {
+            return "";
+        }
+        if (isVprotoSs(ss)) {
+            return "kcp".equals(ss.get("network")) ? "udp" : "tcp";
+        }
+        Map<String, Object> xs = Json.map(ss, "xhttpSettings");
+        Object sec = ss.get("security");
+        if ("xhttp".equals(ss.get("network")) && (sec == null || "none".equals(sec)) && vlessEnc(s.outbound) && xs != null
+                && "packet-up".equals(xs.get("mode")) && Json.map(xs, "extra") != null
+                && Json.map(xs, "extra").containsKey("xPaddingBytes")) {
+            return "http";
+        }
+        return "";
+    }
+
+    /** Сервер говорит на своём протоколе (любой из трёх вариантов). */
     public static boolean isVproto(Server s) {
-        return s != null && isVprotoSs(Json.map(s.outbound, "streamSettings"));
+        return !kind(s).isEmpty();
     }
 }
