@@ -312,20 +312,125 @@ def xdns_check() -> None:
     ok(stop.returncode != 0, "Остановка туннеля убирает перенаправление порта 53")
 
 
+class UdpTap:
+    """Пересылка UDP с записью первых пакетов в обе стороны (что видит провайдер у варианта UDP)."""
+
+    LIMIT = 400
+
+    def __init__(self, target: int):
+        import socket
+        import threading
+        self.target, self.up, self.down = target, [], []
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.peers: dict = {}
+        self._socket, self._threading = socket, threading
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _back(self, addr, up) -> None:
+        while True:
+            try:
+                data = up.recv(65536)
+            except OSError:
+                return
+            if len(self.down) < self.LIMIT:
+                self.down.append(data)
+            try:
+                self.sock.sendto(data, addr)
+            except OSError:
+                return
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(65536)
+            except OSError:
+                return
+            up = self.peers.get(addr)
+            if up is None:
+                up = self._socket.socket(self._socket.AF_INET, self._socket.SOCK_DGRAM)
+                up.connect(("127.0.0.1", self.target))
+                self.peers[addr] = up
+                self._threading.Thread(target=self._back, args=(addr, up), daemon=True).start()
+            if len(self.up) < self.LIMIT:
+                self.up.append(data)
+            try:
+                up.send(data)
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        self.sock.close()
+        for up in self.peers.values():
+            up.close()
+
+
+NS, HOST_IP, NS_IP = "protoc", "10.230.0.1", "10.230.0.2"   # «другой компьютер» для своего протокола
+FREEZE_PKTS = 25   # так ТСПУ в ноябре 2026 морозят сети хостингов: соединение TCP замирает после ~25 пакетов
+
+
+def ns_client(link: str, port: int, name: str) -> subprocess.Popen:
+    """Клиент Xray в отдельном сетевом пространстве (как другой компьютер, сеть 1500 байт)."""
+    srv = links.parse_link(link)
+    cfg = {"log": {"loglevel": "warning"},
+           "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": port, "protocol": "http", "settings": {}}],
+           "outbounds": [dict(srv.outbound, tag="proxy")]}
+    path = os.path.join(tempfile.gettempdir(), f"server-check-ns-{port}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    test = subprocess.run([XRAY, "run", "-test", "-c", path], capture_output=True, text=True, env=ENV)
+    ok(test.returncode == 0, f"Xray принимает настройки: {name}", (test.stdout + test.stderr).strip()[-300:] if test.returncode else "")
+    proc = subprocess.Popen(["ip", "netns", "exec", NS, XRAY, "run", "-c", path], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, env=ENV)
+    time.sleep(2)
+    return proc
+
+
+def ns_fetch(port: int, url: str, timeout: int = 60) -> tuple[int, int, float]:
+    """Скачать из «другого компьютера» через его клиента: (код, байт, секунд)."""
+    r = sh(f"ip netns exec {NS} curl -s -o /dev/null -w '%{{http_code}} %{{size_download}} %{{time_total}}' "
+           f"--max-time {timeout} -A 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0' -x http://127.0.0.1:{port} '{url}'")
+    try:
+        code, size, sec = r.stdout.split()[:3]
+        return int(code), int(float(size)), float(sec)
+    except ValueError:
+        return 0, 0, 0.0
+
+
+def ns_big(port: int, timeout: int = 45) -> tuple[int, int, float]:
+    best = (0, 0, 0.0)
+    for url in BIG_URLS:
+        got = ns_fetch(port, url, timeout)
+        if got[0] == 200 and got[1] >= 900000:
+            return got
+        best = max(best, got, key=lambda g: g[1])
+    return best
+
+
+def mbit(n: int, sec: float) -> str:
+    return f"{n} байт за {sec:.1f} с ≈ {n * 8 / max(sec, 0.01) / 1e6:.1f} Мбит/с"
+
+
 def proto_check() -> None:
-    """1.26: свой протокол VEDOMYJ — скрипт программы ставит службу, клиент по ссылке программы подключается
-    через «прослушку»: провайдер видит HTTP-запрос и дальше текст. Чужой пароль не подходит, новый диалект
-    отключает старую ссылку."""
+    """1.28 (VEDOMYJ 2): скрипт программы ставит службу с тремя вариантами (TCP, HTTP, UDP + прыжки по портам),
+    клиенты по ссылкам программы подключаются через «прослушку» и из «другого компьютера». Потом — блокировка как
+    у ТСПУ в ноябре 2026: любое соединение TCP к серверу замирает после 25 пакетов. Честный замер: какой вариант
+    проходит. Чужой пароль не подходит, новый диалект отключает старые ссылки."""
     import proto_lab  # рядом, в build/
     from pult import dialect
 
     def install(dial, uid, pw):
-        out = subprocess.run(["bash", "-s"], input=vps.proto_script(dial, uid, pw), capture_output=True, text=True,
-                             timeout=600)
+        out = subprocess.run(["bash", "-s"], input=vps.proto_script(dial, uid, pw, iface="vpc0"), capture_output=True,
+                             text=True, timeout=600)
         res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
         err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
         return res, err, out
 
+    sh(f"ip netns add {NS}; ip link add vpc0 type veth peer name vpc1; ip link set vpc1 netns {NS}; "
+       f"ip addr add {HOST_IP}/24 dev vpc0; ip link set vpc0 up; "
+       f"ip netns exec {NS} ip addr add {NS_IP}/24 dev vpc1; ip netns exec {NS} ip link set vpc1 up; "
+       f"ip netns exec {NS} ip link set lo up")
     uid = subprocess.run([XRAY, "uuid"], capture_output=True, text=True).stdout.strip()
     dial, pw = dialect.make(), vps.xdns_password()
     res, err, out = install(dial, uid, pw)
@@ -333,18 +438,25 @@ def proto_check() -> None:
     if not res:
         print(sh("cat /tmp/pult-proto-test.log; journalctl -u vedomyj-proto -n 30 --no-pager").stdout[-1500:])
         return
-    port, have, enc = vps.parse_proto_result(res)
-    ok(port in dialect.PORTS, "Порт — первый свободный обычный порт HTTP", str(port))
+    r = vps.parse_proto_result(res)
+    ok(r["tcp"] in dialect.PORTS and r["http"] in dialect.PORTS and r["udp"] in dialect.UPORTS and r["hop"],
+       "Три входа: два свободных порта HTTP, порт UDP для видеозвонков, блок прыжков",
+       f"TCP {r['tcp']}, HTTP {r['http']}, UDP {r['udp']}, прыжки {r['hop']}–{r['hop'] + 999}")
+    ok(r["enc"].startswith("mlkem768x25519plus.random.") and f".{dial['encPad']}." in r["enc"],
+       "Шифрование: вид «полностью случайный» и свой паддинг длин", r["enc"][:60] + "…")
     conf = sh("cat /usr/local/etc/xray-proto/config.json").stdout
     perm = sh("stat -c '%a %U' /usr/local/etc/xray-proto/config.json").stdout.strip()
-    ok("__DEC__" not in conf and '"__PORT__"' not in conf and enc not in conf and perm == "640 root",
-       "Ключ шифрования — на сервере, настройки закрыты от чужих глаз", perm)
+    ok("__" not in conf and r["enc"].split(".")[-1] not in conf and conf.count('"decryption":"mlkem768x25519plus.random.') == 3
+       and perm == "640 root", "Ключ шифрования — на сервере, у всех трёх входов; настройки закрыты от чужих глаз", perm)
+    hop_rule = f"-i vpc0 -p udp --dport {r['hop']}:{r['hop'] + 999} -j REDIRECT --to-ports {r['udp']}"
+    ok(sh(f"iptables -t nat -C PREROUTING {hop_rule}").returncode == 0, "Прыжки: блок портов перенаправлен на порт UDP")
     procs, taps = [], []
+    text = lambda b: sum(1 for x in b if 32 <= x < 127 or x in (9, 10, 13)) * 100 // max(len(b), 1)  # noqa: E731
 
-    def client(link, cport, name):
+    def client(link, cport, name, udp=False):
         srv = links.parse_link(link)
         v = srv.outbound["settings"]["vnext"][0]
-        tap = proto_lab.Tap(v["port"])
+        tap = UdpTap(v["port"]) if udp else proto_lab.Tap(v["port"])
         taps.append(tap)
         v["port"] = tap.port
         cfg = {"log": {"loglevel": "warning"},
@@ -353,43 +465,130 @@ def proto_check() -> None:
         procs.append(run_xray(cfg, name))
         return tap
 
+    def big(cport, what):
+        for url in BIG_URLS:
+            code2, n2, sec2 = fetch(cport, url, timeout=120, limit=1000000)
+            if code2 == 200:
+                break
+        ok(code2 == 200 and n2 > 0, f"{what}: скачивание 1 МБ", mbit(n2, sec2))
+
     try:
-        tap = client(vps.make_proto_link("127.0.0.1", port, uid, enc, dial, pw, "CI"), 21900, "Свой протокол")
+        # 1. через «прослушку» на этой машине: работает ли и как выглядит для провайдера
+        name = "Свой протокол"
+        tap = client(vps.make_proto_link("127.0.0.1", r["tcp"], uid, r["enc"], dial, pw, "CI"), 21900, f"{name} TCP")
         code, n, sec = fetch(21900, URL)
-        ok(code == 204, "Свой протокол: сайт открывается", f"ответ {code}, {sec:.1f} с")
+        ok(code == 204, f"{name} TCP: сайт открывается", f"ответ {code}, {sec:.1f} с")
         if code == 204:
-            for url in BIG_URLS:
-                code2, n2, sec2 = fetch(21900, url, timeout=120, limit=1000000)
-                if code2 == 200:
-                    break
-            ok(code2 == 200 and n2 > 0, "Свой протокол: скачивание 1 МБ",
-               f"{n2} байт за {sec2:.1f} с ≈ {n2 * 8 / max(sec2, 0.01) / 1e6:.1f} Мбит/с")
+            big(21900, f"{name} TCP")
         up, down = bytes(tap.up), bytes(tap.down)
-        text = lambda b: sum(1 for x in b if 32 <= x < 127 or x in (9, 10, 13)) * 100 // max(len(b), 1)  # noqa: E731
         ok(up.startswith(dialect.request(dial).encode()) and down.startswith(dialect.response(dial).encode())
-           and text(up) >= 95 and text(down) >= 95,
-           "Провайдер видит HTTP-запрос и ответ, дальше — текст",
+           and text(up) >= 95 and text(down) >= 95, "TCP: провайдер видит HTTP-запрос и ответ, дальше — текст",
            f"клиент→сервер: {proto_lab.stats(up)}; сервер→клиент: {proto_lab.stats(down)}")
-        client(vps.make_proto_link("127.0.0.1", port, uid, enc, dial, vps.xdns_password(), "CI"), 21901, "Свой протокол с чужим паролем")
-        code, n, sec = fetch(21901, URL, timeout=15)
-        ok(code != 204, "Свой протокол с чужим паролем не работает", f"ответ {code}")
-        # «Новый диалект»: переустановка — старая ссылка больше не подходит, новая работает
+        tap = client(vps.make_proto_http_link("127.0.0.1", r["http"], uid, r["enc"], dial, "CI"), 21903, f"{name} HTTP")
+        code, n, sec = fetch(21903, URL)
+        ok(code == 204, f"{name} HTTP: сайт открывается", f"ответ {code}, {sec:.1f} с")
+        if code == 204:
+            big(21903, f"{name} HTTP")
+        up, down = bytes(tap.up), bytes(tap.down)
+        ok(dial["path"].encode() in up and f"Host: {dial['host']}".encode() in up and b"HTTP/1.1 200" in down,
+           "HTTP: провайдер видит обычные запросы HTTP к своему пути и сайту",
+           f"клиент→сервер: {proto_lab.stats(up)}; сервер→клиент: {proto_lab.stats(down)}")
+        utap = client(vps.make_proto_udp_link("127.0.0.1", r["udp"], uid, r["enc"], dial, pw, "CI"), 21904, f"{name} UDP", udp=True)
+        code, n, sec = fetch(21904, URL)
+        ok(code == 204, f"{name} UDP: сайт открывается", f"ответ {code}, {sec:.1f} с")
+        if code == 204:
+            big(21904, f"{name} UDP")
+        hc = bytes.fromhex(f"80{dial['rtpPt']:02x}")
+        rtp_up = sum(1 for p in utap.up if p[:2] == hc and p[8:12].hex() == dial["ssrcC"])
+        rtp_dn = sum(1 for p in utap.down if p[:2] == hc and p[8:12].hex() == dial["ssrcS"])
+        ok(utap.up and utap.down and rtp_up == len(utap.up) and rtp_dn == len(utap.down),
+           "UDP: каждый пакет — с заголовком RTP (как видеозвонок), дальше — шум",
+           f"пакетов туда {len(utap.up)} (RTP {rtp_up}), обратно {len(utap.down)} (RTP {rtp_dn}); "
+           f"{proto_lab.stats(b''.join(p[12:] for p in utap.up[:50]))}")
+        client(vps.make_proto_link("127.0.0.1", r["tcp"], uid, r["enc"], dial, vps.xdns_password(), "CI"), 21901, f"{name} с чужим паролем")
+        code = fetch(21901, URL, timeout=15)[0]
+        ok(code != 204, f"{name} TCP с чужим паролем не работает", f"ответ {code}")
+        client(vps.make_proto_udp_link("127.0.0.1", r["udp"], uid, r["enc"], dial, vps.xdns_password(), "CI"), 21905,
+               f"{name} UDP с чужим паролем", udp=True)
+        code = fetch(21905, URL, timeout=15)[0]
+        ok(code != 204, f"{name} UDP с чужим паролем не работает", f"ответ {code}")
+
+        # 2. «другой компьютер» (своя сеть 1500 байт): все три варианта, UDP — с прыжками по портам
+        lt = vps.make_proto_link(HOST_IP, r["tcp"], uid, r["enc"], dial, pw, "CI")
+        lh = vps.make_proto_http_link(HOST_IP, r["http"], uid, r["enc"], dial, "CI")
+        lu = vps.make_proto_udp_link(HOST_IP, r["udp"], uid, r["enc"], dial, pw, "CI", r["hop"])
+        for link, cport, what in ((lt, 21910, "TCP"), (lh, 21911, "HTTP"), (lu, 21912, "UDP с прыжками")):
+            procs.append(ns_client(link, cport, f"{name} {what} с другого компьютера"))
+        plain = {}
+        for cport, what in ((21910, "TCP"), (21911, "HTTP"), (21912, "UDP")):
+            code, n, sec = ns_fetch(cport, URL)
+            ok(code == 204, f"{name} {what} с другого компьютера: сайт открывается", f"ответ {code}, {sec:.1f} с")
+            plain[what] = ns_big(cport, 90)
+            print(f"[INFO] {name} {what} с другого компьютера, 1 МБ без блокировки — "
+                  f"ответ {plain[what][0]}, {mbit(plain[what][1], plain[what][2])}", flush=True)
+        for _ in range(3):
+            ns_fetch(21912, URL, 30)
+        nat = sh("iptables -t nat -L PREROUTING -v -n -x").stdout
+        hits = next((int(ln.split()[0]) for ln in nat.splitlines()
+                     if f"dpts:{r['hop']}:{r['hop'] + 999}" in ln and "redir ports" in ln), 0)
+        ok(hits > 0, "UDP: пакеты идут на порты из блока прыжков (сервер перенаправляет их)", f"пакетов через прыжки: {hits}")
+        try:
+            ct = open("/proc/net/nf_conntrack").read()
+            ports = {ln.split("dport=")[1].split()[0] for ln in ct.splitlines()
+                     if " udp " in ln and f"src={NS_IP} dst={HOST_IP}" in ln and "dport=" in ln}
+            used = sorted(int(p) for p in ports if r["hop"] <= int(p) <= r["hop"] + 999)
+            print(f"[INFO] UDP: разных портов из блока прыжков за проверку — {len(used)}", flush=True)
+        except OSError:
+            print("[INFO] UDP: таблица соединений ядра недоступна — сколько портов использовано, не видно", flush=True)
+
+        # 3. блокировка как у ТСПУ: любое соединение TCP к серверу замирает после 25 пакетов (в обе стороны)
+        sh(f"ip netns exec {NS} sysctl -qw net.netfilter.nf_conntrack_acct=1")
+        cb = f"-m connbytes --connbytes {FREEZE_PKTS + 1}: --connbytes-dir both --connbytes-mode packets -j DROP"
+        for rule in (f"OUTPUT -p tcp -d {HOST_IP} {cb}", f"INPUT -p tcp -s {HOST_IP} {cb}"):
+            add = sh(f"ip netns exec {NS} iptables -I {rule}")
+            ok(add.returncode == 0, "Блокировка ТСПУ включена (правило iptables)", add.stderr[-200:])
+        print(f"--- Блокировка ТСПУ: соединение TCP к серверу замирает после {FREEZE_PKTS} пакетов ---", flush=True)
+        frozen = {}
+        for cport, what in ((21910, "TCP"), (21911, "HTTP"), (21912, "UDP")):
+            small = ns_fetch(cport, URL, 30)
+            frozen[what] = ns_big(cport, 45)
+            print(f"[INFO] Под блокировкой, {what}: маленькая страница — ответ {small[0]} за {small[2]:.1f} с; "
+                  f"1 МБ — ответ {frozen[what][0]}, {mbit(frozen[what][1], frozen[what][2])}", flush=True)
+        ok(not (frozen["TCP"][0] == 200 and frozen["TCP"][1] >= 900000),
+           "Блокировка работает: обычный TCP замерзает на большом скачивании", f"{frozen['TCP'][1]} байт")
+        ok(frozen["UDP"][0] == 200 and frozen["UDP"][1] >= 900000, "Под блокировкой ТСПУ вариант UDP качает 1 МБ",
+           mbit(frozen["UDP"][1], frozen["UDP"][2]))
+        hp = frozen["HTTP"][0] == 200 and frozen["HTTP"][1] >= 900000
+        print(("[OK]   " if hp else "[INFO] ") + "Под блокировкой ТСПУ вариант HTTP " +
+              ("тоже качает 1 МБ" if hp else "большое скачивание не проходит (приём идёт одним соединением)"), flush=True)
+        sh(f"ip netns exec {NS} iptables -F")
+
+        # 4. «Новый диалект»: переустановка — старые ссылки больше не подходят, новые работают
         dial2, pw2 = dialect.make(), vps.xdns_password()
         res2, err2, out2 = install(dial2, uid, pw2)
         ok(bool(res2), "Новый диалект установлен", vps.ERRORS.get(err2, err2))
         if res2:
-            port2, _, enc2 = vps.parse_proto_result(res2)
-            client(vps.make_proto_link("127.0.0.1", port2, uid, enc2, dial2, pw2, "CI"), 21902, "Свой протокол, новый диалект")
+            r2 = vps.parse_proto_result(res2)
+            client(vps.make_proto_link("127.0.0.1", r2["tcp"], uid, r2["enc"], dial2, pw2, "CI"), 21902, f"{name}, новый диалект")
+            procs.append(ns_client(vps.make_proto_udp_link(HOST_IP, r2["udp"], uid, r2["enc"], dial2, pw2, "CI", r2["hop"]),
+                                   21913, f"{name} UDP, новый диалект"))
             code_new = fetch(21902, URL)[0]
+            code_new_u = ns_fetch(21913, URL)[0]
             code_old = fetch(21900, URL, timeout=15)[0]
-            ok(code_new == 204 and code_old != 204, "Новый диалект работает, старая ссылка — нет",
-               f"новая {code_new}, старая {code_old}")
+            code_old_u = ns_fetch(21912, URL, 20)[0]
+            ok(code_new == 204 and code_new_u == 204 and code_old != 204 and code_old_u != 204,
+               "Новый диалект работает (TCP и UDP), старые ссылки — нет",
+               f"новые {code_new}/{code_new_u}, старые {code_old}/{code_old_u}")
+            if r2["hop"]:
+                hop_rule = f"-i vpc0 -p udp --dport {r2['hop']}:{r2['hop'] + 999} -j REDIRECT --to-ports {r2['udp']}"
     finally:
         for p in procs:
             p.terminate()
         for t in taps:
             t.close()
-    sh("systemctl stop vedomyj-proto")
+    stop = sh(f"systemctl stop vedomyj-proto; iptables -t nat -C PREROUTING {hop_rule}")
+    ok(stop.returncode != 0, "Остановка своего протокола убирает перенаправление портов прыжков")
+    sh(f"ip netns del {NS}; ip link del vpc0")
 
 
 def main() -> int:

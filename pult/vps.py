@@ -824,12 +824,15 @@ def make_xdns_link(domain: str, uuid: str, password: str, enc: str, name: str, r
             f"#{quote(name)}")
 
 
-# ---------- Свой протокол VEDOMYJ (1.26, эксперимент): шифрование VLESS + свой диалект (pult/dialect.py) ----------
-# Отдельная служба Xray на первом свободном обычном порту HTTP (80, 8080…); основной Xray не трогается.
+# ---------- Свой протокол VEDOMYJ: шифрование VLESS + свой диалект (pult/dialect.py) ----------
+# Отдельная служба Xray; основной Xray не трогается. 1.28 (VEDOMYJ 2) — три входа на одном ключе шифрования:
+# TCP (первый свободный обычный порт HTTP), HTTP «нарезка» (второй), UDP под видом видеозвонка (порт STUN/TURN)
+# + блок из 1000 портов для прыжков (iptables перенаправляет их на порт UDP).
 
 PROTO_ERRORS = {
     "proto_xray": "на сервере старое ядро Xray, а обновить его не вышло — у сервера нет доступа к GitHub",
-    "proto_port": "на сервере заняты все обычные порты HTTP (80, 8080, 8880, 2052, 2082, 2086, 2095)",
+    "proto_port": "на сервере заняты обычные порты HTTP (80, 8080, 8880, 2052, 2082, 2086, 2095) — нужно два свободных",
+    "proto_uport": "на сервере заняты порты UDP для видеозвонков (3478–3481, 5349, 19302–19304)",
     "proto_keys": "Xray на сервере не создал ключ шифрования протокола",
     "proto_config": "Xray не принял настройки своего протокола",
     "proto_service": "свой протокол на сервере не запустился",
@@ -838,15 +841,24 @@ ERRORS.update(PROTO_ERRORS)
 STEPS.update({"proto": "Ставлю свой протокол на сервер"})
 
 
-def proto_server_config(dial: dict, uuid: str, password: str, decryption: str = "__DEC__", port=None,
+def proto_server_config(dial: dict, uuid: str, password: str, decryption: str = "__DEC__", ports=None,
                         listen: str = "0.0.0.0") -> dict:
-    """Настройки службы своего протокола. В скрипте порт и ключ — метки "__PORT__" и __DEC__ (выбирает сервер)."""
+    """Настройки службы своего протокола. В скрипте порты и ключ — метки "__PORT__", "__PORT2__", "__UPORT__"
+    и __DEC__ (выбирает сервер). ports — (TCP, HTTP, UDP) для проверок."""
     from . import dialect
+    p1, p2, pu = ports if ports else ("__PORT__", "__PORT2__", "__UPORT__")
+    client = {"clients": [{"id": uuid}], "decryption": decryption}
     return {
         "log": {"loglevel": "warning"},
-        "inbounds": [{"tag": "vproto", "listen": listen, "port": port if port is not None else "__PORT__",
-                      "protocol": "vless", "settings": {"clients": [{"id": uuid}], "decryption": decryption},
-                      "streamSettings": {"network": "raw", "finalmask": dialect.mask(dial, password)}}],
+        "inbounds": [
+            {"tag": "vproto", "listen": listen, "port": p1, "protocol": "vless", "settings": client,
+             "streamSettings": {"network": "raw", "finalmask": dialect.mask(dial, password)}},
+            {"tag": "vproto-http", "listen": listen, "port": p2, "protocol": "vless", "settings": client,
+             "streamSettings": {"network": "xhttp", "xhttpSettings": dialect.xhttp_server(dial)}},
+            {"tag": "vproto-udp", "listen": listen, "port": pu, "protocol": "vless", "settings": client,
+             "streamSettings": {"network": "kcp", "kcpSettings": dict(dialect.KCP_SERVER),
+                                "finalmask": dialect.udp_mask(dial, password)}},
+        ],
         "outbounds": [{"tag": "direct", "protocol": "freedom"}, {"tag": "block", "protocol": "blackhole"}],
         "routing": {"rules": [{"type": "field", "ip": ["geoip:private"], "outboundTag": "block"}]},
     }
@@ -854,6 +866,7 @@ def proto_server_config(dial: dict, uuid: str, password: str, decryption: str = 
 
 PROTO_SCRIPT = r"""#!/bin/bash
 # VEDOMYJ VPN: own protocol (VLESS Encryption + per-server dialect) as a separate small Xray service.
+# Three entrances with one key: TCP, HTTP (XHTTP, many short requests), UDP (mKCP like a video call) + port hopping.
 say()  { echo "PULT_STEP:$1"; }
 fail() { echo "PULT_ERROR:$1"; exit 1; }
 [ "$(id -u)" = "0" ] || fail root
@@ -872,11 +885,35 @@ if ! newer "$HAVE"; then
   newer "$HAVE" || fail proto_xray
 fi
 systemctl stop vedomyj-proto >/dev/null 2>&1 || true
-PORT=""
+tcp_busy() { ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE ":$1\$"; }
+udp_busy() { ss -Hlun 2>/dev/null | awk '{print $4}' | grep -qE ":$1\$"; }
+P1=""; P2=""
 for p in __PORTS__; do
-  ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE ":$p\$" || { PORT=$p; break; }
+  tcp_busy $p && continue
+  if [ -z "$P1" ]; then P1=$p; elif [ -z "$P2" ]; then P2=$p; break; fi
 done
-[ -n "$PORT" ] || fail proto_port
+[ -n "$P2" ] || fail proto_port
+U=""
+for p in __UPORTS__; do udp_busy $p || { U=$p; break; }; done
+[ -n "$U" ] || fail proto_uport
+# port hopping: a block of __HOPSIZE__ UDP ports redirected to $U; a block with someone's UDP service is skipped
+if ! command -v iptables >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq iptables >/dev/null 2>&1
+  elif command -v dnf >/dev/null 2>&1; then dnf install -y -q iptables >/dev/null 2>&1
+  elif command -v yum >/dev/null 2>&1; then yum install -y -q iptables >/dev/null 2>&1; fi
+fi
+HOP=0
+if command -v iptables >/dev/null 2>&1; then
+  USED=$(ss -Hlun 2>/dev/null | awk '{print $4}' | sed 's/.*://')
+  h=__HOP__; n=0
+  while [ $n -lt __HOPBLOCKS__ ]; do
+    e=$((h + __HOPSIZE__ - 1)); clash=0
+    for q in $USED; do case "$q" in ''|*[!0-9]*) ;; *) [ "$q" -ge "$h" ] && [ "$q" -le "$e" ] && clash=1 ;; esac; done
+    [ $clash = 0 ] && { HOP=$h; break; }
+    h=$((h + __HOPSIZE__)); [ $h -ge $((__HOPFIRST__ + __HOPBLOCKS__ * __HOPSIZE__)) ] && h=__HOPFIRST__
+    n=$((n+1))
+  done
+fi
 G=nogroup; getent group nogroup >/dev/null 2>&1 || G=nobody
 # VLESS Encryption key (X25519 authentication, the short one): the private part stays here
 VE=$($X vlessenc 2>/dev/null)
@@ -890,13 +927,40 @@ done
 RX='^mlkem768x25519plus\.[A-Za-z0-9_.-]{20,300}$'
 printf '%s' "$ENC" | grep -qE "$RX" || fail proto_keys
 printf '%s' "$DEC" | grep -qE "$RX" || fail proto_keys
+# fully random look + own padding of lengths and pauses (if the key has the expected shape; otherwise as is)
+RND='s/^mlkem768x25519plus\.native\.([a-z0-9]+)\.([A-Za-z0-9_-]+)$/mlkem768x25519plus.random.\1.__PAD__.\2/'
+OK2='^mlkem768x25519plus\.random\.[a-z0-9]+\.__PADRX__\.[A-Za-z0-9_-]{20,}$'
+E2=$(printf '%s' "$ENC" | sed -E "$RND"); D2=$(printf '%s' "$DEC" | sed -E "$RND")
+if printf '%s' "$E2" | grep -qE "$OK2" && printf '%s' "$D2" | grep -qE "$OK2"; then ENC=$E2; DEC=$D2; fi
 mkdir -p /usr/local/etc/xray-proto
 cat > /usr/local/etc/xray-proto/config.json <<'JSON'
 __CONFIG__
 JSON
-sed -i "s|__DEC__|$DEC|; s|\"__PORT__\"|$PORT|" /usr/local/etc/xray-proto/config.json
+sed -i "s|__DEC__|$DEC|g; s|\"__PORT__\"|$P1|; s|\"__PORT2__\"|$P2|; s|\"__UPORT__\"|$U|" /usr/local/etc/xray-proto/config.json
 chown root:$G /usr/local/etc/xray-proto/config.json; chmod 640 /usr/local/etc/xray-proto/config.json
 XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c /usr/local/etc/xray-proto/config.json >/tmp/pult-proto-test.log 2>&1 || fail proto_config
+NATPRE=""; NATPOST=""
+if [ "$HOP" != 0 ]; then
+  cat > /usr/local/sbin/vedomyj-proto-nat <<'NAT'
+#!/bin/sh
+# VEDOMYJ VPN: UDP @HOP@-@HOPEND@ -> @U@ (port hopping of the own protocol), only on the interface with the default route.
+IF=__IFACE__
+[ -n "$IF" ] || IF=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+[ -n "$IF" ] || exit 0
+R="-i $IF -p udp --dport @HOP@:@HOPEND@ -j REDIRECT --to-ports @U@"
+case "$1" in
+  add) iptables -t nat -C PREROUTING $R 2>/dev/null || iptables -t nat -I PREROUTING $R
+       if command -v ip6tables >/dev/null 2>&1; then ip6tables -t nat -C PREROUTING $R 2>/dev/null || ip6tables -t nat -I PREROUTING $R 2>/dev/null; fi ;;
+  del) while iptables -t nat -D PREROUTING $R 2>/dev/null; do :; done
+       if command -v ip6tables >/dev/null 2>&1; then while ip6tables -t nat -D PREROUTING $R 2>/dev/null; do :; done; fi ;;
+esac
+exit 0
+NAT
+  sed -i "s|@HOP@|$HOP|g; s|@HOPEND@|$((HOP + __HOPSIZE__ - 1))|g; s|@U@|$U|g" /usr/local/sbin/vedomyj-proto-nat
+  chmod 755 /usr/local/sbin/vedomyj-proto-nat
+  NATPRE="ExecStartPre=+/usr/local/sbin/vedomyj-proto-nat add"
+  NATPOST="ExecStopPost=+/usr/local/sbin/vedomyj-proto-nat del"
+fi
 cat > /etc/systemd/system/vedomyj-proto.service <<UNIT
 [Unit]
 Description=VEDOMYJ VPN own protocol (Xray)
@@ -909,7 +973,9 @@ Group=$G
 Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+$NATPRE
 ExecStart=$X run -c /usr/local/etc/xray-proto/config.json
+$NATPOST
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
@@ -919,56 +985,125 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 UNIT
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
-  ufw allow $PORT/tcp >/dev/null 2>&1
+  ufw allow $P1/tcp >/dev/null 2>&1; ufw allow $P2/tcp >/dev/null 2>&1; ufw allow $U/udp >/dev/null 2>&1
+  [ "$HOP" != 0 ] && ufw allow $HOP:$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1
 fi
 if command -v firewall-cmd >/dev/null 2>&1; then
-  firewall-cmd --permanent --add-port=$PORT/tcp >/dev/null 2>&1; firewall-cmd --reload >/dev/null 2>&1 || true
+  firewall-cmd --permanent --add-port=$P1/tcp --add-port=$P2/tcp --add-port=$U/udp >/dev/null 2>&1
+  [ "$HOP" != 0 ] && firewall-cmd --permanent --add-port=$HOP-$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1
+  firewall-cmd --reload >/dev/null 2>&1 || true
 fi
 systemctl daemon-reload
 systemctl enable vedomyj-proto >/dev/null 2>&1 || true
 systemctl restart vedomyj-proto >/dev/null 2>&1
 sleep 2
 systemctl is-active --quiet vedomyj-proto || fail proto_service
-echo "PULT_RESULT:$PORT|$HAVE|$ENC"
+echo "PULT_RESULT:$P1|$P2|$U|$HOP|$HAVE|$ENC"
 """
 
 
-def proto_script(dial: dict, uuid: str, password: str) -> str:
-    """Скрипт своего протокола. Диалект, UUID и пароль проверяются строго — они попадают в настройки ядра."""
+def proto_script(dial: dict, uuid: str, password: str, iface: str = "") -> str:
+    """Скрипт своего протокола. Диалект, UUID и пароль проверяются строго — они попадают в настройки ядра.
+    iface — только для проверки на GitHub (сетевое пространство); на сервере — интерфейс маршрута по умолчанию."""
     import json
     from . import dialect
     try:
-        dial = dialect.check(dial)
-    except ValueError as exc:
-        raise VpsError("неверные параметры своего протокола") from exc
-    if not re.fullmatch(_RX_UUID, uuid or "") or not _RX_SECRET.fullmatch(password or ""):
-        raise VpsError("неверные параметры своего протокола")
-    cfg = json.dumps(proto_server_config(dial, uuid, password), separators=(",", ":"), ensure_ascii=True)
-    return (PROTO_SCRIPT.replace("__CONFIG__", cfg).replace("__MIN__", ".".join(str(x) for x in dialect.PROTO_MIN))
-            .replace("__PORTS__", " ".join(str(p) for p in dialect.PORTS)))
-
-
-def parse_proto_result(result: str) -> tuple[int, str, str]:
-    """Ответ скрипта: «порт|версия Xray|открытая часть ключа VLESS Encryption»."""
-    from . import dialect
-    m = re.fullmatch(r"(\d{2,5})\|([0-9][0-9.]{2,20})\|(" + _RX_VLESSENC.pattern + ")", (result or "").strip())
-    if not m or int(m.group(1)) not in dialect.PORTS:
-        raise VpsError("сервер прислал непонятный ответ")
-    return int(m.group(1)), m.group(2), m.group(3)
-
-
-def make_proto_link(host: str, port: int, uuid: str, enc: str, dial: dict, password: str, name: str) -> str:
-    """Ссылка на свой протокол: VLESS с шифрованием поверх голого TCP, диалект — в маскировке fm."""
-    import json
-    from . import dialect
-    try:
-        dial = dialect.check(dial)
+        dial = dialect.check(dial, full=True)
     except ValueError as exc:
         raise VpsError("неверные параметры своего протокола") from exc
     if not re.fullmatch(_RX_UUID, uuid or "") or not _RX_SECRET.fullmatch(password or "") \
+            or (iface and not _RX_IFACE.fullmatch(iface)):
+        raise VpsError("неверные параметры своего протокола")
+    cfg = json.dumps(proto_server_config(dial, uuid, password), separators=(",", ":"), ensure_ascii=True)
+    pad_rx = re.escape(dial["encPad"]).replace("\\-", "-")
+    return (PROTO_SCRIPT.replace("__CONFIG__", cfg).replace("__MIN__", ".".join(str(x) for x in dialect.PROTO_MIN))
+            .replace("__PORTS__", " ".join(str(p) for p in dialect.PORTS))
+            .replace("__UPORTS__", " ".join(str(p) for p in dialect.UPORTS))
+            .replace("__HOPFIRST__", str(dialect.HOP_FIRST)).replace("__HOPBLOCKS__", str(dialect.HOP_BLOCKS))
+            .replace("__HOPSIZE__", str(dialect.HOP_SIZE)).replace("__HOP__", str(dial["hop"]))
+            .replace("__PADRX__", pad_rx).replace("__PAD__", dial["encPad"]).replace("__IFACE__", iface))
+
+
+def parse_proto_result(result: str) -> dict:
+    """Ответ скрипта: «TCP|HTTP|UDP|начало прыжков (0 — без них)|версия Xray|открытая часть ключа».
+    Ответ 1.26 («порт|версия|ключ») — только вариант TCP."""
+    from . import dialect
+    r = (result or "").strip()
+    m = re.fullmatch(r"(\d{2,5})\|(\d{2,5})\|(\d{2,5})\|(\d{1,5})\|([0-9][0-9.]{2,20})\|(" + _RX_VLESSENC.pattern + ")", r)
+    if m:
+        p1, p2, pu, hop = (int(m.group(i)) for i in range(1, 5))
+        if p1 not in dialect.PORTS or p2 not in dialect.PORTS or p1 == p2 or pu not in dialect.UPORTS \
+                or not (hop == 0 or (dialect.HOP_FIRST <= hop < dialect.HOP_FIRST + dialect.HOP_BLOCKS * dialect.HOP_SIZE
+                                     and (hop - dialect.HOP_FIRST) % dialect.HOP_SIZE == 0)):
+            raise VpsError("сервер прислал непонятный ответ")
+        return {"tcp": p1, "http": p2, "udp": pu, "hop": hop, "ver": m.group(5), "enc": m.group(6)}
+    m = re.fullmatch(r"(\d{2,5})\|([0-9][0-9.]{2,20})\|(" + _RX_VLESSENC.pattern + ")", r)
+    if not m or int(m.group(1)) not in dialect.PORTS:
+        raise VpsError("сервер прислал непонятный ответ")
+    return {"tcp": int(m.group(1)), "http": 0, "udp": 0, "hop": 0, "ver": m.group(2), "enc": m.group(3)}
+
+
+def _proto_ok(uuid: str, password: str, enc: str, port: int) -> None:
+    if not re.fullmatch(_RX_UUID, uuid or "") or not _RX_SECRET.fullmatch(password or "") \
             or not _RX_VLESSENC.fullmatch(enc or "") or not (0 < int(port) < 65536):
         raise VpsError("неверные параметры своего протокола")
+
+
+def make_proto_link(host: str, port: int, uuid: str, enc: str, dial: dict, password: str, name: str) -> str:
+    """Вариант TCP: VLESS с шифрованием поверх голого TCP, диалект — в маскировке fm."""
+    import json
+    from . import dialect
+    try:
+        dial = dialect.check(dial)
+    except ValueError as exc:
+        raise VpsError("неверные параметры своего протокола") from exc
+    _proto_ok(uuid, password, enc, port)
     fm = json.dumps(dialect.mask(dial, password), separators=(",", ":"), ensure_ascii=True)
     hp = f"[{host}]" if ":" in host else host
     return (f"vless://{uuid}@{hp}:{int(port)}?encryption={enc}&type=raw&security=none&fm={quote(fm, safe='')}"
             f"#{quote(name)}")
+
+
+def make_proto_http_link(host: str, port: int, uuid: str, enc: str, dial: dict, name: str) -> str:
+    """Вариант HTTP («нарезка»): XHTTP по обычному HTTP, путь и сайт — из диалекта."""
+    import json
+    from . import dialect
+    try:
+        dial = dialect.check(dial, full=True)
+    except ValueError as exc:
+        raise VpsError("неверные параметры своего протокола") from exc
+    _proto_ok(uuid, "x" * 16, enc, port)
+    extra = json.dumps(dialect.xhttp_extra(dial), separators=(",", ":"), ensure_ascii=True)
+    hp = f"[{host}]" if ":" in host else host
+    return (f"vless://{uuid}@{hp}:{int(port)}?encryption={enc}&type=xhttp&security=none"
+            f"&path={quote(dial['path'], safe='')}&host={quote(dial['host'], safe='')}&mode=packet-up"
+            f"&extra={quote(extra, safe='')}#{quote(name)}")
+
+
+def make_proto_udp_link(host: str, port: int, uuid: str, enc: str, dial: dict, password: str, name: str,
+                        hop: int = 0) -> str:
+    """Вариант UDP: mKCP под видом RTP, прыжки по блоку портов hop… (0 — без прыжков)."""
+    import json
+    from . import dialect
+    try:
+        dial = dialect.check(dict(dial, hop=hop or dial.get("hop")), full=True)
+    except ValueError as exc:
+        raise VpsError("неверные параметры своего протокола") from exc
+    _proto_ok(uuid, password, enc, port)
+    fm = json.dumps(dialect.udp_mask(dial, password, client=True, hop_ip=host if hop else ""), separators=(",", ":"), ensure_ascii=True)
+    hp = f"[{host}]" if ":" in host else host
+    return (f"vless://{uuid}@{hp}:{int(port)}?encryption={enc}&type=kcp&security=none&fm={quote(fm, safe='')}"
+            f"#{quote(name)}")
+
+
+def make_proto_links(host: str, res: dict, uuid: str, dial: dict, password: str, name: str) -> list[tuple[str, str]]:
+    """Все варианты по ответу скрипта: [(вариант, ссылка)] — TCP, HTTP, UDP (сколько поставил сервер)."""
+    from . import dialect
+    out = [("tcp", make_proto_link(host, res["tcp"], uuid, res["enc"], dial, password, name + dialect.KIND_NAMES["tcp"]))]
+    if res.get("http"):
+        out.append(("http", make_proto_http_link(host, res["http"], uuid, res["enc"], dial,
+                                                 name + dialect.KIND_NAMES["http"])))
+    if res.get("udp"):
+        out.append(("udp", make_proto_udp_link(host, res["udp"], uuid, res["enc"], dial, password,
+                                               name + dialect.KIND_NAMES["udp"], res.get("hop") or 0)))
+    return out

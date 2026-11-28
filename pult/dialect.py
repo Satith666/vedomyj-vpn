@@ -1,10 +1,14 @@
-"""Свой протокол VEDOMYJ (1.26, эксперимент): шифрование — проверенное (VLESS Encryption ядра Xray),
-вид трафика — свой «диалект» у каждого сервера. Своего шифра нет.
+"""Свой протокол VEDOMYJ: шифрование — проверенное (VLESS Encryption ядра Xray), вид трафика — свой «диалект»
+у каждого сервера. Своего шифра нет.
 
-Как выглядит со стороны провайдера (проверено на GitHub, build/proto_lab.py): соединение начинается обычным
-HTTP-запросом и ответом «200 OK» (свои у сервера: путь, сайт, браузер, сервер), дальше весь поток — печатные
-знаки (sudoku в режиме «текст»: энтропия ~6 бит/байт вместо 8 у «шума» шифрования) со случайным паддингом.
-Общего признака у серверов нет: диалект случайный и меняется одной кнопкой (переустановка).
+1.28 — VEDOMYJ 2, три варианта на одном сервере (программа берёт тот, что работает в этой сети):
+• TCP — как в 1.26: обычный HTTP-запрос и ответ «200 OK» (свои у сервера: путь, сайт, браузер, сервер), дальше весь
+  поток — печатные знаки (sudoku «текст», энтропия ~6 бит/байт вместо 8) со случайным паддингом;
+• HTTP — XHTTP по обычному HTTP/1.1: отдача идёт множеством коротких запросов POST, приём — одним ответом
+  на соединение (свой путь и сайт, свой паддинг);
+• UDP — mKCP под видом RTP (видеозвонок): каждое соединение на свой порт из блока в 1000 — против блокировок,
+  которые морозят TCP-соединения по счётчику пакетов (так в 2026 режут целые сети хостингов).
+Шифрование во всех трёх — VLESS Encryption в режиме «полностью случайный вид» с паддингом длин и паузами.
 
 Ограничение: на чужой «стук» сервер не прикидывается веб-сервером — молчит или сбрасывает соединение.
 Против белых списков не помогает (там блокируют по адресу).
@@ -17,7 +21,15 @@ import secrets
 PROTO_MIN = (26, 10, 21)   # sudoku и header-custom TCP в нужном виде — проверено на 26.11.9
 LABEL = "VEDOMYJ"
 NAME = "Свой протокол"
-PORTS = (80, 8080, 8880, 2052, 2082, 2086, 2095)   # обычные порты HTTP — первый свободный на сервере
+PORTS = (80, 8080, 8880, 2052, 2082, 2086, 2095)   # обычные порты HTTP — TCP и HTTP берут первые два свободных
+UPORTS = (3478, 3479, 3480, 3481, 5349, 19302, 19303, 19304)   # порты видеозвонков — UDP берёт первый свободный
+HOP_FIRST, HOP_BLOCKS, HOP_SIZE = 20000, 12, 1000   # прыжки UDP: свой блок из 1000 портов в 20000–31999
+# (ниже 32768, где Linux берёт порты для своих исходящих; занятый блок сервер сдвигает на следующий свободный)
+# mKCP варианта UDP: пакет 1300 + 12 (RTP) + 28 (шифр) — проходит и мобильные сети; отдача клиента 20 МБ/с, приём 100
+KCP = {"mtu": 1300, "tti": 20, "uplinkCapacity": 20, "downlinkCapacity": 100}
+KCP_SERVER = {"mtu": 1300, "tti": 20, "uplinkCapacity": 100, "downlinkCapacity": 20}
+KINDS = ("tcp", "http", "udp")
+KIND_NAMES = {"tcp": "", "http": " HTTP", "udp": " UDP"}   # приставка к имени сервера в списке
 
 _SYL = ("ba", "ve", "do", "mi", "ra", "lo", "ki", "su", "ne", "to", "za", "pe", "ri", "mo", "la", "ny", "te", "vi",
         "go", "sa", "ku", "re", "na", "bo")
@@ -42,6 +54,12 @@ _RX = {
     "server": re.compile(r"[A-Za-z0-9/._-]{2,24}"),
     "ctype": re.compile(r"[a-z/+.-]{3,40}(; charset=utf-8)?"),
 }
+_RX2 = {   # 1.28: поля вариантов HTTP и UDP (у диалектов 1.26 их нет — тогда только вариант TCP)
+    "encPad": re.compile(r"100-\d{1,4}-\d{1,5}(\.\d{1,3}-\d{1,4}-\d{1,5}){1,4}"),
+    "xpad": re.compile(r"\d{1,4}-\d{1,4}"),
+    "ssrcC": re.compile(r"[0-9a-f]{8}"),
+    "ssrcS": re.compile(r"[0-9a-f]{8}"),
+}
 
 
 def make(rnd=None) -> dict:
@@ -55,12 +73,22 @@ def make(rnd=None) -> dict:
     path = "/" + "/".join(pick(_WORDS) for _ in range(1 + rnd(3)))
     query = pick(_PARAMS) + "=" + "".join(pick(_HEX) for _ in range(4 + rnd(9)))
     pad_min = 1 + rnd(8)
-    return {"path": path, "query": query, "host": f"{pick(_SUB)}.{word}.{pick(_TLD)}", "ua": pick(_UA),
-            "server": pick(_SERVERS), "ctype": pick(_CTYPES), "padMin": pad_min, "padMax": pad_min + 4 + rnd(15)}
+    d = {"path": path, "query": query, "host": f"{pick(_SUB)}.{word}.{pick(_TLD)}", "ua": pick(_UA),
+         "server": pick(_SERVERS), "ctype": pick(_CTYPES), "padMin": pad_min, "padMax": pad_min + 4 + rnd(15)}
+    # 1.28 (порядок обращений к rnd — только дописываем в конец: сверка с телефоном)
+    d["encPad"] = (f"100-{64 + rnd(137)}-{600 + rnd(801)}.{50 + rnd(41)}-0-{20 + rnd(101)}"
+                   f".{30 + rnd(41)}-0-{800 + rnd(2201)}")
+    d["xpad"] = f"{50 + rnd(151)}-{600 + rnd(801)}"
+    d["rtpPt"] = 96 + rnd(32)
+    d["ssrcC"] = "".join(pick(_HEX) for _ in range(8))
+    d["ssrcS"] = "".join(pick(_HEX) for _ in range(8))
+    d["hop"] = HOP_FIRST + rnd(HOP_BLOCKS) * HOP_SIZE
+    return d
 
 
-def check(d: dict) -> dict:
-    """Диалект попадает в скрипт сервера и настройки ядра: только известные поля и безопасные знаки."""
+def check(d: dict, full: bool = False) -> dict:
+    """Диалект попадает в скрипт сервера и настройки ядра: только известные поля и безопасные знаки.
+    full — нужны и поля 1.28 (варианты HTTP и UDP); без него они проверяются, только если есть."""
     if not isinstance(d, dict):
         raise ValueError("dialect")
     out = {}
@@ -70,10 +98,42 @@ def check(d: dict) -> dict:
             raise ValueError(f"dialect: {key}")
         out[key] = v
     lo, hi = d.get("padMin"), d.get("padMax")
-    if not (isinstance(lo, int) and isinstance(hi, int) and 0 <= lo <= hi <= 40):
+    if not (_int(lo) and _int(hi) and 0 <= lo <= hi <= 40):
         raise ValueError("dialect: padding")
     out["padMin"], out["padMax"] = lo, hi
+    if not full and not any(k in d for k in (*_RX2, "rtpPt", "hop")):
+        return out
+    for key, rx in _RX2.items():
+        v = d.get(key)
+        if not isinstance(v, str) or not rx.fullmatch(v):
+            raise ValueError(f"dialect: {key}")
+        out[key] = v
+    pt, hop = d.get("rtpPt"), d.get("hop")
+    if not (_int(pt) and 96 <= pt <= 127):
+        raise ValueError("dialect: rtpPt")
+    if not (_int(hop) and HOP_FIRST <= hop < HOP_FIRST + HOP_BLOCKS * HOP_SIZE and (hop - HOP_FIRST) % HOP_SIZE == 0):
+        raise ValueError("dialect: hop")
+    out["rtpPt"], out["hop"] = pt, hop
     return out
+
+
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def hop_range(d: dict) -> str:
+    """Порты прыжков UDP: «20000-20999»."""
+    return f"{d['hop']}-{d['hop'] + HOP_SIZE - 1}"
+
+
+def enc_random(key: str, pad: str) -> str:
+    """Ключ VLESS Encryption из «xray vlessenc» (вид native) → вид «полностью случайный» + паддинг длин и паузы.
+    mlkem768x25519plus.native.0rtt.КЛЮЧ → mlkem768x25519plus.random.0rtt.ПАДДИНГ.КЛЮЧ (у сервера — 600s вместо 0rtt).
+    На сервере то же делает скрипт (sed) — здесь для проверок и телефона."""
+    parts = key.split(".")
+    if len(parts) < 4 or parts[0] != "mlkem768x25519plus" or not _RX2["encPad"].fullmatch(pad):
+        raise ValueError("vlessenc")
+    return ".".join([parts[0], "random", parts[2], pad, parts[-1]])
 
 
 def request(d: dict) -> str:
@@ -97,11 +157,78 @@ def mask(d: dict, password: str) -> dict:
     ]}
 
 
+def rtp_header(pt: int, ssrc: str) -> list:
+    """12 байт заголовка RTP перед каждым пакетом: версия 2, свой тип полезной нагрузки, случайные номер и время,
+    постоянный SSRC (так выглядит поток видеозвонка)."""
+    return [{"type": "hex", "packet": f"80{pt:02x}"}, {"rand": 6}, {"type": "hex", "packet": ssrc}]
+
+
+def udp_mask(d: dict, password: str, client: bool = False, hop_ip: str = "") -> dict:
+    """Finalmask варианта UDP (первый слой — внутренний): шифрование пакетов mKCP (AES-128-GCM), у клиента «шум»
+    (пустые пакеты в начале и раз в 30–60 с), снаружи — заголовок RTP, как у видеозвонка. hop_ip — адрес сервера
+    (только IP: так требует ядро): каждое соединение идёт на свой случайный порт из блока прыжков."""
+    d = check(d, full=True)
+    layers = [{"type": "mkcp-legacy", "settings": {"header": "", "value": password}}]
+    if client:
+        layers.append({"type": "noise", "settings": {"reset": "30-60", "noise": [{"rand": "40-180", "delay": "5-20"}]}})
+    layers.append({"type": "header-custom", "settings": {"client": rtp_header(d["rtpPt"], d["ssrcC"]),
+                                                         "server": rtp_header(d["rtpPt"], d["ssrcS"])}})
+    if client and hop_ip and _is_ip(hop_ip):
+        layers.append({"type": "udphop", "settings": {"mode": "perconnremote", "remoteIPs": [hop_ip.strip("[]")],
+                                                      "remotePorts": hop_range(d)}})
+    return {"udp": layers}
+
+
+def xhttp_server(d: dict) -> dict:
+    """Вариант HTTP на сервере: путь и сайт диалекта, паддинг запросов — только свой (чужие запросы отвергаются)."""
+    d = check(d, full=True)
+    return {"path": d["path"], "host": d["host"], "mode": "auto", "xPaddingBytes": d["xpad"]}
+
+
+def xhttp_extra(d: dict) -> dict:
+    """Вариант HTTP у клиента: свой паддинг запросов (тот же, что ждёт сервер)."""
+    d = check(d, full=True)
+    return {"xPaddingBytes": d["xpad"]}
+
+
+def _is_ip(host: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address((host or "").strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def is_vproto_ss(ss: dict) -> bool:
-    types = {x.get("type") for x in (((ss or {}).get("finalmask") or {}).get("tcp") or []) if isinstance(x, dict)}
-    return {"sudoku", "header-custom"} <= types
+    """Маскировка своего протокола в streamSettings: TCP (sudoku + HTTP-приветствие) или UDP (mKCP + RTP)."""
+    fm = (ss or {}).get("finalmask") or {}
+    tcp = {x.get("type") for x in (fm.get("tcp") or []) if isinstance(x, dict)}
+    udp = {x.get("type") for x in (fm.get("udp") or []) if isinstance(x, dict)}
+    return {"sudoku", "header-custom"} <= tcp or ({"mkcp-legacy", "header-custom"} <= udp and "xdns" not in udp)
+
+
+def _vless_enc(ob: dict) -> bool:
+    try:
+        user = ob["settings"]["vnext"][0]["users"][0]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return str(user.get("encryption") or "").startswith("mlkem768x25519plus.")
+
+
+def kind(srv) -> str:
+    """Вариант своего протокола ('tcp', 'http', 'udp') или '' — это не свой протокол."""
+    ob = getattr(srv, "outbound", None) or {}
+    ss = ob.get("streamSettings") or {}
+    if is_vproto_ss(ss):
+        return "udp" if ss.get("network") == "kcp" else "tcp"
+    xs = ss.get("xhttpSettings") or {}
+    if ss.get("network") == "xhttp" and (ss.get("security") or "none") == "none" and _vless_enc(ob) \
+            and xs.get("mode") == "packet-up" and "xPaddingBytes" in (xs.get("extra") or {}):
+        return "http"
+    return ""
 
 
 def is_vproto(srv) -> bool:
-    """Сервер говорит на своём протоколе (sudoku + HTTP-приветствие поверх голого TCP)."""
-    return is_vproto_ss(((getattr(srv, "outbound", None) or {}).get("streamSettings")) or {})
+    """Сервер говорит на своём протоколе (любой из трёх вариантов)."""
+    return bool(kind(srv))

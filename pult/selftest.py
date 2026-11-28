@@ -3711,18 +3711,46 @@ def t_vps_proto():
             check(False, f"опасный диалект принят: {key}={bad!r}")
         except ValueError:
             pass
+    for key, bad in (("rtpPt", 95), ("rtpPt", True), ("hop", 20500), ("hop", 40000), ("encPad", "50-1-2.1-0-1"),
+                     ("encPad", "100-1-2;id"), ("xpad", "1-2-3"), ("ssrcC", "zz000000")):
+        try:
+            dialect.check(dict(good, **{key: bad}), full=True)
+            check(False, f"опасный диалект 1.28 принят: {key}={bad!r}")
+        except ValueError:
+            pass
+    old26 = {k: good[k] for k in ("path", "query", "host", "ua", "server", "ctype", "padMin", "padMax")}
+    check(dialect.check(old26) == old26, "диалект 1.26 (без полей вариантов HTTP и UDP) по-прежнему подходит для TCP")
+    try:
+        dialect.check(old26, full=True)
+        check(False, "для трёх вариантов нужны все поля диалекта")
+    except ValueError:
+        pass
     uid, pw = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", vps.xdns_password()
     body = vps.proto_script(good, uid, pw)
     cfg = json.loads(body.split("<<'JSON'\n", 1)[1].split("\nJSON\n", 1)[0])
-    ib = cfg["inbounds"][0]
+    ib, ibh, ibu = cfg["inbounds"]
     tcp = ib["streamSettings"]["finalmask"]["tcp"]
     check(ib["port"] == "__PORT__" and ib["settings"]["decryption"] == "__DEC__" and ib["streamSettings"]["network"] == "raw"
           and [x["type"] for x in tcp] == ["sudoku", "header-custom"] and tcp[0]["settings"]["password"] == pw
           and tcp[0]["settings"]["ascii"] == "prefer_ascii",
-          "сервер: шифрование VLESS (ключ создаёт сервер), внутри sudoku «текст», снаружи HTTP-приветствие")
+          "сервер, TCP: шифрование VLESS (ключ создаёт сервер), внутри sudoku «текст», снаружи HTTP-приветствие")
+    xs = ibh["streamSettings"]
+    check(ibh["port"] == "__PORT2__" and ibh["settings"]["decryption"] == "__DEC__" and xs["network"] == "xhttp"
+          and xs["xhttpSettings"] == {"path": good["path"], "host": good["host"], "mode": "auto", "xPaddingBytes": good["xpad"]}
+          and "security" not in xs, "сервер, HTTP: XHTTP со своим путём, сайтом и паддингом диалекта")
+    us = ibu["streamSettings"]
+    udp = us["finalmask"]["udp"]
+    check(ibu["port"] == "__UPORT__" and ibu["settings"]["decryption"] == "__DEC__" and us["network"] == "kcp"
+          and us["kcpSettings"] == dialect.KCP_SERVER and [x["type"] for x in udp] == ["mkcp-legacy", "header-custom"]
+          and udp[0]["settings"] == {"header": "", "value": pw}
+          and udp[1]["settings"]["server"][0] == {"type": "hex", "packet": f"80{good['rtpPt']:02x}"}
+          and udp[1]["settings"]["server"][2] == {"type": "hex", "packet": good["ssrcS"]},
+          "сервер, UDP: mKCP с шифрованием пакетов, снаружи заголовок RTP (видеозвонок) со своим SSRC")
     check("vedomyj-proto" in body and "/usr/local/etc/xray/config.json" not in body and "CAP_NET_BIND_SERVICE" in body
-          and "for p in 80 8080 8880 2052 2082 2086 2095" in body and "chmod 640" in body,
-          "отдельная служба (основной Xray не трогается), первый свободный порт HTTP, пароль закрыт")
+          and "for p in 80 8080 8880 2052 2082 2086 2095" in body and "for p in 3478 3479 3480 3481 5349 19302 19303 19304"
+          in body and "chmod 640" in body and "vedomyj-proto-nat" in body and f"h={good['hop']};" in body
+          and f".random.\\1.{good['encPad']}.\\2/" in body,
+          "отдельная служба, свободные порты HTTP и UDP, свой блок прыжков, случайный вид шифрования с паддингом")
     check({"type": "field", "ip": ["geoip:private"], "outboundTag": "block"} in cfg["routing"]["rules"],
           "через протокол не попасть во внутреннюю сеть сервера")
     codes = set(re.findall(r"fail (\w+)", vps.PROTO_SCRIPT))
@@ -3730,32 +3758,71 @@ def t_vps_proto():
     if sys.platform != "win32" and shutil.which("bash"):
         r = sp.run(["bash", "-n"], input=body, capture_output=True, text=True)
         check(r.returncode == 0, f"скрипт без ошибок синтаксиса bash: {r.stderr[:200]}")
-    for args in ((good, "x;reboot", pw), (good, uid, "$(reboot)aaaaaaaaaaaa"), (dict(good, host="x;y"), uid, pw)):
+        _proto_script_run(good, uid, pw)
+    for args in ((good, "x;reboot", pw), (good, uid, "$(reboot)aaaaaaaaaaaa"), (dict(good, host="x;y"), uid, pw),
+                 (dict(good, hop=20001), uid, pw), (old26, uid, pw)):
         try:
             vps.proto_script(*args)
             check(False, f"опасные параметры приняты: {args[1:]}")
         except vps.VpsError:
             pass
-    enc = "mlkem768x25519plus.native.0rtt.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf"
-    check(vps.parse_proto_result(f"80|26.11.9|{enc}") == (80, "26.11.9", enc), "ответ сервера")
-    for bad in ("80|26.11.9", f"22|26.11.9|{enc}", f"80|x|{enc}", f"80|26.11.9|{enc};id"):
+    enc = f"mlkem768x25519plus.random.0rtt.{good['encPad']}.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf"
+    res = vps.parse_proto_result(f"8080|8880|3478|{good['hop']}|26.11.9|{enc}")
+    check(res == {"tcp": 8080, "http": 8880, "udp": 3478, "hop": good["hop"], "ver": "26.11.9", "enc": enc}, "ответ сервера")
+    check(vps.parse_proto_result(f"80|26.11.9|{enc}") == {"tcp": 80, "http": 0, "udp": 0, "hop": 0, "ver": "26.11.9", "enc": enc},
+          "ответ сервера 1.26 — только вариант TCP")
+    for bad in ("80|26.11.9", f"22|26.11.9|{enc}", f"80|x|{enc}", f"80|26.11.9|{enc};id", f"80|80|3478|0|26.11.9|{enc}",
+                f"80|8080|53|0|26.11.9|{enc}", f"80|8080|3478|20500|26.11.9|{enc}", f"80|8080|3478|0|26.11.9|{enc} x"):
         try:
             vps.parse_proto_result(bad)
             check(False, f"непонятный ответ принят: {bad}")
         except vps.VpsError:
             pass
-    link = vps.make_proto_link("203.0.113.10", 80, uid, enc, good, pw, "VPS · Свой протокол")
+    made = vps.make_proto_links("203.0.113.10", dict(res, tcp=80), uid, good, pw, "VPS · Свой протокол")
+    check([k for k, _l in made] == ["tcp", "http", "udp"], "три варианта — три ссылки")
+    link = made[0][1]
     srv = links.parse_link(link)
     ss = srv.outbound["streamSettings"]
     check(srv.outbound["settings"]["vnext"][0]["users"][0]["encryption"] == enc and ss["network"] == "tcp"
-          and not srv.insecure and srv.supported and dialect.is_vproto(srv) and ss["finalmask"] == dialect.mask(good, pw),
-          "ссылка: шифрование VLESS, диалект целиком в маскировке — QR на телефон переносит всё")
+          and not srv.insecure and srv.supported and dialect.kind(srv) == "tcp" and ss["finalmask"] == dialect.mask(good, pw),
+          "ссылка TCP: шифрование VLESS, диалект целиком в маскировке — QR на телефон переносит всё")
+    sh_ = links.parse_link(made[1][1])
+    ssh = sh_.outbound["streamSettings"]
+    check(dialect.kind(sh_) == "http" and sh_.name == "VPS · Свой протокол HTTP" and ssh["security"] == "none"
+          and ssh["xhttpSettings"] == {"path": good["path"], "host": good["host"], "mode": "packet-up",
+                                       "extra": {"xPaddingBytes": good["xpad"]}}
+          and sh_.outbound["settings"]["vnext"][0]["port"] == 8880 and sh_.supported and "finalmask" not in ssh,
+          "ссылка HTTP: XHTTP (много коротких запросов), путь, сайт и паддинг — как ждёт сервер")
+    su = links.parse_link(made[2][1])
+    ssu = su.outbound["streamSettings"]
+    fu = ssu["finalmask"]["udp"]
+    check(dialect.kind(su) == "udp" and su.name == "VPS · Свой протокол UDP" and ssu["kcpSettings"] == dialect.KCP
+          and [x["type"] for x in fu] == ["mkcp-legacy", "noise", "header-custom", "udphop"]
+          and fu[3]["settings"] == {"mode": "perconnremote", "remoteIPs": ["203.0.113.10"],
+                                    "remotePorts": f"{good['hop']}-{good['hop'] + 999}"}
+          and fu[2]["settings"]["client"][2] == {"type": "hex", "packet": good["ssrcC"]}
+          and su.outbound["settings"]["vnext"][0]["port"] == 3478 and su.supported,
+          "ссылка UDP: mKCP под видом RTP, «шум», каждое соединение — на свой порт из блока прыжков")
+    nohop = links.parse_link(vps.make_proto_links("vpn.example.org", res, uid, good, pw, "X")[2][1])
+    check([x["type"] for x in nohop.outbound["streamSettings"]["finalmask"]["udp"]] == ["mkcp-legacy", "noise", "header-custom"]
+          and links.parse_link(vps.make_proto_links("203.0.113.10", dict(res, hop=0), uid, good, pw, "X")[2][1])
+          .outbound["streamSettings"]["finalmask"]["udp"][-1]["type"] == "header-custom",
+          "без прыжков, если сервер задан именем (ядру нужен IP) или сервер их не поставил")
+    old_link = links.parse_link(vps.make_proto_link("203.0.113.10", 80, uid, enc, old26, pw, "VPS 1.26"))
+    check(dialect.kind(old_link) == "tcp", "ссылка 1.26 — по-прежнему свой протокол (TCP)")
+    for other in ("vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:443?type=xhttp&security=reality&pbk=abc"
+                  "&sni=a.ru&path=%2Fx#R", "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=kcp#K"):
+        check(not dialect.is_vproto(links.parse_link(other)), f"обычный сервер не принят за свой протокол: {other[-1]}")
     check(xray.needs_new_core(srv, "26.9.30") and not xray.needs_new_core(srv, "26.11.9")
-          and xray.proxy_outbounds(srv, "proxy", False, "26.9.30") == [{"tag": "proxy", "protocol": "blackhole"}],
-          "у старого ядра — заглушка и подсказка обновить")
+          and xray.proxy_outbounds(srv, "proxy", False, "26.9.30") == [{"tag": "proxy", "protocol": "blackhole"}]
+          and xray.proxy_outbounds(su, "proxy", False, "26.9.30") == [{"tag": "proxy", "protocol": "blackhole"}]
+          and xray.needs_new_core(sh_, "26.9.30"), "у старого ядра — заглушка и подсказка обновить")
     obs = xray.proxy_outbounds(srv, "proxy", False, "26.11.9")
     check(xray.mask_outbounds([dict(o) for o in obs], "26.11.9")[0]["streamSettings"]["finalmask"] == dialect.mask(good, pw),
           "дробление первого пакета не трогает свой диалект сервера")
+    obs = xray.proxy_outbounds(su, "proxy", False, "26.11.9")
+    check(xray.mask_outbounds([dict(o) for o in obs], "26.11.9")[0]["streamSettings"]["finalmask"] == ssu["finalmask"],
+          "и маскировку варианта UDP")
     tmp = tempfile.mkdtemp(prefix="pult-selftest-")
     e = None
     orig_start = vps.start
@@ -3783,28 +3850,98 @@ def t_vps_proto():
         check(protect.PRO_KEYS.count("exp_proto") == 1 and settings_mod.DEFAULTS["exp_proto"] is False,
               "эксперимент выключен по умолчанию и есть в профессиональных настройках")
         e.settings["exp_proto"] = True
-        scenario["lines"] = ["PULT_STEP:proto", f"PULT_RESULT:8080|26.11.9|{enc}"]
+        scenario["lines"] = ["PULT_STEP:proto", f"PULT_RESULT:8080|8880|3478|21000|26.11.9|{enc}"]
         name = e.vps_proto(vid)
-        srv = next(x for x in e.servers if x.name == name)
+        trio = [next(x for x in e.servers if x.name == name + suf) for suf in ("", " HTTP", " UDP")]
+        srv = trio[0]
         upw = srv.outbound["streamSettings"]["finalmask"]["tcp"][0]["settings"]["password"]
         v = srv.outbound["settings"]["vnext"][0]
         check(dialect.is_vproto(srv) and upw in scenario["bodies"][-1] and v["port"] == 8080 and v["address"] == "203.0.113.10"
               and e.vps_view()[0]["proto"] == 8080, "сервер добавлен на порту, который выбрал сервер; пароль у них один")
-        check(e.server_info(srv)["protocol"] == dialect.LABEL, "в списке подписан VEDOMYJ")
-        check(srv in e.pool(), "эксперимент включён — «Авто» пробует свой протокол")
+        check([dialect.kind(x) for x in trio] == ["tcp", "http", "udp"]
+              and [x.outbound["settings"]["vnext"][0]["port"] for x in trio] == [8080, 8880, 3478]
+              and trio[2].outbound["streamSettings"]["finalmask"]["udp"][0]["settings"]["value"] == upw
+              and e.vps_view()[0]["proto_ports"] == {"http": 8880, "udp": 3478, "hop": 21000},
+              "добавлены все три варианта на портах сервера (TCP, HTTP, UDP + прыжки)")
+        check(all(e.server_info(x)["protocol"] == dialect.LABEL for x in trio), "в списке подписаны VEDOMYJ")
+        check(all(x in e.pool() for x in trio), "эксперимент включён — «Авто» пробует все три варианта")
         e.settings["exp_proto"] = False
-        check(srv not in e.pool() and srv in e.servers, "эксперимент выключен — «Авто» его не трогает, сервер в списке")
+        check(all(x not in e.pool() and x in e.servers for x in trio),
+              "эксперимент выключен — «Авто» их не трогает, серверы в списке")
         e.settings["exp_proto"] = True
         req1 = dialect.request(dialect.check({k: v for k, v in _dial_of(srv).items()}))
         e.vps_proto(vid)
         same = [x for x in e.servers if x.name == name]
         check(len(same) == 1 and dialect.request(_dial_of(same[0])) != req1, "«Новый диалект»: одна ссылка, приветствие другое")
+        check(all(len([x for x in e.servers if x.name == name + suf]) == 1 for suf in (" HTTP", " UDP"))
+              and sum(1 for x in e.settings["manual_links"] if name in links.parse_link(x).name) == 3, "«Новый диалект» меняет все три варианта, старые ссылки убраны")
         text = "\n".join(e.logs)
         check(upw not in text and "vless://" not in text, "пароль и ссылка не попадают в журнал")
     finally:
         engmod.vps.start = orig_start
         if e:
             e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _proto_script_run(dial: dict, uid: str, pw: str) -> None:
+    """Скрипт своего протокола целиком, но с подставными командами (xray, ss, systemctl, iptables) и путями во
+    временной папке: порты выбираются как надо, ключ получает случайный вид и паддинг, настройки — правильный JSON."""
+    import subprocess as sp
+    from pult import dialect
+    tmp = tempfile.mkdtemp(prefix="pult-proto-sh-")
+    try:
+        bin_ = os.path.join(tmp, "bin")
+        os.makedirs(bin_)
+        fakes = {
+            "id": "echo 0",
+            "ss": 'L() { for a in "$@"; do echo "LISTEN 0 4096 $a 0.0.0.0:*"; done; }; '
+                  'case "$*" in *t*) L 0.0.0.0:22 0.0.0.0:80 [::]:8080;; *) L 0.0.0.0:3478 0.0.0.0:$BUSYUDP *:53;; esac',
+            "systemctl": "exit 0", "iptables": "exit 0", "chown": "exit 0", "sleep": "exit 0",
+            "xray": 'case "$1" in version) echo "Xray 26.11.9 (Xray, Penetrates Everything.)";; '
+                    'vlessenc) echo "Authentication: X25519"; '
+                    'echo "\\"decryption\\": \\"mlkem768x25519plus.native.600s.PRIVkeyPRIVkeyPRIVkeyPRIVkey_-12345\\""; '
+                    'echo "\\"encryption\\": \\"mlkem768x25519plus.native.0rtt.PUBkeyPUBkeyPUBkeyPUBkey_-123456\\""; '
+                    'echo "Authentication: ML-KEM-768"; '
+                    'echo "\\"decryption\\": \\"mlkem768x25519plus.native.600s.SEED\\""; '
+                    'echo "\\"encryption\\": \\"mlkem768x25519plus.native.0rtt.$(printf %0400d 0)\\"";; '
+                    'run) exit 0;; esac',
+        }
+        for name, code in fakes.items():
+            with open(os.path.join(bin_, name), "w", encoding="utf-8") as f:
+                f.write("#!/bin/bash\n" + code + "\n")
+            os.chmod(os.path.join(bin_, name), 0o755)
+        body = vps.proto_script(dial, uid, pw)
+        for real in ("/usr/local/etc/xray-proto", "/etc/systemd/system", "/usr/local/sbin"):
+            body = body.replace(real, tmp + real)
+            os.makedirs(tmp + real, exist_ok=True)
+        body = body.replace("X=/usr/local/bin/xray", f"X={bin_}/xray")
+        busy = dial["hop"] + 500  # чей-то UDP внутри блока прыжков диалекта — сервер берёт следующий блок
+        env = dict(os.environ, PATH=bin_ + os.pathsep + os.environ.get("PATH", ""), BUSYUDP=str(busy))
+        r = sp.run(["bash", "-s"], input=body, capture_output=True, text=True, env=env, timeout=60)
+        res = next((ln[12:] for ln in r.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        check(bool(res), f"скрипт с подставными командами дошёл до конца: {r.stdout[-300:]} {r.stderr[-300:]}")
+        if not res:
+            return
+        got = vps.parse_proto_result(res)
+        nxt = dial["hop"] + 1000 if dial["hop"] + 1000 < dialect.HOP_FIRST + dialect.HOP_BLOCKS * 1000 else dialect.HOP_FIRST
+        check(got["tcp"] == 8880 and got["http"] == 2052 and got["udp"] == 3479 and got["hop"] == nxt,
+              f"порты: свободные HTTP и UDP, блок прыжков без чужих служб: {got['tcp']}/{got['http']}/{got['udp']}/{got['hop']}")
+        pad = dial["encPad"]
+        check(got["enc"] == f"mlkem768x25519plus.random.0rtt.{pad}.PUBkeyPUBkeyPUBkeyPUBkey_-123456",
+              "ключ клиента — короткий (X25519), вид «полностью случайный», свой паддинг")
+        with open(tmp + "/usr/local/etc/xray-proto/config.json", encoding="utf-8") as f:
+            cfg = json.load(f)
+        dec = f"mlkem768x25519plus.random.600s.{pad}.PRIVkeyPRIVkeyPRIVkeyPRIVkey_-12345"
+        check([i["port"] for i in cfg["inbounds"]] == [8880, 2052, 3479]
+              and all(i["settings"]["decryption"] == dec for i in cfg["inbounds"]),
+              "настройки сервера: порты подставлены числами, закрытый ключ — у всех трёх входов")
+        nat = open(tmp + "/usr/local/sbin/vedomyj-proto-nat", encoding="utf-8").read()
+        unit = open(tmp + "/etc/systemd/system/vedomyj-proto.service", encoding="utf-8").read()
+        check(f"--dport {nxt}:{nxt + 999} -j REDIRECT --to-ports 3479" in nat and "@" not in nat.split("\n", 2)[2]
+              and "ExecStartPre=+" in unit and "vedomyj-proto-nat add" in unit and "vedomyj-proto-nat del" in unit,
+              "прыжки: блок портов перенаправляется на порт UDP, правило ставится и убирается вместе со службой")
+    finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 

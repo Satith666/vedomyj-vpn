@@ -1778,7 +1778,7 @@ function renderVpsBox() {
         ${protoOn() && !h.bridge_of ? `<button class="btn btn-small" data-vproto="${esc(h.id)}" data-again="${h.proto ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.proto ? "refresh" : "shield")}${t(h.proto ? "vps_proto_again" : "vps_proto_btn")}</button>` : ""}
         ${xdnsOn() && !h.bridge_of ? `<button class="btn btn-small" data-vxdns="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("globe")}${t("vps_xdns_btn")}</button>` : ""}
       </div>
-      ${h.proto && protoOn() ? `<p class="hint" style="margin:0">${esc(t("vps_proto_have", { p: h.proto }))}</p>` : ""}
+      ${h.proto && protoOn() ? `<p class="hint" style="margin:0">${esc(protoHave(h))}</p>` : ""}
       ${h.xdns && xdnsOn() ? `<p class="hint" style="margin:0">${esc(t("vps_xdns_have", { d: h.xdns }))}</p>` : ""}
       ${(h.awg_devices || []).length ? `<div class="vps-friends">${h.awg_devices.map(d => `<div class="vps-friend">
         <span class="list-text"><b>${esc(d.name)}</b><span>${esc(t("vps_awg_dev_made", { d: dateStr(d.ts) }))}</span></span>
@@ -1884,6 +1884,13 @@ async function awgRouterModal(devId, name) {
 /* Мост через российский сервер: адрес российского VPS — на него ставится Xray, который ведёт на этот сервер. */
 const xdnsOn = () => !!(S && S.pro && S.pro.keys && S.pro.keys.exp_xdns);
 const protoOn = () => !!(S && S.pro && S.pro.keys && S.pro.keys.exp_proto);
+const protoHave = h => {   // «Свой протокол: TCP 8080, HTTP 8880, UDP 3478 (+ прыжки 21000–21999)»
+  const pp = h.proto_ports || {};
+  let s = "TCP " + h.proto;
+  if (pp.http) s += ", HTTP " + pp.http;
+  if (pp.udp) s += ", UDP " + pp.udp + (pp.hop ? " " + t("vps_proto_hop", { a: pp.hop, b: pp.hop + 999 }) : "");
+  return t("vps_proto_have", { p: s });
+};
 
 /* DNS-туннель (эксперимент): свой домен → две записи у регистратора → установка на сервер */
 function vpsXdnsModal(h) {

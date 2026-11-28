@@ -17,6 +17,8 @@ import re
 import struct
 import zlib
 from dataclasses import dataclass, field
+
+from . import dialect
 from urllib.parse import quote, unquote, urlsplit
 
 PROXY_PROTOCOLS = ("vless", "vmess", "trojan", "shadowsocks", "socks", "http", "wireguard", "hysteria")
@@ -433,6 +435,8 @@ def build_stream(p: dict, address: str, default_security: str = "none") -> dict:
         dom = xdns_domain_of(ss) if net == "kcp" else ""
         if dom:
             ss["kcpSettings"] = xdns_kcp(dom)  # DNS-туннель: маленькие пакеты mKCP, свои настройки скорости
+        elif net == "kcp" and dialect.is_vproto_ss(ss):
+            ss["kcpSettings"] = dict(dialect.KCP)  # свой протокол, вариант UDP: свои размеры пакета и скорости
     return ss
 
 

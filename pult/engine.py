@@ -4295,6 +4295,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""),
                  "proto": int((h.get("proto") or {}).get("port") or 0),
+                 "proto_ports": {k: int((h.get("proto") or {}).get(k) or 0) for k in ("http", "udp", "hop")},
                  "awg_devices": [{"id": d["id"], "name": d.get("name", ""), "ts": d.get("ts", 0)} for d in h.get("awg_peers") or []],
                  "friends": [{"id": f["id"], "name": f.get("name", ""), "ts": f.get("ts", 0)}
                              for f in h.get("friends") or []]}
@@ -4438,27 +4439,32 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         return name
 
     def vps_proto(self, vps_id: str) -> str:
-        """1.26, эксперимент: свой протокол VEDOMYJ — шифрование VLESS + случайный диалект (pult/dialect.py) на
-        отдельной службе своего сервера. Повторный вызов — новый диалект (старая ссылка заменяется)."""
+        """Свой протокол VEDOMYJ (эксперимент): шифрование VLESS + случайный диалект (pult/dialect.py) на отдельной
+        службе своего сервера. 1.28 — три варианта (TCP, HTTP, UDP); «Авто» берёт тот, что работает в этой сети
+        (через замёрзший TCP данные не идут — проверка «16 КБ» опускает его ниже). Повторный вызов — новый
+        диалект и новые ключи (прежние ссылки заменяются)."""
         if not self.settings.get("exp_proto"):
             raise RuntimeError("Сначала включи эксперимент «Свой протокол» в профессиональных настройках.")
         h = self._vps_find(vps_id)
         dial, uid, pw = dialect.make(), str(__import__("uuid").uuid4()), vps.xdns_password()
         result = self._vps_run(h, vps.proto_script(dial, uid, pw), "Свой протокол не установился", timeout=600.0)
+        name = f"{h.get('name') or 'VPS'} · {i18n.tr(dialect.NAME)}"
         try:
-            port, _ver, enc = vps.parse_proto_result(result)
-            name = f"{h.get('name') or 'VPS'} · {i18n.tr(dialect.NAME)}"
-            link = vps.make_proto_link(h["host"], port, uid, enc, dial, pw, name)
+            res = vps.parse_proto_result(result)
+            made = vps.make_proto_links(h["host"], res, uid, dial, pw, name)
         except vps.VpsError as exc:
             raise RuntimeError(f"Свой протокол не установился: {exc}") from exc
+        names = {name + dialect.KIND_NAMES[k] for k in dialect.KINDS}
         old = [x for x in self.settings.get("manual_links", []) if x.startswith("vless://")
-               and (links.parse_link(x) or Server(name="", protocol="")).name == name]
-        if old:  # новый диалект: прежняя ссылка больше не подходит
+               and (links.parse_link(x) or Server(name="", protocol="")).name in names]
+        if old:  # новый диалект: прежние ссылки больше не подходят
             self.settings["manual_links"] = [x for x in self.settings["manual_links"] if x not in old]
-        h["proto"] = {"port": port, "ts": int(time.time())}
+        h["proto"] = {"port": res["tcp"], "http": res["http"], "udp": res["udp"], "hop": res["hop"],
+                      "ts": int(time.time())}
         self.save()
-        self.add_servers(link)
-        self.log(f"Свой сервер «{h.get('name', '')}»: свой протокол установлен, он добавлен в свои серверы.")
+        self.add_servers("\n".join(link for _k, link in made))
+        kinds = ", ".join({"tcp": "TCP", "http": "HTTP", "udp": "UDP"}[k] for k, _l in made)
+        self.log(f"Свой сервер «{h.get('name', '')}»: свой протокол установлен ({kinds}), он добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")
         return name
