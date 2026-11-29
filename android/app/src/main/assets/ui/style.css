@@ -80,7 +80,8 @@ p { margin: 0; }
 .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 8px 0 16px;
   background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar.sub { padding-left: 4px; }
-.brand { display: flex; align-items: center; gap: 10px; font: 600 18px var(--font-num); white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 10px; font: 600 18px var(--font-num); white-space: nowrap; min-width: 0; }
+.brand span { overflow: hidden; text-overflow: ellipsis; }
 .brand-mark { width: 28px; height: 28px; border-radius: 8px; }
 .top-title { font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--soft); }
@@ -469,3 +470,9 @@ details.card-pad .btns { margin-top: 10px; }
   border-radius: 10px; border: 1px solid var(--line); }
 .dns-recs code { overflow-wrap: anywhere; user-select: all; font-size: 12.5px; }
 .dns-recs span { color: var(--muted, inherit); }
+
+/* узкий телефон (360 px и меньше) или крупный шрифт: шапка не вылезает за экран — «Семья» только значком */
+@media (max-width: 380px) {
+  #familyTxt { display: none; }
+  .fam-btn { padding: 0 10px; }
+}
