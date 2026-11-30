@@ -4555,7 +4555,8 @@ def t_api():
             return json.loads(opener.open(urllib.request.Request(f"http://127.0.0.1:{port}/api/state",
                                                                  headers={"X-Token": "tok"}), timeout=5).read())
         check(not call("pin_set", pin="12ab")["ok"], "пин-код — только цифры")
-        check(call("pin_set", pin="2468", minutes=5)["ok"] and e.settings["pin_hash"] and "2468" not in json.dumps(e.settings),
+        # пин как значение-строка нигде не лежит (просто цифры «2468» могут случайно оказаться внутри времени проверки)
+        check(call("pin_set", pin="2468", minutes=5)["ok"] and e.settings["pin_hash"] and '"2468"' not in json.dumps(e.settings),
               "пин-код хранится только хешем")
         ui.lock_window()
         st = state()
@@ -5331,6 +5332,74 @@ def t_auto_scope():
     finally:
         engmod.services.check_all = old_check_all
         DEAD.discard("sb1.example")
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Автонастройка: сразу включает рабочий сервер; что человек выбрал сам — остаётся; «Остановить» — быстро")
+def t_auto_early():
+    import threading as th
+    from concurrent.futures import ThreadPoolExecutor
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    old_check_all = engmod.services.check_all
+    try:
+        e = make_engine(tmp)
+        e._monitor_tick = lambda tick: None
+        e.startup()
+        q = "?security=reality&pbk=K&sni=a.com&type=tcp"
+        e.add_servers(f"vless://71111111-1111-4111-8111-111111111111@ea1.example:443{q}#E1\n"
+                      f"vless://72222222-2222-4222-8222-222222222222@ea2.example:443{q}#E2\n"
+                      f"vless://73333333-3333-4333-8333-333333333333@ea3.example:443{q}#E3")
+        wait_idle(e)
+        by = {x.name: x for x in e.servers}
+        engmod.services.check_all = lambda paths, svcs=None, on_result=None, stop_event=None: {}
+        e.update_geo = lambda *a, **k: None
+        check(not e.connected, "до автонастройки VPN выключен")
+        e.auto_setup()
+        wait_idle(e)
+        text = "\n".join(e.logs)
+        check("сразу включаю рабочий сервер" in text, "первый ответивший сервер включается сразу, не дожидаясь конца проверки")
+        check(e.connected and e.current is e.best(), f"в конце — лучший сервер: {e.current and e.current.name}")
+        # человек сам выбрал сервер, пока шла автонастройка, — его выбор остаётся
+        e.disconnect()
+        wait_idle(e)
+        real_speed = e.speed_top
+
+        def user_picks(n):
+            e.note_user_conn()
+            e.set_method("server")
+            e.connect(by["E3"])
+        e.speed_top = user_picks
+        e.auto_setup()
+        e.speed_top = real_speed
+        wait_idle(e)
+        check(e.connected and e.current is by["E3"] and e.method() == "server",
+              f"выбор человека во время автонастройки не перебит: {e.current and e.current.name}, способ {e.method()}")
+        check("ты сам выбрал «E3»" in "\n".join(e.logs), "в журнале — почему сервер не сменён")
+        # «Остановить» во время долгих замеров: не ждём их конца
+        stop = th.Event()
+        pool = ThreadPoolExecutor(max_workers=2)
+        futs = {pool.submit(time.sleep, 5): 1, pool.submit(time.sleep, 5): 2}
+        th.Timer(0.3, stop.set).start()
+        t0 = time.monotonic()
+        got = list(tester._completed(futs, stop))
+        dt = time.monotonic() - t0
+        pool.shutdown(wait=False, cancel_futures=True)
+        check(got == [None] and dt < 1.0, f"проверка серверов останавливается сразу: {dt:.2f} с")
+        engmod.services.check_all = old_check_all
+        old_cs = services.check_service
+        services.check_service = lambda svc, port: (time.sleep(5), {"state": services.OK, "detail": "", "ms": 1})[1]
+        stop2 = th.Event()
+        th.Timer(0.3, stop2.set).start()
+        t0 = time.monotonic()
+        services.check_all({"direct": None}, services.SERVICES[:3], stop_event=stop2)
+        dt = time.monotonic() - t0
+        services.check_service = old_cs
+        check(dt < 1.5, f"проверка сервисов останавливается сразу: {dt:.2f} с")
+    finally:
+        engmod.services.check_all = old_check_all
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

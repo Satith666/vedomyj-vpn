@@ -93,7 +93,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.conn_stop = threading.Event()
         self._lane = threading.local()
         self.logs: collections.deque = collections.deque(maxlen=500)
-        self.live: dict = {"ping": None, "proxy_down": 0.0, "proxy_up": 0.0, "direct_down": 0.0, "direct_up": 0.0,
+        self.live: dict = {"ping": None, "weak": False, "proxy_down": 0.0, "proxy_up": 0.0, "direct_down": 0.0, "direct_up": 0.0,
                            "exit_ip": "", "exit_loc": "", "direct_ping": None}
         self.connections: dict[str, dict] = {}
         self._apps_off = False  # ядро не поняло правила по процессам (старая версия) — приложения без своих маршрутов
@@ -364,8 +364,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Кнопка «Остановить»: долгая фоновая задача, а если её нет — подключение."""
         if self.bg_busy():
             self.stop_event.set()
+            self.busy_text = "Останавливаю"
+            self.notify("busy", active=True, text=self.busy_text)
         elif self.conn_busy():
             self.conn_stop.set()
+            self.conn_text = "Останавливаю"
+            self.notify("conn", active=True, text=self.conn_text)
 
     def save(self) -> None:
         self.settings["results"] = {s.key: s.result for s in self.servers if s.result}
@@ -853,7 +857,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         rate = fail / (ok + fail)
         return self.HIST_PENALTY * rate if rate > 0.2 else 0.0
 
-    def test_all(self, servers: list[Server] | None = None) -> int:
+    def test_all(self, servers: list[Server] | None = None, early: bool = False) -> int:
+        """Проверка серверов. early — автонастройка: первый ответивший сервер (из тех, что берёт «Авто») сразу
+        включается своей очередью, не дожидаясь конца проверки, — чтобы интернет был, пока ищется лучший."""
         self._need_xray()
         servers = servers if servers is not None else self.servers
         if not servers:
@@ -872,8 +878,23 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.progress(f"Проверяю серверы ({sum(1 for s in servers if not s.stub)})")
         self._core_versions()
         self._pin_server_dns(servers)
+        on_result = self._on_result
+        if early:
+            started = [False]
+            t0 = self._mono()
+
+            def on_result(srv: Server) -> None:
+                self._on_result(srv)
+                if started[0] or not (srv.result or {}).get("ok") or srv.result.get("testing"):
+                    return
+                if self._user_conn_at > t0 or self.method() not in ("auto", "server") or self.conn_busy() \
+                        or (self.connected and not self.live.get("weak")) or srv not in self.pool():
+                    return
+                started[0] = True
+                self.log(f"Автонастройка: сразу включаю рабочий сервер «{srv.name}», дальше ищу лучший.")
+                self.run_task("Включаю рабочий сервер", self.connect, srv, lane="conn")
         working = tester.test_servers(self.paths, servers, self.settings["ping_host"], self.settings["ping_path"],
-                                      self._on_result, self.stop_event, self.log, ensure_core=self.ensure_legacy,
+                                      on_result, self.stop_event, self.log, ensure_core=self.ensure_legacy,
                                       mask_retry=bool(self.settings.get("mask_auto", True)),
                                       fp_retry=bool(self.settings.get("fp_auto", True)))
         self.notify("servers")
@@ -1254,6 +1275,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self._tun_up_at = time.time() if self.tun_active else 0.0
             self.resolve("connect", "core_crash", "no_working", "server_down", "port_busy", "kill_switch")
             self._ping_failures = 0
+            self.live["weak"] = False
             self._slow_count = 0
             self._stats_prev = None
             self._health_at = self._mono()  # только что подключились и проверили — следующая проверка через 20 с
@@ -3541,13 +3563,17 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         elif not self.servers:
             raise RuntimeError("Сначала добавь подписку — кнопка «Добавить подписку» на главной.")
         self.check_stop()
+        t0 = self._mono()  # что человек сам включит во время автонастройки — то и останется
         scope = self.auto_scope()
-        mine = [x for x in self.servers if x.sub_id == scope] if scope else None
-        working = self.test_all(mine)
+        mine = [x for x in self.servers if x.sub_id == scope] if scope else list(self.servers)
+        # сначала — те, что работали в прошлый раз (быстрые вперёд): первый ответивший сразу включается
+        good = {s.key: i for i, s in enumerate(tester.ranked(mine, key=self._rank_key()))}
+        mine.sort(key=lambda x: good.get(x.key, len(good)))
+        working = self.test_all(mine, early=True)
         if scope and not working:
             # в выбранной подписке ничего не работает — без VPN не оставляем: проверяем остальные
             self.log(f"Автонастройка: в подписке «{self._sub_name(scope)}» ни один сервер не отвечает — проверяю остальные.")
-            working = self.test_all([x for x in self.servers if x.sub_id != scope])
+            working = self.test_all([x for x in self.servers if x.sub_id != scope], early=True)
         if not working:
             raise RuntimeError("Ни один сервер не отвечает. Проверь интернет или обнови подписку.")
         try:
@@ -3557,7 +3583,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except Exception as exc:
             self.log(f"Замер скорости не удался: {exc}")
         self.check_stop()
-        if self.method() != "auto":
+        user_chose = self._user_conn_at > t0 and (self.connected or bool(self.awg_active))
+        if self.method() != "auto" and not user_chose:
             # «Автонастройка» — это «Авто»: лучший обычный сервер и автопереход при сбое. Без этого после
             # нажатия WARP или AmneziaWG (способ «AmneziaWG») выбирать было не из чего: «Не удалось выбрать сервер»
             self.log(f"Автонастройка: способ «{self.METHODS[self.method()]}» → «Авто».")
@@ -3569,12 +3596,22 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.settings["engine_pick"] = "auto"
             self.save()
             best = self.best()
-        if not best:
+        if not best and not user_chose:
             raise RuntimeError("Не удалось выбрать сервер: рабочие есть только среди AmneziaWG и экспериментов. "
                                "Включи AmneziaWG кнопкой «Способ → AmneziaWG».")
-        self.connect(best)
-        steps.append(f"сервер: {best.name}")
-        r = best.result
+        if user_chose:
+            mine_now = self.current.name if self.connected and self.current else "AmneziaWG"
+            self.log(f"Автонастройка: ты сам выбрал «{mine_now}» — оставляю его (по проверке лучший — «{best.name}»)."
+                     if best else f"Автонастройка: ты сам выбрал «{mine_now}» — оставляю его.")
+            steps.append(f"сервер: {mine_now} (твой выбор)")
+            best = self.current if self.connected and self.current else best
+        else:
+            with self._conn_lock:  # ранний сервер мог ещё подключаться — дожидаемся и переключаем на лучший
+                same = self.connected and self.current is not None and self.current.key == best.key
+            if not same:
+                self.connect(best)
+            steps.append(f"сервер: {best.name}")
+        r = (best.result if best else None) or {}
         if r.get("ping_ms") is not None:
             steps.append(f"пинг {r['ping_ms']} мс")
         if r.get("speed_mbps"):
@@ -4795,6 +4832,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self._on_result(srv)
                 return False
             self.live["ping"] = r["ping_ms"]
+            self.live["weak"] = False
             self._ping_failures = 0
             self.notify("live")
             return True
@@ -5154,6 +5192,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self._note_quality(self.current.key, bool(r["ok"]))
         if r["ok"]:
             self._ping_failures = 0
+            self.live["weak"] = False
             if r["ping_ms"] is not None:
                 self.live["ping"] = r["ping_ms"]
                 self._ping_at = self._mono()
@@ -5167,7 +5206,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.resolve("server_down")
         else:
             self._ping_failures += 1
-            self.live["ping"] = None
+            if self._ping_failures >= 2:  # одна неудачная проверка — ещё не беда (потерялся пакет): кнопка жёлтая
+                self.live["ping"] = None  # только когда сервер не ответил два раза подряд
+                self.live["weak"] = True
             if self._tun_broken_check():
                 return
             if self._ping_failures >= 2:
@@ -5180,6 +5221,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             # проверка не прошла, а данные с сервера приходят — он работает (диспетчер, правило 1)
             self._ping_failures = 0
             self._slow_count = 0
+            self.live["weak"] = False
+            self.notify("live")
             return
         if need and self.settings.get("autopilot") and not self.conn_busy() and time.time() >= self._ladder_next:
             # в очереди подключения: долгая фоновая задача (скачивание, проверка) не задерживает переход

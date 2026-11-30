@@ -936,6 +936,14 @@ RULES: list[tuple[str, str]] = [
 
     # --- автонастройка и автопилот ---
     (r"Автонастройка готова — ", "Auto setup done — "),
+    (r" \(твой выбор\)", " (your choice)"),
+    (r"^Автонастройка: сразу включаю рабочий сервер «(.+?)», дальше ищу лучший\.$",
+     r"Auto setup: turning on the working server “\1” right away, still looking for the best one."),
+    (r"^Включаю рабочий сервер$", "Turning on a working server"),
+    (r"^Автонастройка: ты сам выбрал «(.+?)» — оставляю его \(по проверке лучший — «(.+?)»\)\.$",
+     r"Auto setup: you picked “\1” yourself — keeping it (the check found “\2” the best)."),
+    (r"^Автонастройка: ты сам выбрал «(.+?)» — оставляю его\.$", r"Auto setup: you picked “\1” yourself — keeping it."),
+    (r"^Останавливаю$", "Stopping"),
     (r"поправлены маршруты: ", "routes fixed: "),
     (r"все сервисы работают", "all services work"),
     (r"не открываются: ", "not opening: "),

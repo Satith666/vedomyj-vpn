@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from . import certpin, netutil, singbox, xray as xraymod
 from .links import Server
@@ -204,11 +204,11 @@ def _test_group(paths: Paths, exe: str, candidates: list[Server], ping_host: str
                        for srv, port in zip(chunk, ports)}
             pending = set(futures)
             try:
-                for fut in as_completed(futures):
-                    pending.discard(fut)
-                    if stop_event and stop_event.is_set():
+                for fut in _completed(futures, stop_event):
+                    if fut is None:  # нажали «Остановить» — не ждём долгих замеров (раньше до полуминуты)
                         cancelled = True
                         break
+                    pending.discard(fut)
                     srv = futures[fut]
                     r = fut.result()
                     old_speed = (previous.get(id(srv)) or {}).get("speed_mbps")
@@ -233,8 +233,8 @@ def _test_group(paths: Paths, exe: str, candidates: list[Server], ping_host: str
                     on_result(srv)
             finally:
                 if cancelled:
-                    proc.stop()  # оставшиеся замеры сразу оборвутся
-                pool.shutdown(wait=True, cancel_futures=True)
+                    proc.stop()  # оставшиеся замеры сразу оборвутся (ядро проверки выключено)
+                pool.shutdown(wait=not cancelled, cancel_futures=True)
         finally:
             proc.stop()
         if cancelled:
@@ -246,6 +246,21 @@ def _test_group(paths: Paths, exe: str, candidates: list[Server], ping_host: str
                     on_result(srv)
             break
     return working
+
+
+def _completed(futures, stop_event, tick: float = 0.25):
+    """Как as_completed, но каждые 0,25 с смотрит на «Остановить»: тогда отдаёт None и заканчивает."""
+    pending = set(futures)
+    while pending:
+        if stop_event and stop_event.is_set():
+            yield None
+            return
+        done, pending = wait(pending, timeout=tick, return_when=FIRST_COMPLETED)
+        for fut in done:
+            if stop_event and stop_event.is_set():
+                yield None
+                return
+            yield fut
 
 
 def _ping_with_retry(host: str, path: str, port: int, stop_event=None) -> dict:

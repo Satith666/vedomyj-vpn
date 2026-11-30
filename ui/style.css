@@ -1020,22 +1020,71 @@ textarea.input { height: auto; }
 .con-main { justify-content: space-between; }        /* лишняя высота — поровну между блоками, а не дыркой внизу */
 .con-main .con-foot { margin-top: 0; }
 
-/* Окно уменьшено целиком (html.fit, см. fitWindow в app.js): раскладка — как в широком окне. Правила для узкого окна
-   (@media) смотрят на ширину окна до уменьшения, поэтому здесь они возвращаются к «широким». */
-html.fit .page { padding: 16px 20px 76px; }
-html.fit .con-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-html.fit .selects { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-html.fit .selects > :last-child { grid-column: auto; }
-html.fit .con-main { padding: 14px 16px; }
-html.fit .con-main .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-html.fit .con-main .stats > div:last-child { grid-column: auto; }
-html.fit .rt-row { flex-wrap: nowrap; }
-html.fit .rt-line { display: block; }
-html.fit .nw-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-html.fit .con-toggles .tg-text b { min-width: 186px; }
-html.fit .srv { grid-template-columns: 34px minmax(0, 1fr) 64px 84px 32px; }
-html.fit .srv .proto { display: block; }
-html.fit .hero-top { flex-wrap: wrap; }
-.con-toggles .tg-row { padding-left: 10px; padding-right: 10px; }
-.methods.m-list { gap: 6px; }
-.m-list .m-opt { min-height: 30px; }
+/* ---------- 1.28.1: главный экран — одна колонка постоянной ширины ----------
+   Связь, под ней «Способ» (кнопка со всплывающим списком) и переключатели плитками по две в ряд, ниже — серверы.
+   Окно больше не уменьшается целиком (CSS zoom): из-за него выпадающие списки открывались не у своей кнопки,
+   полоски «Пути трафика» рисовались не на месте, а текст в нешироком окне становился мелким. */
+.page:has(> .console) { max-width: 760px; }
+.con-grid { display: flex; flex-direction: column; gap: 12px; }
+.con-main { height: auto; gap: 12px; }
+.con-main .hero-state { font-size: 22px; }
+.con-main .hero-server { font-size: 13.5px; }
+.con-main .rt-text b { font-size: 12.5px; }
+.con-main .rt-text small { font-size: 12px; }
+.con-main .stats dt { font-size: 12px; }
+.con-main .stats dd { font-size: 17px; }
+.home-selects .sel-label { font-size: 12px; }
+.home-selects .dd-btn { height: 32px; font-size: 13.5px; }
+.nw-text b { font-size: 13.5px; }
+.nw-text small { font-size: 12px; }
+.con-foot { font-size: 12.5px; }
+
+/* «Способ»: выбранный способ в одной кнопке, остальные — во всплывающем списке */
+.con-opts { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; }
+.opt-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.opt-head .con-title { margin: 0; flex: none; font-size: 15px; }
+.opt-head .btn-small { flex: none; height: 32px; padding: 0 12px; font-size: 12.5px; }
+.m-pick { flex: 1 1 auto; min-width: 0; height: 40px; gap: 10px; padding: 0 12px; border-color: var(--accent-line);
+  background: var(--accent-soft); color: var(--text); cursor: pointer; font: inherit; }
+.m-pick:hover { background: color-mix(in srgb, var(--accent-soft) 70%, var(--panel-3)); }
+.m-pick .m-dot.on { width: 16px; height: 16px; border-color: var(--accent); }
+.m-pick .m-dot.on::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.m-now { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1 1 auto; }
+.m-now b { font-weight: 600; font-size: 14px; color: var(--text); white-space: nowrap; flex: none; }
+.m-now small { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.m-pick > .i { flex: none; margin-left: 0; }
+.dd-item .dd-label { min-width: 0; }
+.dd-label small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dd-item:has(.dd-label small) { min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
+
+/* переключатели: плитки по две в ряд; у ускорения ещё список — оно во всю ширину */
+.tg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tg-grid .tg-row, .tg-grid .tg-row + .tg-row { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 6px 10px 6px 12px;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--panel-2); }
+.tg-grid .tg-wide { grid-column: 1 / -1; }
+.tg-grid .tg-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.tg-grid .tg-text b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-grid .tg-text small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-grid .tg-ctl { gap: 8px; }
+.tg-grid .tg-dd { width: 28px; height: 28px; }
+@media (max-width: 520px) { .tg-grid { grid-template-columns: 1fr; } .opt-head { flex-wrap: wrap; } }
+
+/* «Путь трафика»: бегущий огонёк рисуется фоном самой линии (без отдельного слоя — он съезжал с линии) */
+.rt-line, .con-main .rt-line { overflow: visible; height: 2px; align-self: center; }
+.rt-line.on::after, .rt-line.busy::after { content: none; display: none; }
+.rt-line.on { background: linear-gradient(90deg, var(--good-soft) 0 35%, var(--good) 50%, var(--good-soft) 65% 100%) 0 0 / 300% 100% no-repeat;
+  animation: rtFlow 1.6s linear infinite; }
+.rt-line.busy { background: linear-gradient(90deg, var(--line-2) 0 35%, var(--accent) 50%, var(--line-2) 65% 100%) 0 0 / 300% 100% no-repeat;
+  animation: rtFlow .9s linear infinite; }
+@keyframes rtFlow { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .rt-line.on, .rt-line.busy { animation: none; background-position: 50% 0; } }
+/* в одной колонке места хватает: три списка и три цифры остаются в ряд, пока окно не уже 520 px (блоки не прыгают) */
+@media (min-width: 521px) {
+  .home-selects { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .home-selects > :last-child { grid-column: auto; }
+  .con-main .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .con-main .stats > div:last-child { grid-column: auto; }
+  .con-main .rt-row { flex-wrap: nowrap; }
+  .con-main .rt-line { display: block; }
+}

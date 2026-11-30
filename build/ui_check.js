@@ -78,21 +78,26 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.keyboard.press("Escape");
   await page.evaluate(() => { document.querySelector(".main").scrollTop = 0; });
 
-  // 4а. способ: «VPN-сервер» и обратно «Авто» — переключается и запоминается
-  await page.locator('[data-act="method"][data-method="server"]').click();
+  // 4а. способ (1.28.1 — всплывающий список): «VPN-сервер» и обратно «Авто» — переключается и запоминается
+  const pickMethod = async (id) => {
+    await page.click('#hero [data-dd="method"]');
+    await page.waitForSelector("#popover:not([hidden]) .dd");
+    await page.click(`#popover [data-pick="m:${id}"]`);
+  };
+  await pickMethod("server");
   await page.waitForTimeout(1200);
-  const m1 = await page.locator('[data-act="method"][data-method="server"]').getAttribute("aria-checked");
-  await page.locator('[data-act="method"][data-method="auto"]').click();
+  const m1 = await page.evaluate(() => [S.method, document.querySelector("#methodNow b").textContent.trim()].join(":"));
+  await pickMethod("auto");
   await page.waitForTimeout(1200);
-  const m2 = await page.locator('[data-act="method"][data-method="auto"]').getAttribute("aria-checked");
-  ok(m1 === "true" && m2 === "true", "Способ переключается (VPN-сервер, потом Авто)", `${m1} ${m2}`);
+  const m2 = await page.evaluate(() => [S.method, document.querySelector("#methodNow b").textContent.trim()].join(":"));
+  ok(m1 === "server:VPN-сервер" && m2 === "auto:Авто", "Способ переключается из списка (VPN-сервер, потом Авто)", `${m1} ${m2}`);
   // 4б. AmneziaWG без конфига: не ошибка, а окно «создать бесплатный WARP или вставить свой»
-  await page.locator('[data-act="method"][data-method="awg"]').click();
+  await pickMethod("awg");
   await page.waitForSelector(".modal");
   const warpBtn = await page.locator('.modal [data-act="warp_create"]').count();
   const ownBtn = await page.locator(".modal #mOwn").count();
-  const awgSel = await page.locator('[data-act="method"][data-method="awg"]').getAttribute("aria-checked");
-  ok(warpBtn === 1 && ownBtn === 1 && awgSel !== "true", "AmneziaWG без конфига: окно с «Создать бесплатный WARP»",
+  const awgSel = await page.evaluate(() => S.method);
+  ok(warpBtn === 1 && ownBtn === 1 && awgSel !== "awg", "AmneziaWG без конфига: окно с «Создать бесплатный WARP»",
     `${warpBtn} ${ownBtn} ${awgSel}`);
   await page.locator(".modal [data-close]").first().click();
   const routeOk = await page.locator(".route .rt-node").count();
@@ -171,44 +176,41 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
     "Тема: тёмная, светлая и «как в Windows» переключаются в настройках", `${thLight} ${thAutoL} ${thAutoD} ${autoChecked} ${thDark}`);
   await page.evaluate(() => go("home"));
 
-  // 5б. «Способ»: стрелки-списки у плиток (движок, конфиги AmneziaWG и ускорение, чем ускорять без VPN)
-  await page.waitForSelector('[data-dd="m_server"]');
-  const ddItems = async (sel) => {
-    await page.click(sel);
-    await page.waitForSelector("#popover:not([hidden]) .dd");
-    const items = await page.$$eval("#popover .dd-item, #popover .dd-head", (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
-    await page.keyboard.press("Escape");
-    await page.mouse.click(5, 5);
-    await page.waitForTimeout(150);
-    return items.join(" | ");
-  };
-  const ddSrv = await ddItems('[data-dd="m_server"]');
-  const ddAwg = await ddItems('[data-dd="m_awg"]');
+  // 5б. 1.28.1: «Способ» — одна кнопка, список всплывает прямо под ней; движок — в списке «Движок»
+  await page.waitForSelector('#hero [data-dd="method"]');
+  await page.click('#hero [data-dd="method"]');
+  await page.waitForSelector("#popover:not([hidden]) .dd");
+  const mPop = await page.evaluate(() => {
+    const a = document.querySelector('#hero [data-dd="method"]').getBoundingClientRect();
+    const p = document.querySelector("#popover").getBoundingClientRect();
+    return { names: [...document.querySelectorAll("#popover .dd-item .dd-label")].map((e) => e.firstChild.textContent.trim()).join(","),
+      notes: document.querySelectorAll("#popover .dd-item .dd-label small").length,
+      gap: Math.min(...[p.top - a.bottom, a.top - p.bottom].filter((g) => g >= 0).map(Math.round), 999),  // под кнопкой или над ней
+      left: Math.round(p.left - a.left) };
+  });
+  await page.keyboard.press("Escape");
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(150);
   const ddDpi = await page.locator('.tg-dd[data-dd="dpi"]').count();  // на Linux ускорения нет — стрелка неактивна
-  // «Способ» — ровный список: пять строк одной высоты, стрелки только у «VPN-сервер» и «AmneziaWG»
-  const rows = await page.$$eval(".methods.m-list .m-wrap", (els) => els.map((e) => [e.querySelector(".m-text b").textContent.trim(),
-    Math.round(e.getBoundingClientRect().height), Math.round(e.getBoundingClientRect().left)]));
-  const names = rows.map((r) => r[0]).join(",");
-  const sameH = new Set(rows.map((r) => r[1])).size === 1 && new Set(rows.map((r) => r[2])).size === 1;
-  const ddCount = await page.locator(".methods .m-dd").count();
-  ok(/Xray/.test(ddSrv) && /Hysteria2/.test(ddSrv) && /sing-box/.test(ddSrv) && !/zapret/i.test(ddAwg)
-    && ddDpi === 1 && names === "Авто,VPN-сервер,AmneziaWG,Zapret,ByeDPI" && sameH && ddCount === 2,
-    "«Способ»: ровный список Авто / VPN-сервер / AmneziaWG / Zapret / ByeDPI, стрелки у сервера и AmneziaWG",
-    `${names} ${rows.map((r) => r[1]).join("/")} dd=${ddCount} | ${ddSrv.slice(0, 40)} / ${ddAwg.slice(0, 40)} / ${ddDpi}`);
-  await page.click('[data-dd="m_server"]');
-  await page.click('#popover [data-pick="eng:xray"]');
+  ok(mPop.names === "Авто,VPN-сервер,AmneziaWG,Zapret,ByeDPI" && mPop.notes === 5 && mPop.gap >= 0 && mPop.gap <= 12
+    && Math.abs(mPop.left) <= 2 && ddDpi === 1,
+    "«Способ»: список Авто / VPN-сервер / AmneziaWG / Zapret / ByeDPI с пояснениями, всплывает прямо у кнопки", JSON.stringify(mPop));
+  await page.click('#hero [data-dd="engine"]');
+  await page.click('#popover [data-pick="xray"]');
   await page.waitForTimeout(600);
   const engPick = await page.evaluate(() => S.engine && S.engine.pick);
-  await page.click('[data-dd="m_server"]');
-  await page.click('#popover [data-pick="eng:auto"]');
+  await page.click('#hero [data-dd="engine"]');
+  await page.click('#popover [data-pick="auto"]');
   await page.waitForTimeout(400);
-  ok(engPick === "xray", "Движок выбирается прямо в плитке «VPN-сервер»", engPick);
+  ok(engPick === "xray", "Движок выбирается в списке «Движок» на главном", engPick);
 
-  // 1.27: симметрия — левая карточка и правая колонка одной высоты; «Автонастройка ▾» с выбором подписки
-  const sym = await page.evaluate(() => {
+  // одна колонка: «Связь» и «Способ» одной ширины, переключатели — плитками по две в ряд; «Автонастройка ▾»
+  const col = await page.evaluate(() => {
     const a = document.querySelector(".con-main").getBoundingClientRect();
-    const b = document.querySelector(".con-side").getBoundingClientRect();
-    return [Math.round(a.top - b.top), Math.round(a.bottom - b.bottom)];
+    const b = document.querySelector(".con-opts").getBoundingClientRect();
+    const tiles = [...document.querySelectorAll(".tg-grid .tg-row:not(.tg-wide)")].map((e) => Math.round(e.getBoundingClientRect().left));
+    return { edges: [Math.round(a.left - b.left), Math.round(a.right - b.right)], below: b.top > a.bottom,
+      cols: new Set(tiles).size, tiles: tiles.length };
   });
   await page.click('[data-dd="auto_scope"]');
   await page.waitForSelector("#popover:not([hidden]) .dd");
@@ -216,16 +218,27 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   await page.waitForTimeout(150);
-  ok(Math.abs(sym[0]) <= 1 && Math.abs(sym[1]) <= 1 && scopeItems.length >= 2 && /Во всех подписках/.test(scopeItems[0]),
-    "Главный экран: колонки ровные (верх и низ на одной линии), «Автонастройка ▾» — выбор подписки", `${sym} | ${scopeItems.join(" / ")}`);
-  // окно уже — главный экран уменьшается целиком, а не перестраивается (масштаб Windows, размер окна)
+  ok(Math.abs(col.edges[0]) <= 1 && Math.abs(col.edges[1]) <= 1 && col.below && col.cols === 2 && col.tiles === 4
+    && scopeItems.length >= 2 && /Во всех подписках/.test(scopeItems[0]),
+    "Главный экран в одну колонку: «Способ» под связью, переключатели по два в ряд; «Автонастройка ▾» — выбор подписки",
+    `${JSON.stringify(col)} | ${scopeItems.join(" / ")}`);
+  // окно уже (масштаб Windows, размер окна): ничего не уменьшается целиком, текст того же размера, списки — у кнопок
+  const font = () => page.evaluate(() => [getComputedStyle(document.querySelector(".con-main .hero-state")).fontSize,
+    document.documentElement.style.zoom || "", document.documentElement.classList.contains("fit")].join("|"));
+  const wide = await font();
   await page.setViewportSize({ width: 900, height: 700 });
   await page.waitForTimeout(300);
-  const fit = await page.evaluate(() => [document.documentElement.classList.contains("fit"), getComputedStyle(document.querySelector(".con-grid")).gridTemplateColumns.split(" ").length]);
+  const narrow = await font();
+  await page.click('#hero [data-dd="route"]');
+  await page.waitForSelector("#popover:not([hidden])");
+  const rgap = await page.evaluate(() => Math.round(document.querySelector("#popover").getBoundingClientRect().top
+    - document.querySelector('#hero [data-dd="route"]').getBoundingClientRect().bottom));
+  await page.keyboard.press("Escape");
+  await page.mouse.click(5, 5);
   await page.setViewportSize({ width: 1180, height: 760 });
   await page.waitForTimeout(300);
-  const unfit = await page.evaluate(() => document.documentElement.classList.contains("fit"));
-  ok(fit[0] === true && fit[1] === 2 && unfit === false, "Узкое окно: та же раскладка в две колонки, только мельче", `${fit} ${unfit}`);
+  ok(wide === narrow && wide.endsWith("|false") && rgap >= 0 && rgap <= 12,
+    "Узкое окно: текст того же размера, окно не уменьшается целиком, список открывается у своей кнопки", `${wide} / ${narrow} / ${rgap}`);
 
   // 5в. «Не работает» и «Белые списки» — ряд из двух одинаковых кнопок
   const nwBox = await page.locator(".nw-row .nw-cell").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));

@@ -314,18 +314,11 @@ document.addEventListener("scroll", e => {
 }, true);
 addEventListener("resize", () => syncPopover());
 
-/* Окно на ПК не перестраивается, когда меняют его размер или масштаб Windows (100/125/150 %): главный экран
-   рассчитан на ширину FIT_W и в более узком окне уменьшается целиком, как картинка, а не переставляет блоки.
-   Совсем узкое окно (меньше FIT_MIN от расчётной ширины) — как раньше, блоки встают в столбик. */
-const FIT_W = 1120, FIT_MIN = 0.6;
-function fitWindow() {
-  const z = window.innerWidth / FIT_W;
-  const on = z < 1 && z >= FIT_MIN;
-  document.documentElement.classList.toggle("fit", on);
-  document.documentElement.style.zoom = on ? String(Math.round(z * 1000) / 1000) : "";
-}
-addEventListener("resize", fitWindow);
-fitWindow();
+/* Главный экран — одна колонка постоянной ширины (1.28.1): при смене размера окна или масштаба Windows
+   (100/125/150 %) блоки не переставляются. Уменьшение окна «как картинки» (CSS zoom) убрано: из-за него выпадающие
+   списки открывались не у своей кнопки. */
+document.documentElement.classList.remove("fit");
+document.documentElement.style.zoom = "";
 
 function openMenu(anchor, items) {
   const pop = $("#popover");
@@ -359,7 +352,7 @@ function openDropdown(anchor, groups, onPick) {
   pop.className = "popover dd-pop";
   const row = it => `<div class="dd-item ${it.sel ? "is-sel" : ""} ${it.off ? "is-off" : ""} ${it.sub ? "dd-sub" : ""}" role="option"
       aria-selected="${!!it.sel}" ${it.off ? 'aria-disabled="true"' : `data-pick="${it.id}" tabindex="0"`}>
-      <span class="dd-label">${esc(it.label)}${it.off && !it.quietOff ? " " + soonBadge() : ""}</span>
+      <span class="dd-label">${esc(it.label)}${it.off && !it.quietOff ? " " + soonBadge() : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</span>
       ${it.info ? `<button type="button" class="dd-more" data-info="${it.info}">${t("more")}</button>` : ""}</div>`;
   pop.innerHTML = `<div class="dd" role="listbox">${groups.map(g => g.head
     ? `${g.first ? "" : '<div class="dd-sep"></div>'}<div class="dd-head"><span class="dd-label">${esc(g.head)}${g.off ? " " + soonBadge() : ""}</span>
@@ -512,7 +505,7 @@ function heroLive() {
   const awgOn = !!(S.awg && S.awg.active);
   const on = S.connected || awgOn;
   const connecting = busy("connect") || !!S.conn_busy; // подключение идёт своей очередью, параллельно с долгими задачами
-  let cls = on ? (live.ping == null && !awgOn ? "is-weak" : "is-on") : "";
+  let cls = on ? (S.connected && live.weak && !awgOn ? "is-weak" : "is-on") : "";
   if (connecting) cls = "is-busy";
   const ping = S.connected ? live.ping : null;
   const [down, downU] = rate(live.proxy_down);
@@ -528,7 +521,10 @@ function updateHeroLive() {
   if (!box) return;
   const { cls, stats } = heroLive();
   const power = box.querySelector(".power");
-  if (power && power.className !== cls) power.className = cls;
+  if (power && power.className !== cls) {
+    power.className = cls;
+    power.title = cls.includes("is-weak") ? t("weak_title") : "";
+  }
   const dl = box.querySelector("#heroStats");
   if (dl && dl._html !== stats) { dl.innerHTML = stats; dl._html = stats; }
 }
@@ -591,13 +587,13 @@ function renderHero() {
           <button type="button" class="link-btn con-more" data-nav="more">${t("all_settings")}</button>
         </div>
       </div>
-      <div class="con-side">
-        <div class="con-card">
-          <div class="con-title-row"><h2 class="con-title" id="methodTitle">${t("method_title")}</h2>
-            <button type="button" class="btn btn-small" data-act="pick_server">${t("m_change")}</button></div>
-          <div class="methods m-list" role="radiogroup" aria-labelledby="methodTitle">${methodRows(method)}</div>
+      <div class="con-card con-opts">
+        <div class="opt-head">
+          <h2 class="con-title" id="methodTitle">${t("method_title")}</h2>
+          ${methodPicker(method)}
+          <button type="button" class="btn btn-small" data-act="pick_server">${t("m_change")}</button>
         </div>
-        <div class="con-card con-toggles">${toggleRows()}</div>
+        <div class="tg-grid">${toggleRows()}</div>
       </div>
     </div>${whatWorksHtml()}`;
   // пересобираем только если что-то правда поменялось: иначе кнопка под курсором не пересоздаётся
@@ -660,6 +656,59 @@ function methodRows(method) {
         aria-label="${esc(t(M_DD[id]))}" title="${esc(t(M_DD[id]))}">${icon("down")}</button>` : "";
     return `<div class="m-wrap seg-group ${sel ? "sel" : ""} ${dd ? "has-dd" : ""}">${btn}${dd}</div>`;
   }).join("");
+}
+
+/* Что написать у каждого способа (в кнопке и во всплывающем списке). */
+function methodSubs(method) {
+  const cur = S.connected && S.current ? S.current : null;
+  const last = S.servers.find(s => s.key === (S.settings.last_server_key || "")) || S.servers.find(s => s.key === S.best);
+  const dpiOk = !!(S.dpi && S.dpi.supported);
+  const subs = {
+    auto: t("m_auto_sub"),
+    server: cur && method === "server" ? cur.name : last ? last.name : t("m_server_none"),
+    awg: S.awg && S.awg.count ? (S.awg.name || t("m_awg_ready")) : t("m_awg_warp"),
+    zapret: dpiOk ? t("m_zapret_sub") : t("dpi_st_win"),
+    byedpi: dpiOk ? t("m_byedpi_sub") : t("dpi_st_win"),
+  };
+  const pick = (S.engine && S.engine.pick) || "auto";
+  if (pick !== "auto" && pick !== "awg") subs.server += ` · ${t(`i_eng_${pick}_name`)}`;
+  return subs;
+}
+
+/* «Способ» на главном: одна кнопка — выбранный способ и пояснение; нажатие открывает список всех способов. */
+function methodPicker(method) {
+  const row = methodRow(method);
+  const sub = methodSubs(method)[row];
+  return `<button type="button" class="dd-btn m-pick" data-dd="method" aria-haspopup="listbox" aria-expanded="false"
+      aria-labelledby="methodTitle methodNow" title="${esc(sub)}"><span class="m-dot on" aria-hidden="true"></span>
+      <span class="m-now" id="methodNow"><b>${t(`m_${row}`)}</b><small>${esc(sub)}</small></span>${icon("down")}</button>`;
+}
+
+/* Список способов: Авто, VPN-сервер, AmneziaWG (и его конфиги), Zapret, ByeDPI. */
+function methodListDropdown(anchor) {
+  const method = S.method || "auto";
+  const row = methodRow(method);
+  const subs = methodSubs(method);
+  const dpiOk = !!(S.dpi && S.dpi.supported);
+  const items = METHODS.map(id => ({ id: "m:" + id, label: t(`m_${id}`), note: subs[id], sel: id === row,
+    off: (id === "zapret" || id === "byedpi") && !dpiOk, quietOff: true }));
+  const groups = [{ items }];
+  const awgs = S.servers.filter(x => x.kind === "awg");
+  if (awgs.length) {
+    const cur = (S.awg && S.awg.active) || S.settings.last_awg_key || "";
+    groups.push({ head: t("dd_awg_head"), items: awgs.map(x => ({ id: "awg:" + x.key, label: x.name, sel: method === "awg" && x.key === cur }))
+      .concat([{ id: "awg:new", label: t("dd_awg_more") }]) });
+  }
+  openDropdown(anchor, groups, v => {
+    const [kind, arg] = v.split(/:(.*)/s);
+    if (kind === "m") return ACTIONS.method({ dataset: { method: arg } });
+    if (kind === "awg") {
+      if (arg === "new") return modalAwgStart();
+      S.method = "awg";
+      renderHero();
+      return act("connect", { key: arg }).then(() => scheduleRefresh(50));
+    }
+  });
 }
 
 /* Стрелки в списке «Способ»: движок у «VPN-сервер», конфиги AmneziaWG и бесплатный WARP у «AmneziaWG». */
@@ -746,7 +795,8 @@ function toggleRows() {
     : S.busy && /zapret|byedpi|ускорен|стратег|accelerat|strateg/i.test(S.busy) ? S.busy + "…"
     : d.mode ? t("accel_running", { e: d.mode === "byedpi" ? "ByeDPI" : "zapret" }) + (S.connected && st.discord_via_vpn !== false ? t("accel_discord_vpn") : "")
     : t("dpi_st_setup");
-  const row = (name, sub, control) => `<div class="tg-row"><span class="tg-text"><b>${esc(name)}</b><small>${esc(sub)}</small></span>${control}</div>`;
+  const row = (name, sub, control, wide = false) => `<div class="tg-row ${wide ? "tg-wide" : ""}"><span class="tg-text"><b>${esc(name)}</b>
+      <small title="${esc(sub)}">${esc(sub)}</small></span>${control}</div>`;
   const accelCtl = `<span class="tg-ctl"><button type="button" class="tg-dd" data-dd="dpi" aria-haspopup="listbox" aria-expanded="false"
       aria-label="${esc(t("accel_dd"))}" title="${esc(t("accel_dd"))}" ${d.supported ? "" : "disabled"}>${icon("down")}</button>${sw(accelOn, `data-act="accel" aria-label="${esc(t("accel_name"))}"`, !d.supported)}</span>`;
   // «Автопереход» — то же, что способ «Авто» (сам меняет сервер при сбое); выключить — способ «VPN-сервер»
@@ -754,7 +804,7 @@ function toggleRows() {
   const autoSub = !autoOn ? t("off") : S.backup ? t("tile_backup", { name: S.backup.name }) : t("on");
   const multi = S.multi || { map: [] };
   const multiSub = !st.multi_enabled ? t("off") : (multi.map || []).length ? t("multi_n", { n: multi.map.length }) : t("multi_none");
-  return row(t("accel_name"), accelSub, accelCtl)
+  return row(t("accel_name"), accelSub, accelCtl, true)
     + row(t("i_ads_name"), adsSide(), sw(st.block_ads, `data-act="tile_ads" aria-label="${esc(t("i_ads_name"))}"`))
     + row(t("i_dns_name"), st.dns_encrypted ? t("dns_on_sub") : t("off"),
       sw(st.dns_encrypted, `data-act="tile_set" data-key="dns_encrypted" aria-label="${esc(t("i_dns_name"))}"`))
@@ -4034,6 +4084,7 @@ document.addEventListener("click", e => {
     if (dd.dataset.dd === "dpi") return dpiDropdown(dd);
     if (dd.dataset.dd === "engine") return engineDropdown(dd);
     if (dd.dataset.dd === "auto_scope") return autoScopeDropdown(dd);
+    if (dd.dataset.dd === "method") return methodListDropdown(dd);
     if (dd.dataset.dd.startsWith("m_")) return methodDropdown(dd, dd.dataset.dd.slice(2));
     return dd.dataset.dd === "route" ? routeDropdown(dd) : connDropdown(dd);
   }

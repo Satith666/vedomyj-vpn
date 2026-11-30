@@ -6,7 +6,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 from . import netutil
 
@@ -268,7 +268,9 @@ def check_all(paths: dict[str, int | None], services: list[dict] | None = None, 
     services = services or SERVICES
     results: dict = {s["name"]: {} for s in services}
     jobs = []
-    with ThreadPoolExecutor(max_workers=16) as pool:
+    pool = ThreadPoolExecutor(max_workers=16)
+    stopped = False
+    try:
         for svc in services:
             for column, port in paths.items():
                 if port is False:
@@ -276,12 +278,20 @@ def check_all(paths: dict[str, int | None], services: list[dict] | None = None, 
                     continue
                 jobs.append((svc, column, pool.submit(check_service, svc, port)))
         for svc, column, fut in jobs:
-            if stop_event and stop_event.is_set():
-                pool.shutdown(wait=False, cancel_futures=True)
+            # ждём ответа, но каждые 0,25 с смотрим на «Остановить» — не висим на долгой проверке сайта
+            while not stopped:
+                try:
+                    results[svc["name"]][column] = fut.result(timeout=0.25)
+                    break
+                except FutureTimeout:
+                    stopped = bool(stop_event and stop_event.is_set())
+            if stopped or (stop_event and stop_event.is_set()):
+                stopped = True
                 break
-            results[svc["name"]][column] = fut.result()
             if on_result:
                 on_result(svc["name"], column, results[svc["name"]][column])
+    finally:
+        pool.shutdown(wait=not stopped, cancel_futures=True)  # после «Остановить» оставшиеся проверки не ждём
     return results
 
 
