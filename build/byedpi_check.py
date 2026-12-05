@@ -35,8 +35,7 @@ phone = phone_sets()
 fail = 0
 print(f"[{'OK' if pc == phone else 'FAIL'}]   Наборы ByeDPI на ПК и телефоне одинаковые ({len(pc)} шт.)", flush=True)
 fail |= pc != phone
-for i, args in enumerate(pc):
-    port = 21980 + i
+def attempt(args: str, port: int) -> tuple[bool, bool, str, str]:
     p = subprocess.Popen([BIN, "-i", "127.0.0.1", "-p", str(port)] + args.split(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     up = wait_port(port)
     code = ""
@@ -47,7 +46,15 @@ for i, args in enumerate(pc):
         code = r.stdout.strip()
     p.terminate()
     out = (p.communicate(timeout=5)[0] or b"").decode("utf-8", "replace").strip()[-200:]
-    ok = up and code == "204"
+    return up and code == "204", up, code, out
+
+
+for i, args in enumerate(pc):
+    for k in range(3):  # сеть облака иногда сбрасывает первое соединение — до трёх попыток, каждый раз заново
+        ok, up, code, out = attempt(args, 21980 + i * 3 + k)
+        if ok:
+            break
+        time.sleep(1)
     fail |= not ok
     print(f"[{'OK' if ok else 'FAIL'}]   ByeDPI «{args}»: сайт открывается" + ("" if ok else f" — порт {up}, ответ {code}, {out}"), flush=True)
 sys.exit(1 if fail else 0)
