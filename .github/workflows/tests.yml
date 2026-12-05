@@ -37,6 +37,16 @@ jobs:
         with:
           node-version: "20"
 
+      - name: ByeDPI последнего выпуска понимает все наборы параметров (ПК и телефон)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh api repos/hufrea/byedpi/releases/latest --jq .tag_name)
+          git clone -q --depth 1 --branch "$TAG" https://github.com/hufrea/byedpi /tmp/byedpi
+          make -C /tmp/byedpi -s
+          echo "ByeDPI $TAG"
+          python build/byedpi_check.py /tmp/byedpi/ciadpi
+
       - name: Окно программы в настоящем браузере
         run: |
           npm install --no-save --no-audit --no-fund playwright@1 >/dev/null
