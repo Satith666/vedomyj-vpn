@@ -2611,6 +2611,15 @@ public class CoreTest {
             el.netWatch();
             waitIdle(el);
             check("Медленный".equals(currentName(el)), "при смене сети — способ из памяти: " + currentName(el));
+            // 1.29: сеть узнаётся по шлюзу/оператору (без интернета) — не зависит от внешнего IP
+            fl.net = Json.obj("kind", "wifi", "open", false, "local", "abc123def456");
+            String w1 = el.netId();
+            String c1 = el.netIdCached();
+            check(!w1.isEmpty() && w1.equals(el.netId()) && w1.equals(c1) && !w1.equals(cellId),
+                    "память сети по роутеру: один и тот же ключ, и без запроса в интернет");
+            fl.net = Json.obj("kind", "wifi", "open", false, "local", "fff000fff000");
+            check(!el.netId().equals(w1), "другой роутер — другая сеть");
+            fl.net = Json.obj("kind", "cell");
             // сторож данных: уходит, а не приходит — проверка данных и лестница
             el.select(empty.key());
             waitIdle(el);

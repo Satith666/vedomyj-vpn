@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 import sys
+import time
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -75,3 +77,62 @@ def classify(net: dict, trusted: list, untrusted: list) -> str:
     if ssid in untrusted or net.get("open"):
         return "public"
     return "home"
+
+
+# ---------- 1.29: «паспорт» сети без интернета ----------
+# Раньше сеть узнавалась по внешнему IP (запрос к Cloudflare). В России Cloudflare режут, а у мобильных и
+# «серых» адресов первые цифры IP меняются — память сети терялась, и программа подбирала всё заново.
+# Теперь сеть узнаётся по роутеру: MAC-адрес шлюза по умолчанию (у каждого роутера свой). Сам адрес не хранится —
+# только короткий хеш.
+
+_GW_CACHE: dict = {"at": 0.0, "id": ""}
+GW_TTL = 60.0
+_RX_GW = re.compile(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})\s", re.M)
+_RX_MAC = re.compile(r"([0-9a-f]{2}(?:[-:][0-9a-f]{2}){5})", re.I)
+
+
+def parse_gateways(route_text: str) -> list[str]:
+    """IP шлюзов по умолчанию из вывода «route print -4» (маршруты 0.0.0.0/0; «On-link» у TUN — не шлюз)."""
+    return _RX_GW.findall(route_text or "")
+
+
+def parse_mac(arp_text: str, ip: str) -> str:
+    """MAC-адрес для ip из вывода «arp -a»."""
+    for line in (arp_text or "").splitlines():
+        parts = line.split()
+        if parts and parts[0] == ip:
+            m = _RX_MAC.search(line)
+            if m:
+                return m.group(1).lower().replace("-", ":")
+    return ""
+
+
+def local_id(runner=None, now: float | None = None) -> str:
+    """Короткий хеш роутера этой сети ('' — не узнать). runner(cmd) -> текст — подмена в самопроверке."""
+    now = time.time() if now is None else now
+    if runner is None and now - _GW_CACHE["at"] < GW_TTL:
+        return _GW_CACHE["id"]
+
+    def run(cmd: list[str]) -> str:
+        if runner is not None:
+            return runner(cmd)
+        if not IS_WINDOWS:
+            return ""
+        try:
+            raw = subprocess.run(cmd, capture_output=True, timeout=8, creationflags=0x08000000).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        try:
+            return raw.decode("oem")
+        except (LookupError, UnicodeDecodeError):
+            return raw.decode("utf-8", "replace")
+    mac = ""
+    for gw in parse_gateways(run(["route", "print", "-4", "0.0.0.0"]))[:3]:  # у TUN своего MAC нет — берём роутер
+        mac = parse_mac(run(["arp", "-a", gw]), gw)
+        if mac and mac not in ("ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"):
+            break
+        mac = ""
+    out = hashlib.sha1(f"gw|{mac}".encode()).hexdigest()[:12] if mac else ""
+    if runner is None:
+        _GW_CACHE.update(at=now, id=out)
+    return out

@@ -5337,6 +5337,50 @@ def t_auto_scope():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Память сети: сеть узнаётся по роутеру, без интернета; после смены пути — очистка кэша DNS")
+def t_net_local():
+    from pult import netprofile
+    route = ("IPv4 Route Table\n===\nActive Routes:\nNetwork Destination        Netmask          Gateway       Interface  Metric\n"
+             "          0.0.0.0          0.0.0.0         On-link      172.19.0.1      5\n"
+             "          0.0.0.0          0.0.0.0      10.10.0.1    10.10.0.2      3\n"
+             "          0.0.0.0          0.0.0.0      192.168.1.1    192.168.1.50     35\n")
+    arp = {"10.10.0.1": "", "192.168.1.1": "Interface: 192.168.1.50 --- 0x5\n  Internet Address      Physical Address      Type\n"
+           "  192.168.1.1           a0-b1-c2-d3-e4-f5     динамический\n"}
+
+    def runner(cmd):
+        return route if cmd[0] == "route" else arp.get(cmd[-1], "")
+    a = netprofile.local_id(runner)
+    check(netprofile.parse_gateways(route) == ["10.10.0.1", "192.168.1.1"] and len(a) == 12
+          and a == netprofile.local_id(runner), "шлюз — роутер (у TUN своего MAC нет), хеш короткий и постоянный")
+    arp["192.168.1.1"] = arp["192.168.1.1"].replace("a0-b1", "a0-b2")
+    check(netprofile.local_id(runner) != a, "другой роутер — другая сеть")
+    check(netprofile.local_id(lambda cmd: "") == "", "не узнать — пусто (тогда как раньше, по провайдеру)")
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        e = make_engine(tmp)
+        e.net_profile = {"kind": "wifi", "ssid": "Home"}
+        e._net_cache = None
+        e._network_key = lambda: (_ for _ in ()).throw(AssertionError("в интернет ходить не нужно"))
+        e._net_local = lambda: a
+        n1 = e._net_id(cached_only=True)
+        check(len(n1) == 12 and n1 == e._net_id(), "память сети работает сразу после запуска — без запроса в интернет")
+        flushed = []
+        e.flush_dns = lambda: flushed.append(1) or True
+        e._last_path_sig = None
+        e._after_path_change()
+        check(not flushed, "первое подключение — кэш DNS не трогаем")
+        e.tun_active = "tun2proxy"
+        e._after_path_change()
+        e._after_path_change()
+        check(flushed == [1] and any("кэш DNS Windows очищен" in x for x in e.logs),
+              "сменился путь (прокси → TUN) — кэш DNS очищен один раз")
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Автонастройка: сразу включает рабочий сервер; что человек выбрал сам — остаётся; «Остановить» — быстро")
 def t_auto_early():
     import threading as th

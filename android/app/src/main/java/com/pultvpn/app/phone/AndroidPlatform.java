@@ -76,6 +76,43 @@ final class AndroidPlatform implements Engine.Platform, Engine.DeviceInfo, Engin
 
     /** Какая сеть под VPN: Wi-Fi (и открытый ли он — Android 12+), мобильная или другая. */
     @Override
+    /** 1.29: «паспорт» сети без интернета (как netprofile.local_id на ПК): шлюз и DNS этой сети Wi-Fi.
+     * Раньше сеть узнавалась по внешнему IP — он менялся, и память сети терялась. Хранится только хеш. */
+    private static String wifiLocal(ConnectivityManager cm, Network n) {
+        try {
+            android.net.LinkProperties lp = cm.getLinkProperties(n);
+            if (lp == null) {
+                return "";
+            }
+            StringBuilder b = new StringBuilder();
+            for (android.net.RouteInfo r : lp.getRoutes()) {
+                if (r.isDefaultRoute() && r.getGateway() != null) {
+                    b.append("gw=").append(r.getGateway().getHostAddress()).append(';');
+                }
+            }
+            for (java.net.InetAddress d : lp.getDnsServers()) {
+                b.append("dns=").append(d.getHostAddress()).append(';');
+            }
+            if (lp.getDomains() != null) {
+                b.append("dom=").append(lp.getDomains());
+            }
+            return b.length() == 0 ? "" : com.pultvpn.app.core.Text.sha1hex("wifi|" + b).substring(0, 12);
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** Мобильная сеть — по коду оператора (MCC+MNC), без разрешений и без интернета. */
+    private String cellLocal() {
+        try {
+            android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
+            String op = tm == null ? "" : tm.getNetworkOperator();
+            return op == null || op.isEmpty() ? "" : com.pultvpn.app.core.Text.sha1hex("cell|" + op).substring(0, 12);
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     public Map<String, Object> netInfo() {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("kind", "other");
@@ -92,6 +129,7 @@ final class AndroidPlatform implements Engine.Platform, Engine.DeviceInfo, Engin
             }
             if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                 out.put("kind", "wifi");
+                out.put("local", wifiLocal(cm, n));
                 // сеть просит войти через свою страницу (кафе, гостиница): Android сам покажет её уведомлением
                 out.put("captive", c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL));
                 if (Build.VERSION.SDK_INT >= 31 && c.getTransportInfo() instanceof android.net.wifi.WifiInfo) {
@@ -103,6 +141,7 @@ final class AndroidPlatform implements Engine.Platform, Engine.DeviceInfo, Engin
             }
             if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
                 out.put("kind", "cell");
+                out.put("local", cellLocal());
             }
         }
         return out;

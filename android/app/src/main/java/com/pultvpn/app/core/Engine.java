@@ -1148,7 +1148,7 @@ public final class Engine {
     // ---------- «Белые списки» (галочка на главном) и «Не работает» (как notworking.py) ----------
 
     /** Ключ сети без запросов в интернет (для галочки «Белые списки»). */
-    String netIdCached() {
+    public String netIdCached() {
         String kind = "";
         if (p instanceof NetInfo) {
             try {
@@ -1156,6 +1156,10 @@ public final class Engine {
             } catch (RuntimeException ignored) {
                 kind = "";
             }
+        }
+        String loc = netLocal();
+        if (!loc.isEmpty()) { // 1.29: сеть узнаётся по шлюзу или оператору — без интернета
+            return Text.sha1hex(kind + "|" + loc).substring(0, 12);
         }
         String isp = ispKey;
         return isp.isEmpty() && kind.isEmpty() ? "any" : Text.sha1hex(kind + "|" + isp).substring(0, 12);
@@ -3323,11 +3327,27 @@ public final class Engine {
                 kind = "";
             }
         }
+        String loc = netLocal();
+        if (!loc.isEmpty()) { // 1.29: по шлюзу Wi-Fi или оператору — память сети не теряется, когда меняется внешний IP
+            return Text.sha1hex(kind + "|" + loc).substring(0, 12);
+        }
         String isp = ispPrefix();
         if (isp.isEmpty() && kind.isEmpty()) {
             return "";
         }
         return Text.sha1hex(kind + "|" + isp).substring(0, 12);
+    }
+
+    /** «Паспорт» сети без интернета от платформы (шлюз и DNS у Wi-Fi, оператор у мобильной); "" — не узнать. */
+    String netLocal() {
+        if (p instanceof NetInfo) {
+            try {
+                return Json.str(((NetInfo) p).netInfo(), "local");
+            } catch (RuntimeException ignored) {
+                return "";
+            }
+        }
+        return "";
     }
 
     @SuppressWarnings("unchecked")

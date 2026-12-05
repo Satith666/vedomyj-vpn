@@ -193,6 +193,10 @@ class LadderMixin:
         """Ключ сети для памяти способов: вид сети, имя Wi-Fi и подсеть провайдера — одним хешем.
         cached_only — без запроса в сеть (только если провайдер уже известен): для быстрого старта."""
         net = getattr(self, "net_profile", None) or {}
+        kind, ssid = net.get("kind") or "", net.get("ssid") or ""
+        loc = self._net_local()
+        if loc:  # 1.29: сеть узнаётся по роутеру — без интернета и не меняется, когда у провайдера другой адрес
+            return hashlib.sha1(f"{kind}|{ssid}|{loc}".encode("utf-8")).hexdigest()[:12]
         if cached_only:
             cached = getattr(self, "_net_cache", None)
             isp = cached[0] if cached and time.time() - cached[1] < 600 else ""
@@ -200,10 +204,14 @@ class LadderMixin:
                 return ""
         else:
             isp = self._network_key()
-        kind, ssid = net.get("kind") or "", net.get("ssid") or ""
         if not (isp or ssid):
             return ""
         return hashlib.sha1(f"{kind}|{ssid}|{isp}".encode("utf-8")).hexdigest()[:12]
+
+    def _net_local(self) -> str:
+        """Хеш роутера этой сети (netprofile.local_id); в самопроверке подменяется."""
+        from . import netprofile
+        return netprofile.local_id()
 
     def _net_way(self, cached_only: bool = False) -> dict | None:
         if not self.settings.get("net_memory", True):

@@ -944,6 +944,8 @@ RULES: list[tuple[str, str]] = [
      r"Auto setup: you picked “\1” yourself — keeping it (the check found “\2” the best)."),
     (r"^Автонастройка: ты сам выбрал «(.+?)» — оставляю его\.$", r"Auto setup: you picked “\1” yourself — keeping it."),
     (r"^Останавливаю$", "Stopping"),
+    (r"^Путь трафика сменился — кэш DNS Windows очищен, сайты откроются заново\.$",
+     "The traffic path changed — the Windows DNS cache is cleared, sites will open again."),
     (r"поправлены маршруты: ", "routes fixed: "),
     (r"все сервисы работают", "all services work"),
     (r"не открываются: ", "not opening: "),

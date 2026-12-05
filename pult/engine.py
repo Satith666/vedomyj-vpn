@@ -10,6 +10,8 @@ import re
 import secrets
 import socket
 import threading
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit, quote
@@ -1331,6 +1333,34 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             sysproxy.restore(s.get("proxy_backup"))
             s["proxy_backup"] = None
             s["proxy_backup_port"] = None
+        self._after_path_change()
+
+    def _path_sig(self) -> tuple:
+        """Чем идёт трафик: TUN (каким движком) или прокси, маршрут, DNS. Сменилось — старые ответы DNS не годятся."""
+        s = self.settings
+        return (self.tun_active, s.get("mode"), bool(s.get("dns_encrypted")), bool(s.get("system_proxy")),
+                bool(s.get("ru_direct", True)))
+
+    def _after_path_change(self) -> None:
+        """1.29: после смены движка или настроек некоторые сайты переставали открываться — Windows и браузер помнили
+        ответы DNS, полученные прежним путём (через TUN — свои, напрямую — подменённые провайдером). Чистим кэш DNS
+        Windows сразу, как только путь трафика сменился."""
+        sig = self._path_sig()
+        prev, self._last_path_sig = getattr(self, "_last_path_sig", None), sig
+        if prev is None or prev == sig:
+            return
+        if self.flush_dns():
+            self.log("Путь трафика сменился — кэш DNS Windows очищен, сайты откроются заново.")
+
+    def flush_dns(self) -> bool:
+        """ipconfig /flushdns (права администратора не нужны). В самопроверке подменяется."""
+        if not sys.platform == "win32":
+            return False
+        try:
+            r = subprocess.run(["ipconfig", "/flushdns"], capture_output=True, timeout=10, creationflags=0x08000000)
+            return r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     # ---------- режим TUN ----------
 
@@ -3900,13 +3930,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         return best
 
     def _remember_network(self, which: str, value: str) -> None:
-        key = self._network_key()
+        key = self._net_id()  # 1.29: по роутеру, а не по внешнему IP (он менялся — стратегии «забывались»)
         if key:
             self.settings.setdefault("dpi_networks", {}).setdefault(key, {})[which] = value
 
     def _apply_network_strategies(self) -> None:
         """В другой сети (у другого провайдера) берём стратегии, подобранные для неё."""
-        key = self._network_key()
+        key = self._net_id()
         saved = (self.settings.get("dpi_networks") or {}).get(key) if key else None
         if saved:
             if saved.get("zapret"):
