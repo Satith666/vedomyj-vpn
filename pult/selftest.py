@@ -2644,7 +2644,7 @@ def t_dpi():
         check(e.dpi_mode == "zapret" and e.zapret.alive(), "после подбора zapret должен работать")
         with open(e.dpi_paths.winws + ".args", encoding="utf-8") as f:
             check("--mark=general_(ALT2)" in f.read(), "winws запущен не с той стратегией")
-        check(e.settings["dpi_networks"].get("203.0", {}).get("zapret") == "general (ALT2)",
+        check(e.settings["dpi_networks"].get(e._net_id(), {}).get("zapret") == "general (ALT2)",
               "стратегия не запомнилась для этой сети")
 
         best = e.pick_byedpi()

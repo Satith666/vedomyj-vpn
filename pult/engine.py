@@ -1173,6 +1173,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if self.connected:
             self.disconnect()
         self.accel_on()
+        self._after_path_change()  # был VPN — стал обход без VPN: ответы DNS, полученные через VPN, не годятся
 
     def accel_on(self) -> None:
         """Ускорение YouTube и Discord: zapret, запасной ByeDPI (на Windows); подбор стратегий — сам."""
@@ -1338,8 +1339,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _path_sig(self) -> tuple:
         """Чем идёт трафик: TUN (каким движком) или прокси, маршрут, DNS. Сменилось — старые ответы DNS не годятся."""
         s = self.settings
-        return (self.tun_active, s.get("mode"), bool(s.get("dns_encrypted")), bool(s.get("system_proxy")),
-                bool(s.get("ru_direct", True)))
+        return (self.connected, self.tun_active, s.get("mode"), bool(s.get("dns_encrypted")), bool(s.get("system_proxy")),
+                bool(s.get("ru_direct", True)), getattr(self, "dpi_mode", ""), bool(self.awg_active))
 
     def _after_path_change(self) -> None:
         """1.29: после смены движка или настроек некоторые сайты переставали открываться — Windows и браузер помнили
@@ -1815,6 +1816,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 pass
             self.live.update(ping=None, proxy_down=0.0, proxy_up=0.0, direct_down=0.0, direct_up=0.0,
                              exit_ip="", exit_loc="")
+            self._after_path_change()  # VPN выключен: ответы DNS, полученные через VPN, больше не годятся
 
     def _refresh_exit(self) -> None:
         if not self.connected:
