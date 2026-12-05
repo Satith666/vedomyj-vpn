@@ -196,7 +196,18 @@ public class CoreTest {
 
     static final java.util.concurrent.atomic.AtomicInteger LEAK_CALLS = new java.util.concurrent.atomic.AtomicInteger();
 
+    /** Телефон, в сборке которого есть ByeDPI (запуск — понарошку: какие параметры «помогают», задаёт тест). */
+    static class ByeFake extends Fake implements Engine.ByeDpi {
+        int starts, stops, port;
+        ByeFake(File dir) { super(dir); }
+        public boolean byedpiAvailable() { return true; }
+        public void byedpiStart(List<String> args, int port) { byeArgs = String.join(" ", args); this.port = port; starts++; }
+        public void byedpiStop() { byeArgs = null; stops++; }
+    }
+
     static class Fake implements Engine.Platform, Engine.DeviceInfo, Engine.Traffic, Engine.Notices, Engine.NetInfo {
+        volatile String byeArgs;
+        final Set<String> byeWorks = new HashSet<String>();
         volatile Map<String, Object> net = Json.obj("kind", "wifi", "open", false);
         public Map<String, Object> netInfo() { return net; }
         volatile long rx, tx;
@@ -355,7 +366,8 @@ public class CoreTest {
                 }
                 String proto = Json.str(out, "protocol");
                 // свои прокси — по списку «мёртвых»; серверы VPN — как при проверке, а «пустые» не пропускают данные
-                works = "socks".equals(proto) || "http".equals(proto) ? !deadProxies.contains(host)
+                works = "socks".equals(proto) && "127.0.0.1".equals(host) ? byeArgs != null && byeWorks.contains(byeArgs)
+                        : "socks".equals(proto) || "http".equals(proto) ? !deadProxies.contains(host)
                         : works(host, configJson) && !host.startsWith("empty");
                 what = "proxy:" + host + ":" + Json.str(out, "protocol") + (Json.map(out, "streamSettings") != null ? ":chain" : "");
             }
@@ -1659,7 +1671,7 @@ public class CoreTest {
             waitIdle(ed);
             check("tls_10".equals(Json.str(ed.settings, "dpi_strategy")) && Json.bool(ed.settings, "dpi_ok", false),
                     "подобран рабочий способ: " + Json.str(ed.settings, "dpi_strategy"));
-            check(Json.list(ed.settings, "dpi_results").size() == Dpi.STRATEGIES.size(), "проверены все способы");
+            check(Json.list(ed.settings, "dpi_results").size() == Dpi.available(false).size(), "проверены все способы (ByeDPI в этой сборке нет)");
             waitIdle(ed);
             String cfg = fd.lastConfig;
             check(cfg.contains("\"length\":\"10-30\"") && cfg.contains("\"domain:googlevideo.com\"") && cfg.contains("\"domain:discord.com\""),
@@ -1683,6 +1695,50 @@ public class CoreTest {
             check(!Json.bool(ed.settings, "dpi_ok", true) && !fd.lastConfig.contains("\"outboundTag\":\"dpi\""),
                     "перестал работать — YouTube и Discord снова через VPN");
             ed.shutdown();
+        });
+
+        test("Настоящий ByeDPI на телефоне: подбор среди его способов, выход SOCKS на свой ByeDPI, остановка", () -> {
+            ByeFake fb = new ByeFake(tmpDir());
+            Engine eb = engine(fb);
+            eb.addServers(link("fast1.example.com", "Быстрый"));
+            waitIdle(eb);
+            Map<String, Object> eco = new HashMap<String, Object>();
+            eco.put("mode", "smart");
+            eb.setSettings(eco);
+            waitIdle(eb);
+            eb.connect();
+            waitIdle(eb);
+            fb.byeWorks.add("--fake -1 --ttl 8");  // у этого провайдера помогает только ByeDPI с поддельным пакетом
+            check(eb.dpiPick(), "подбор запущен");
+            waitIdle(eb);
+            check("bd_fake".equals(Json.str(eb.settings, "dpi_strategy")) && Json.bool(eb.settings, "dpi_ok", false),
+                    "дробление ядра не помогает — выбран ByeDPI: " + Json.str(eb.settings, "dpi_strategy"));
+            check(Json.list(eb.settings, "dpi_results").size() == Dpi.STRATEGIES.size(), "проверены и способы ByeDPI");
+            String cfg = fb.lastConfig;
+            check(cfg.contains("\"tag\":\"dpi\",\"protocol\":\"socks\"") && cfg.contains("\"port\":" + fb.port)
+                    && "--fake -1 --ttl 8".equals(fb.byeArgs), "YouTube и Discord — через свой ByeDPI с подобранными параметрами");
+            int starts = fb.starts;
+            eb.applyCore();
+            waitIdle(eb);
+            check(fb.starts == starts && "--fake -1 --ttl 8".equals(fb.byeArgs), "переподключение — ByeDPI не перезапускается зря");
+            eb.disconnect();
+            waitIdle(eb);
+            check(fb.byeArgs == null, "VPN выключен — ByeDPI остановлен");
+            eb.shutdown();
+            // подобран ByeDPI, а в сборке его нет — дробление ядра, а не мёртвый выход
+            Fake fn = new Fake(tmpDir());
+            Engine en = engine(fn);
+            en.addServers(link("fast1.example.com", "Быстрый"));
+            waitIdle(en);
+            en.setSettings(eco);
+            en.settings.put("dpi_strategy", "bd_fake");
+            en.settings.put("dpi_ok", true);
+            waitIdle(en);
+            en.connect();
+            waitIdle(en);
+            check(fn.lastConfig.contains("\"outboundTag\":\"dpi\"") && !fn.lastConfig.contains("\"tag\":\"dpi\",\"protocol\":\"socks\""),
+                    "без ByeDPI в сборке — дробление ядра");
+            en.shutdown();
         });
 
         test("Блокировка рекламы: списки, файл для ядра, работа без VPN, пауза, журнал и исключения", () -> {

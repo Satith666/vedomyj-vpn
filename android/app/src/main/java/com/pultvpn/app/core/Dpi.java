@@ -10,10 +10,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Обход замедлений YouTube и Discord без VPN и без root. zapret на Android без root не работает, поэтому
- * сайты идут напрямую через ядро Xray, которое «дробит» начало защищённого соединения на мелкие кусочки с паузами
- * (тот же приём, что у ByeDPI): оборудование провайдера не узнаёт по нему сайт и не замедляет его.
- * Разные провайдеры ловят по-разному, поэтому есть несколько способов — программа сама подбирает рабочий.
+ * Обход замедлений YouTube и Discord без VPN и без root. zapret на Android требует root, поэтому его нет.
+ * 1.29: настоящий ByeDPI внутри приложения (собран из исходников, запускается локально как SOCKS5 на 127.0.0.1) —
+ * те же приёмы, что на ПК: перестановка, поддельные пакеты, разделение, внеполосные данные. Если в этой сборке
+ * ByeDPI нет — как раньше, ядро Xray «дробит» начало защищённого соединения.
+ * Разные провайдеры ловят по-разному, поэтому способов несколько — программа сама подбирает рабочий.
  */
 public final class Dpi {
     private Dpi() {
@@ -26,14 +27,29 @@ public final class Dpi {
         final String packets;
         final String length;
         final String interval;
+        /** Параметры ByeDPI ("" — способ ядра Xray). */
+        public final String byedpi;
 
         Strategy(String id, String ru, String en, String packets, String length, String interval) {
+            this(id, ru, en, packets, length, interval, "");
+        }
+
+        Strategy(String id, String ru, String en, String packets, String length, String interval, String byedpi) {
             this.id = id;
             this.ru = ru;
             this.en = en;
             this.packets = packets;
             this.length = length;
             this.interval = interval;
+            this.byedpi = byedpi;
+        }
+
+        static Strategy bye(String id, String ru, String en, String args) {
+            return new Strategy(id, ru, en, "", "", "", args);
+        }
+
+        public boolean isByeDpi() {
+            return !byedpi.isEmpty();
         }
 
         public String title() {
@@ -47,7 +63,42 @@ public final class Dpi {
             new Strategy("tls_1", "Очень мелкое дробление TLS", "Tiny TLS fragments", "tlshello", "1-5", "1-3"),
             new Strategy("tls_slow", "Дробление TLS с паузами", "TLS fragments with pauses", "tlshello", "50-100", "30-50"),
             new Strategy("first_1", "Дробление первого пакета", "First packet fragments", "1-1", "1-3", "1-2"),
-            new Strategy("first_3", "Дробление первых пакетов", "First packets fragments", "1-3", "5-10", "5-10")));
+            new Strategy("first_3", "Дробление первых пакетов", "First packets fragments", "1-3", "5-10", "5-10"),
+            // ByeDPI — те же наборы, что на ПК (pult/dpi.py BYEDPI_STRATEGIES)
+            Strategy.bye("bd_disorder", "ByeDPI: перестановка частей", "ByeDPI: disorder", "--disorder 1"),
+            Strategy.bye("bd_split_tls", "ByeDPI: разделение и запись TLS", "ByeDPI: split and TLS record", "--split 1+s --tlsrec 1+s"),
+            Strategy.bye("bd_disorder_tls", "ByeDPI: перестановка и запись TLS", "ByeDPI: disorder and TLS record", "--disorder 1 --tlsrec 1+s"),
+            Strategy.bye("bd_fake", "ByeDPI: поддельный пакет", "ByeDPI: fake packet", "--fake -1 --ttl 8"),
+            Strategy.bye("bd_fake_tls", "ByeDPI: поддельный пакет и запись TLS", "ByeDPI: fake packet and TLS record", "--fake -1 --ttl 8 --tlsrec 1+s"),
+            Strategy.bye("bd_split_disorder", "ByeDPI: разделение и перестановка", "ByeDPI: split and disorder", "--split 1+s --disorder 3+s"),
+            Strategy.bye("bd_disorder_fake", "ByeDPI: перестановка с поддельным пакетом", "ByeDPI: disorder with fake", "--disorder 1 --fake -1"),
+            Strategy.bye("bd_oob", "ByeDPI: внеполосные данные", "ByeDPI: out-of-band data", "--oob 1"),
+            Strategy.bye("bd_oob_tls", "ByeDPI: внеполосные данные и запись TLS", "ByeDPI: OOB and TLS record", "--oob 1 --tlsrec 1+s"),
+            Strategy.bye("bd_auto", "ByeDPI: авто при сбросе соединения", "ByeDPI: auto on reset", "--disorder 1 --auto=torst --tlsrec 1+s"),
+            Strategy.bye("bd_fake_ttl5", "ByeDPI: поддельный пакет, короткий TTL", "ByeDPI: fake packet, short TTL", "--fake -1 --ttl 5"),
+            Strategy.bye("bd_split_sni", "ByeDPI: разделение SNI", "ByeDPI: split SNI", "--split 1+h --disorder 1+h")));
+
+    /** Способы, которые есть в этой сборке: способы ByeDPI — только если ByeDPI в ней есть. */
+    public static List<Strategy> available(boolean byedpi) {
+        List<Strategy> out = new ArrayList<Strategy>();
+        for (Strategy s : STRATEGIES) {
+            if (byedpi || !s.isByeDpi()) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    /** Параметры ByeDPI одной строкой → список (без кавычек и опасных знаков — их и нет в наборах). */
+    public static List<String> byedpiArgs(String args) {
+        List<String> out = new ArrayList<String>();
+        for (String a : args.trim().split("\\s+")) {
+            if (!a.isEmpty() && a.matches("[-A-Za-z0-9+=.,:/_]+")) {
+                out.add(a);
+            }
+        }
+        return out;
+    }
 
     public static final String OUTBOUND = "dpi";
 
@@ -60,7 +111,16 @@ public final class Dpi {
         return null;
     }
 
-    /** Выход «напрямую с дроблением». С новых версий ядра дробление задаётся в finalmask. */
+    /** Выход «напрямую с дроблением». С новых версий ядра дробление задаётся в finalmask.
+     * Способ ByeDPI — выход SOCKS5 на локальный ByeDPI (byedpiPort). */
+    public static Map<String, Object> outbound(Strategy s, String tag, String coreVersion, int byedpiPort) {
+        if (s.isByeDpi()) {
+            return Json.obj("tag", tag, "protocol", "socks", "settings", Json.obj("servers",
+                    Json.arr(Json.obj("address", "127.0.0.1", "port", (long) byedpiPort))));
+        }
+        return outbound(s, tag, coreVersion);
+    }
+
     public static Map<String, Object> outbound(Strategy s, String tag, String coreVersion) {
         Map<String, Object> ob = Json.obj("tag", tag, "protocol", "freedom");
         if (XrayConfig.atLeast(XrayConfig.version(coreVersion), XrayConfig.FINALMASK_MIN)) {

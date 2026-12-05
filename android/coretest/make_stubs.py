@@ -10,8 +10,9 @@ S["android.Manifest"] = """public final class Manifest { public static final cla
   public static final String POST_NOTIFICATIONS = "a", NEARBY_WIFI_DEVICES = "b", ACCESS_FINE_LOCATION = "c"; } }"""
 S["android.content.Context"] = """public abstract class Context {
   public static final String CONNECTIVITY_SERVICE = "c", WIFI_SERVICE = "w", CLIPBOARD_SERVICE = "cl", NOTIFICATION_SERVICE = "n",
-      POWER_SERVICE = "p", KEYGUARD_SERVICE = "k";
+      POWER_SERVICE = "p", KEYGUARD_SERVICE = "k", TELEPHONY_SERVICE = "t";
   public abstract Context getApplicationContext();
+  public android.content.pm.ApplicationInfo getApplicationInfo() { return null; }
   public abstract java.io.File getFilesDir();
   public abstract ContentResolver getContentResolver();
   public abstract Object getSystemService(String name);
@@ -189,7 +190,14 @@ S["android.net.Uri"] = """public abstract class Uri implements android.os.Parcel
   public static Uri parse(String s) { return null; }
 }"""
 S["android.net.Network"] = "public class Network {}"
-S["android.net.LinkProperties"] = "public final class LinkProperties { public String getInterfaceName() { return null; } }"
+S["android.net.LinkProperties"] = """public final class LinkProperties { public String getInterfaceName() { return null; }
+  public java.util.List<RouteInfo> getRoutes() { return null; }
+  public java.util.List<java.net.InetAddress> getDnsServers() { return null; }
+  public String getDomains() { return null; } }"""
+S["android.net.RouteInfo"] = """public final class RouteInfo { public boolean isDefaultRoute() { return false; }
+  public java.net.InetAddress getGateway() { return null; } }"""
+S["android.telephony.TelephonyManager"] = "public class TelephonyManager { public String getNetworkOperator() { return null; } }"
+S["android.content.pm.ApplicationInfo"] = "public class ApplicationInfo { public String nativeLibraryDir; }"
 S["android.net.NetworkCapabilities"] = """public final class NetworkCapabilities {
   public static final int TRANSPORT_VPN = 4, TRANSPORT_WIFI = 1, TRANSPORT_CELLULAR = 0, NET_CAPABILITY_INTERNET = 12,
       NET_CAPABILITY_CAPTIVE_PORTAL = 17;

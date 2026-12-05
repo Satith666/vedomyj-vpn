@@ -347,7 +347,7 @@ window.I18N = {
     ads_limits: "Реклама убирается по адресам. То, что приходит с того же адреса, что и сам сайт (реклама внутри видео YouTube, VK Видео), так не убрать — для неё нужно приложение или браузер с блокировщиком.",
     // обход замедлений
     dpi_title: "Обход замедлений",
-    dpi_hint: "YouTube и Discord идут напрямую, без VPN: начало соединения дробится на кусочки, и провайдер не узнаёт сайт. Без root и без zapret — программа сама подберёт способ, который работает у твоего провайдера. Не помог ни один — сайты останутся через VPN.",
+    dpi_hint: "YouTube и Discord идут напрямую, без VPN, через встроенный ByeDPI: начало соединения переставляется, дробится или прикрывается поддельным пакетом, и провайдер не узнаёт сайт. Без root (zapret на телефоне без root не работает) — программа сама подберёт способ, который работает у твоего провайдера. Не помог ни один — сайты останутся через VPN.",
     dpi_main: "Обход замедлений", dpi_off: "Выключено — YouTube и Discord через VPN",
     dpi_works: "Работает: {m}, проверено {ago}", dpi_none: "Ни один способ не помог — YouTube и Discord через VPN",
     dpi_not_yet: "Способ подберётся сам после подключения",
@@ -711,7 +711,7 @@ window.I18N = {
     ads_dns_open: "Open settings",
     ads_limits: "Ads are removed by address. What comes from the same address as the site itself (ads inside YouTube or VK videos) can't be removed this way — that needs an app or a browser with a blocker.",
     dpi_title: "Throttling bypass",
-    dpi_hint: "YouTube and Discord go direct, without VPN: the start of the connection is split into pieces and the ISP can't recognize the site. No root and no zapret — the app finds the method that works with your ISP. If none helps, the sites stay via VPN.",
+    dpi_hint: "YouTube and Discord go direct, without VPN, through the built-in ByeDPI: the start of the connection is reordered, split or covered by a fake packet, and the ISP can't recognize the site. No root (zapret doesn't work on a phone without root) — the app finds the method that works with your ISP. If none helps, the sites stay via VPN.",
     dpi_main: "Throttling bypass", dpi_off: "Off — YouTube and Discord via VPN",
     dpi_works: "Works: {m}, checked {ago}", dpi_none: "No method helped — YouTube and Discord via VPN",
     dpi_not_yet: "The method will be found after connecting",

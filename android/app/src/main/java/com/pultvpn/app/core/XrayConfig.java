@@ -58,6 +58,8 @@ public final class XrayConfig {
         public List<String> dpiDomains;
         /** Способ обхода для выхода "dpi" (null — выхода нет). */
         public Dpi.Strategy dpi;
+        /** Порт локального ByeDPI, если способ обхода — ByeDPI. */
+        public int dpiPort;
         /** Журнал соединений ядра ("" — не вести): по нему считается заблокированная реклама. */
         public String accessLog = "";
     }
@@ -425,7 +427,7 @@ public final class XrayConfig {
         }
         outbounds.addAll(routeOutbounds(o.routes, o.coreVersion));
         if (o.dpi != null) {
-            outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion));
+            outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion, o.dpiPort));
         }
         outbounds.add(Json.obj("tag", "block", "protocol", "blackhole"));
         outbounds.add(Json.obj("tag", AdBlock.OUTBOUND, "protocol", "blackhole"));
@@ -475,7 +477,7 @@ public final class XrayConfig {
         List<Object> outbounds = new ArrayList<Object>();
         outbounds.add(direct);
         if (o.dpi != null) {
-            outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion));
+            outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion, o.dpiPort));
         }
         outbounds.add(Json.obj("tag", "block", "protocol", "blackhole"));
         outbounds.add(Json.obj("tag", AdBlock.OUTBOUND, "protocol", "blackhole"));

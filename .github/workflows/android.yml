@@ -42,6 +42,27 @@ jobs:
       - name: Самопроверка ядра
         run: sh android/coretest/run.sh
 
+      # 1.29: настоящий ByeDPI для телефона — собирается здесь из исходников (hufrea/byedpi, последний выпуск)
+      # под каждый процессор и кладётся в APK как libbyedpi.so (так Android разрешает запускать программу).
+      - name: ByeDPI для телефона (из исходников)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG=$(gh api repos/hufrea/byedpi/releases/latest --jq .tag_name)
+          git clone -q --depth 1 --branch "$TAG" https://github.com/hufrea/byedpi /tmp/byedpi
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SRC="packets.c main.c conev.c proxy.c desync.c mpool.c extend.c"
+          for pair in arm64-v8a:aarch64-linux-android26 armeabi-v7a:armv7a-linux-androideabi26 x86_64:x86_64-linux-android26; do
+            abi=${pair%%:*}; tgt=${pair#*:}
+            out="$GITHUB_WORKSPACE/android/app/src/main/jniLibs/$abi"
+            mkdir -p "$out"
+            (cd /tmp/byedpi && "$TC/${tgt}-clang" -I. -std=c99 -O2 -D_DEFAULT_SOURCE -fPIE -pie -s $SRC -o "$out/libbyedpi.so")
+            file "$out/libbyedpi.so"
+          done
+          echo "ByeDPI $TAG собран для arm64, arm32, x86_64"
+
       - name: Сборка APK
         working-directory: android
         run: |
@@ -62,6 +83,9 @@ jobs:
             esac
           done
           ls -la out
+          n=$(unzip -l out/*universal*.apk | grep -c "libbyedpi.so")
+          echo "ByeDPI в общем APK: $n из 3"
+          [ "$n" = 3 ] || { echo "::error::в APK нет ByeDPI"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

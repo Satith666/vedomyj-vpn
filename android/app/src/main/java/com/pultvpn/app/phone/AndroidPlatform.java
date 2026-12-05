@@ -25,7 +25,7 @@ import java.util.Map;
 import libv2ray.Libv2ray;
 
 /** То, что движку даёт Android: ядро Xray, VPN, точка доступа, SSH, сведения о телефоне для проверки. */
-final class AndroidPlatform implements Engine.Platform, Engine.DeviceInfo, Engine.Traffic, Engine.Notices, Engine.Crypto,
+final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.DeviceInfo, Engine.Traffic, Engine.Notices, Engine.Crypto,
         Engine.NetInfo, Engine.CertStore {
     private static final String KEY_ALIAS = "vedomyj_secrets";
 
@@ -75,7 +75,82 @@ final class AndroidPlatform implements Engine.Platform, Engine.DeviceInfo, Engin
     }
 
     /** Какая сеть под VPN: Wi-Fi (и открытый ли он — Android 12+), мобильная или другая. */
+    // ---------- 1.29: настоящий ByeDPI (собран из исходников в libbyedpi.so — так Android разрешает его запускать) ----------
+
+    private Process byedpi;
+
+    private File byedpiBin() {
+        return new File(ctx.getApplicationInfo().nativeLibraryDir, "libbyedpi.so");
+    }
+
     @Override
+    public boolean byedpiAvailable() {
+        File f = byedpiBin();
+        return f.isFile() && f.canExecute();
+    }
+
+    @Override
+    public synchronized void byedpiStart(List<String> args, int port) throws java.io.IOException {
+        byedpiStop();
+        if (!byedpiAvailable()) {
+            throw new java.io.IOException("ByeDPI is not in this build");
+        }
+        List<String> cmd = new java.util.ArrayList<String>();
+        cmd.add(byedpiBin().getAbsolutePath());
+        cmd.add("-i");
+        cmd.add("127.0.0.1");
+        cmd.add("-p");
+        cmd.add(String.valueOf(port));
+        cmd.addAll(args);
+        final Process pr = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        byedpi = pr;
+        Thread drain = new Thread(new Runnable() { // вывод читаем, иначе процесс встанет на полном буфере
+            @Override
+            public void run() {
+                byte[] buf = new byte[4096];
+                try {
+                    java.io.InputStream in = pr.getInputStream();
+                    while (in.read(buf) >= 0) {
+                        // журнал ByeDPI не нужен
+                    }
+                } catch (java.io.IOException ignored) {
+                    // процесс остановлен
+                }
+            }
+        }, "byedpi-out");
+        drain.setDaemon(true);
+        drain.start();
+        long until = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < until) {
+            try (java.net.Socket sock = new java.net.Socket()) {
+                sock.connect(new java.net.InetSocketAddress("127.0.0.1", port), 200);
+                return;
+            } catch (java.io.IOException e) {
+                try {
+                    pr.exitValue();
+                    throw new java.io.IOException("ByeDPI exited (" + pr.exitValue() + ")");
+                } catch (IllegalThreadStateException running) {
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+        byedpiStop();
+        throw new java.io.IOException("ByeDPI did not open its port");
+    }
+
+    @Override
+    public synchronized void byedpiStop() {
+        if (byedpi != null) {
+            byedpi.destroy();
+            byedpi = null;
+        }
+    }
+
     /** 1.29: «паспорт» сети без интернета (как netprofile.local_id на ПК): шлюз и DNS этой сети Wi-Fi.
      * Раньше сеть узнавалась по внешнему IP — он менялся, и память сети терялась. Хранится только хеш. */
     private static String wifiLocal(ConnectivityManager cm, Network n) {
@@ -113,6 +188,7 @@ final class AndroidPlatform implements Engine.Platform, Engine.DeviceInfo, Engin
         }
     }
 
+    @Override
     public Map<String, Object> netInfo() {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("kind", "other");

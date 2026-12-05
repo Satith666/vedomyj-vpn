@@ -82,6 +82,50 @@ public final class Engine {
         Map<String, Object> netInfo();
     }
 
+    /** 1.29: настоящий ByeDPI на телефоне (локальный SOCKS5 на 127.0.0.1). */
+    public interface ByeDpi {
+        boolean byedpiAvailable();
+
+        /** Запустить ByeDPI с параметрами на этом порту (прежний — остановить); ждёт, пока порт откроется. */
+        void byedpiStart(List<String> args, int port) throws java.io.IOException;
+
+        void byedpiStop();
+    }
+
+    boolean byedpiAvailable() {
+        return p instanceof ByeDpi && ((ByeDpi) p).byedpiAvailable();
+    }
+
+    private String byedpiRunning = "";
+    private int byedpiPort;
+
+    /** ByeDPI для подключения: тот же набор — уже работает, другой — перезапуск. Возвращает порт. */
+    int byedpiEnsure(Dpi.Strategy s) throws java.io.IOException {
+        if (!(p instanceof ByeDpi)) {
+            throw new java.io.IOException(Text.t("в этой сборке нет ByeDPI", "this build has no ByeDPI"));
+        }
+        synchronized (this) {
+            if (s.byedpi.equals(byedpiRunning) && byedpiPort > 0) {
+                return byedpiPort;
+            }
+            int port = freePort();
+            ((ByeDpi) p).byedpiStart(Dpi.byedpiArgs(s.byedpi), port);
+            byedpiRunning = s.byedpi;
+            byedpiPort = port;
+            return port;
+        }
+    }
+
+    void byedpiStopAll() {
+        synchronized (this) {
+            if (p instanceof ByeDpi && !byedpiRunning.isEmpty()) {
+                ((ByeDpi) p).byedpiStop();
+            }
+            byedpiRunning = "";
+            byedpiPort = 0;
+        }
+    }
+
     private volatile boolean netPublic;
     private String netSig = "";
 
@@ -2724,7 +2768,9 @@ public final class Engine {
             }
         }
         if (dpiActive() || planUsesDpi(o.routes)) {
-            o.dpi = dpiStrategy();
+            dpiForCore(o);
+        } else {
+            byedpiStopAll();
         }
         o.accessLog = accessLog().getAbsolutePath(); // и для рекламы, и для «сайт работает не полностью»
         return o;
@@ -2894,9 +2940,11 @@ public final class Engine {
             }
             if (!(e instanceof Cancelled) && !"on".equals(status())) {
                 p.stopVpn();
+                byedpiStopAll();
             }
             if (e instanceof Cancelled) {
                 p.stopVpn();
+                byedpiStopAll();
                 synchronized (lock) {
                     status = "off";
                     current = null;
@@ -2926,6 +2974,7 @@ public final class Engine {
 
     private void failConnect() {
         p.stopVpn();
+        byedpiStopAll();
         synchronized (lock) {
             status = "off";
             current = null;
@@ -2964,6 +3013,7 @@ public final class Engine {
             applyCore();
         } else {
             p.stopVpn();
+            byedpiStopAll();
             synchronized (lock) {
                 filterOn = false;
             }
@@ -8003,9 +8053,32 @@ public final class Engine {
                 && Dpi.find(Json.str(settings, "dpi_strategy")) != null;
     }
 
+    /** Способ обхода для ядра; ByeDPI — запустить (или оставить работающий). Не запустился — дробление ядра. */
+    void dpiForCore(XrayConfig.Options o) {
+        Dpi.Strategy s = dpiStrategy();
+        if (s.isByeDpi()) {
+            try {
+                o.dpiPort = byedpiEnsure(s);
+                o.dpi = s;
+                return;
+            } catch (java.io.IOException e) {
+                log("ByeDPI не запустился (" + e.getMessage() + ") — пока дробление ядра Xray.",
+                        "ByeDPI did not start (" + e.getMessage() + ") — using Xray core fragmentation for now.");
+                s = Dpi.STRATEGIES.get(0);
+            }
+        } else {
+            byedpiStopAll();
+        }
+        o.dpi = s;
+        o.dpiPort = 0;
+    }
+
     /** Способ для выхода "dpi": подобранный, а если его нет — стандартный. */
     Dpi.Strategy dpiStrategy() {
         Dpi.Strategy s = Dpi.find(Json.str(settings, "dpi_strategy"));
+        if (s != null && s.isByeDpi() && !byedpiAvailable()) {
+            s = null;  // подобран ByeDPI, а в этой сборке его нет — дробление ядра
+        }
         return s != null ? s : Dpi.STRATEGIES.get(0);
     }
 
@@ -8013,8 +8086,22 @@ public final class Engine {
     Map<String, Object> dpiTest(Dpi.Strategy s, int timeoutMs) {
         int port = freePort();
         java.io.Closeable core = null;
+        boolean bye = false;
         try {
-            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.outbound(s, "out", p.coreVersion()), port)));
+            int bport = 0;
+            if (s.isByeDpi()) {  // проверка — на своём ByeDPI (рабочий не трогаем)
+                if (!(p instanceof ByeDpi)) {
+                    throw new java.io.IOException(Text.t("в этой сборке нет ByeDPI", "this build has no ByeDPI"));
+                }
+                synchronized (this) {
+                    bport = freePort();
+                    ((ByeDpi) p).byedpiStart(Dpi.byedpiArgs(s.byedpi), bport);
+                    byedpiRunning = "";  // проверочный запуск заменил рабочий: перед подключением он поднимется заново
+                    byedpiPort = 0;
+                    bye = true;
+                }
+            }
+            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.outbound(s, "out", p.coreVersion(), bport), port)));
             return Dpi.check(port, Dpi.targets(settings), timeoutMs);
         } catch (Cancelled c) {
             throw c;
@@ -8031,6 +8118,9 @@ public final class Engine {
                 } catch (Exception ignored) {
                     // уже остановлено
                 }
+            }
+            if (bye) {
+                ((ByeDpi) p).byedpiStop();
             }
         }
     }
@@ -8050,11 +8140,12 @@ public final class Engine {
         Dpi.Strategy best = null;
         long bestKbps = -1;
         int i = 0;
-        for (Dpi.Strategy s : Dpi.STRATEGIES) {
+        List<Dpi.Strategy> all = Dpi.available(byedpiAvailable());
+        for (Dpi.Strategy s : all) {
             checkStop();
             i++;
             progress(Text.t("Подбираю обход замедления: ", "Finding a throttling bypass: ") + i + Text.t(" из ", " of ")
-                    + Dpi.STRATEGIES.size());
+                    + all.size());
             Map<String, Object> res = dpiTest(s, 8000);
             boolean ok = Dpi.allOk(res);
             long kbps = Json.num(Json.map(res, "youtube"), "kbps", -1);
@@ -8067,7 +8158,8 @@ public final class Engine {
                 }
             }
             results.add(Json.obj("id", s.id, "ok", ok, "kbps", kbps, "detail", why.toString()));
-            if (ok && (best == null || kbps > bestKbps)) {
+            // при равной пользе ByeDPI лучше дробления ядра: приёмов больше, переживает смену оборудования провайдера
+            if (ok && (best == null || kbps > bestKbps * (s.isByeDpi() && !best.isByeDpi() ? 0.8 : 1.0))) {
                 best = s;
                 bestKbps = kbps;
             }
@@ -8431,8 +8523,10 @@ public final class Engine {
         o.tun = true;
         o.ads = Json.bool(settings, "ads_without_vpn", true) ? adsMode() : "";
         if (Json.bool(settings, "dpi_without_vpn", false) && dpiActive()) {
-            o.dpi = dpiStrategy();
+            dpiForCore(o);
             o.dpiDomains = Dpi.domains(settings);
+        } else {
+            byedpiStopAll();
         }
         o.accessLog = o.ads.isEmpty() ? "" : accessLog().getAbsolutePath();
         return o;
@@ -8491,6 +8585,7 @@ public final class Engine {
         }
         if (was && !isOn()) {
             p.stopVpn();
+            byedpiStopAll();
             log("Защита без VPN выключена.", "Protection without VPN is off.");
         }
         changed();
