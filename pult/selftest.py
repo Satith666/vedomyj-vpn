@@ -5404,6 +5404,7 @@ def t_auto_early():
         by = {x.name: x for x in e.servers}
         engmod.services.check_all = lambda paths, svcs=None, on_result=None, stop_event=None: {}
         e.update_geo = lambda *a, **k: None
+        e._auto_setup_dpi = lambda: ""  # обход замедлений (на Windows — настоящая загрузка zapret) здесь не нужен
         check(not e.connected, "до автонастройки VPN выключен")
         e.auto_setup()
         wait_idle(e)
