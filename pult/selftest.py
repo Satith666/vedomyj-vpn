@@ -495,6 +495,10 @@ def make_engine(tmp: str):
                       warp_fallback=False)  # запасной WARP (регистрация у Cloudflare) — только в своём тесте
     e.events = events
     e._fam_dht_loop_on = False  # «Семья» через сеть торрентов — без настоящей сети (свой тест зовёт family_dht_tick сам)
+    # 1.29: роутер настоящей сети (на Windows в GitHub он есть) и настоящая очистка DNS — только в своём тесте:
+    # остальные проверки памяти сети подменяют провайдера и ждут «другую сеть» именно от него
+    e._net_local = lambda: ""
+    e.flush_dns = lambda: False
     return e
 
 
