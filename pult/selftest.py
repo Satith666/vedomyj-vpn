@@ -2607,6 +2607,78 @@ def _fake_dpi_install(e):
     os.chmod(e.dpi_paths.ciadpi, 0o755)
 
 
+SAMPLE_BAT2 = r"""@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+call service.bat status_zapret
+set "BIN=%~dp0bin\"
+set "LISTS=%~dp0lists\"
+set "LUA=%~dp0lua\"
+cd /d %BIN%
+
+start "zapret: %~n0" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,%GameFilterTCP% --wf-udp-out=443,%GameFilterUDP% %YoutubeWSOptions% ^
+
+--lua-init=@"%LUA%blobs.lua" ^
+--lua-init=@"%LUA%zapret-lib.lua" ^
+
+--template=i ^
+--ipset-exclude="%LISTS%ipset-exclude.txt" --ipset-exclude="%LISTS%ipset-exclude-user.txt" ^
+--new ^
+
+%YoutubeWSProfile% ^
+--name="Domain Quic" ^
+--filter-udp=443 ^
+--hostlist="%LISTS%list-general.txt"         --hostlist="%LISTS%list-general-user.txt" ^
+--lua-desync=fake:blob=quic_google2:repeats=4
+"""
+
+
+@case("Zapret 2.0 (Flowseal, декабрь 2026): winws2.exe, скрипты lua, пустые строки между блоками")
+def t_zapret2():
+    root = "C:\\zapret" if sys.platform == "win32" else "/opt/zapret"
+    args = dpi.parse_strategy(SAMPLE_BAT2, root)
+    lua = os.path.join(root, "lua") + os.sep
+    check(args is not None and args[0] == "--wf-tcp-out=80,443,12" and args[1] == "--wf-udp-out=443,12",
+          f"команда winws2.exe найдена, игровой фильтр подставлен: {args[:2] if args else args}")
+    check(f"--lua-init=@{lua}blobs.lua" in args and f"--lua-init=@{lua}zapret-lib.lua" in args,
+          "скрипты lua — из папки сборки, кавычки убраны")
+    check("--name=Domain Quic" in args and args[-1] == "--lua-desync=fake:blob=quic_google2:repeats=4"
+          and "^" not in args and "" not in args and "--new" in args,
+          f"пустые строки после «^» — продолжение команды, ничего не потеряно: {args[-3:]}")
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    try:
+        paths = dpi.DpiPaths(os.path.join(tmp, "bin"), tmp)
+        os.makedirs(os.path.join(paths.zapret_dir, "bin"))
+        check(not paths.zapret_installed(), "пустая папка — zapret не скачан")
+        open(paths.winws2, "w").close()
+        check(paths.zapret_installed() and paths.winws == paths.winws2 and paths.winws_kind == "winws2",
+              "сборка 2.0 — запускается winws2.exe")
+        with open(os.path.join(paths.zapret_dir, "general.bat"), "w", encoding="utf-8") as f:
+            f.write(SAMPLE_BAT2)
+        st = dpi.list_strategies(paths.zapret_dir)
+        check([x["name"] for x in st] == ["general"], f"стратегии сборки 2.0 видны: {st}")
+        # архив 2.0: внутри bin/winws2.exe, а не bin/winws.exe — распаковка находит сборку
+        import zipfile
+        zp = os.path.join(tmp, "z.zip")
+        with zipfile.ZipFile(zp, "w") as z:
+            z.writestr("zapret-discord-youtube-2.0.0/bin/winws2.exe", b"W2")
+            z.writestr("zapret-discord-youtube-2.0.0/general.bat", SAMPLE_BAT2)
+        found = dpi._extract(zp, os.path.join(tmp, "new"), dpi.ZAPRET_MARKERS)
+        check(os.path.isfile(os.path.join(found, "bin", "winws2.exe")), "архив 2.0 распознан")
+        # помощник с правами администратора: winws2 — только со скриптами lua из папки сборки
+        from pult import admin_helper
+        h = admin_helper.Helper.__new__(admin_helper.Helper)
+        h.allowed = {"winws2": admin_helper._norm(paths.winws2)}
+        h.data_dir = tmp
+        own = os.path.join(paths.zapret_dir, "lua", "blobs.lua")
+        check(h._check_args("winws2", ["--wf-tcp-out=443", f"--lua-init=@{own}"]) == ""
+              and h._check_args("winws2", ["--lua-init=@" + os.path.join(tmp, "evil.lua")]) != ""
+              and h._check_args("winws2", ["--debug=1"]) != "",
+              "чужой скрипт lua или отладка — помощник откажет")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Zapret и ByeDPI: стратегии, подбор, маршрут, Автопереход и обновление")
 def t_dpi():
     root = "C:\\zapret" if sys.platform == "win32" else "/opt/zapret"

@@ -74,15 +74,29 @@ class DpiPaths:
         self.data_dir = data_dir
 
     @property
-    def winws(self) -> str:
+    def winws1(self) -> str:
         return os.path.join(self.zapret_dir, "bin", "winws.exe")
+
+    @property
+    def winws2(self) -> str:
+        """Flowseal 2.0 (декабрь 2026) перешёл на zapret2: bin/winws2.exe + скрипты lua."""
+        return os.path.join(self.zapret_dir, "bin", "winws2.exe")
+
+    @property
+    def winws(self) -> str:
+        """Программа zapret этой сборки: winws2.exe (2.0+), иначе winws.exe."""
+        return self.winws2 if os.path.isfile(self.winws2) else self.winws1
+
+    @property
+    def winws_kind(self) -> str:
+        return "winws2" if os.path.isfile(self.winws2) else "winws"
 
     @property
     def ciadpi(self) -> str:
         return os.path.join(self.byedpi_dir, "ciadpi.exe" if IS_WINDOWS else "ciadpi")
 
     def zapret_installed(self) -> bool:
-        return os.path.isfile(self.winws)
+        return os.path.isfile(self.winws1) or os.path.isfile(self.winws2)
 
     def byedpi_installed(self) -> bool:
         return os.path.isfile(self.ciadpi)
@@ -101,7 +115,9 @@ class DpiPaths:
 def _expand(text: str, root: str) -> str:
     bin_dir = os.path.join(root, "bin") + os.sep
     lists = os.path.join(root, "lists") + os.sep
-    values = {"BIN": bin_dir, "LISTS": lists, "GAMEFILTER": "12", "GAMEFILTERTCP": "12", "GAMEFILTERUDP": "12"}
+    lua = os.path.join(root, "lua") + os.sep
+    # игровой фильтр и «YouTube по WebSocket» в сборке включаются отдельно (service.bat) — по умолчанию выключены
+    values = {"BIN": bin_dir, "LISTS": lists, "LUA": lua, "GAMEFILTER": "12", "GAMEFILTERTCP": "12", "GAMEFILTERUDP": "12"}
     text = text.replace("%~dp0", root + os.sep)
     return re.sub(r"%(\w+)%", lambda m: values.get(m.group(1).upper(), ""), text)
 
@@ -124,21 +140,28 @@ def _split_args(text: str) -> list[str]:
     return [a for a in args if a not in ("^", "^^")]
 
 
+_RX_WINWS = re.compile(r"winws2?\.exe", re.I)
+
+
 def parse_strategy(bat_text: str, root: str) -> list[str] | None:
-    """Достаёт параметры winws.exe из .bat-файла стратегии. None — если запуска winws там нет."""
+    """Достаёт параметры winws.exe / winws2.exe из .bat-файла стратегии. None — если запуска там нет.
+    В сборках 2.0 строки продолжаются «^» и пустыми строками между блоками — они тоже часть команды."""
     lines = bat_text.replace("\r\n", "\n").split("\n")
     for i, line in enumerate(lines):
-        if "winws.exe" not in line.lower():
+        m = _RX_WINWS.search(line)
+        if not m or line.lstrip().startswith("::") or line.lstrip().lower().startswith("rem "):
             continue
         parts = [line]
         j = i
         while parts[-1].rstrip().endswith("^") and j + 1 < len(lines):
             parts[-1] = parts[-1].rstrip()[:-1]
             j += 1
+            while j + 1 < len(lines) and not lines[j].strip():  # пустая строка после «^» — продолжение
+                j += 1
             parts.append(lines[j])
         cmd = " ".join(p.strip() for p in parts)
-        pos = cmd.lower().find("winws.exe")
-        rest = cmd[pos + len("winws.exe"):]
+        m = _RX_WINWS.search(cmd)
+        rest = cmd[m.end():]
         if rest.startswith('"'):
             rest = rest[1:]
         return _split_args(_expand(rest, root))
@@ -215,16 +238,22 @@ def _pick_asset(release: dict, patterns: list[str]) -> str:
     return ""
 
 
-def _extract(zip_path: str, dest: str, marker: str) -> str:
-    """Распаковывает архив и возвращает папку, в которой лежит marker (например, bin/winws.exe)."""
+ZAPRET_MARKERS = (os.path.join("bin", "winws2.exe"), os.path.join("bin", "winws.exe"))
+
+
+def _extract(zip_path: str, dest: str, marker) -> str:
+    """Распаковывает архив и возвращает папку, в которой лежит marker (например, bin/winws.exe;
+    можно несколько — подойдёт любой)."""
+    markers = (marker,) if isinstance(marker, str) else tuple(marker)
     tmp = dest + ".unpack"
     shutil.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(zip_path) as zf:
         zf.extractall(tmp)
     for root, _, files in os.walk(tmp):
-        rel = os.path.join(root, marker)
-        if os.path.isfile(rel) or (os.sep not in marker and marker in files):
-            return root
+        for mk in markers:
+            rel = os.path.join(root, mk)
+            if os.path.isfile(rel) or (os.sep not in mk and mk in files):
+                return root
     shutil.rmtree(tmp, ignore_errors=True)
     raise DpiError("в архиве нет нужных файлов — возможно, изменился формат сборки")
 
@@ -257,7 +286,7 @@ def _swap_in(found: str, dest: str, version: str, keep: tuple[str, ...] = ()) ->
 # и подменённый файл в «зеркале» был бы опасен. Списки сайтов и стратегии (текстовые файлы) — обновляются.
 ZAPRET_MIRROR = "https://sourceforge.net/projects/flowseal.mirror/files/latest/download"
 HASHES_FILE = "zapret_verified.json"  # хеши программ из последней сборки, проверенной по GitHub
-_BINARY = re.compile(r"\.(exe|sys|dll)$", re.I)
+_BINARY = re.compile(r"\.(exe|sys|dll|lua)$", re.I)  # lua — скрипты zapret2: winws2 выполняет их с правами администратора
 
 
 def _sha256(path: str) -> str:
@@ -325,7 +354,7 @@ def download_zapret(paths: DpiPaths, proxy_port: int | None = None, release: dic
     if want and _sha256(zip_path) != want:
         os.remove(zip_path)
         raise DpiError("архив zapret не совпал с контрольной суммой на GitHub — не ставлю его")
-    found = _extract(zip_path, paths.zapret_dir, os.path.join("bin", "winws.exe"))
+    found = _extract(zip_path, paths.zapret_dir, ZAPRET_MARKERS)
     hashes = _binary_hashes(found)
     _swap_in(found, paths.zapret_dir, tag)
     os.remove(zip_path)
@@ -346,7 +375,7 @@ def download_zapret_mirror(paths: DpiPaths, proxy_port: int | None = None, url: 
     zip_path = os.path.join(paths.data_dir, "zapret_mirror.zip")
     netutil.download_file(url, zip_path, proxy_port=proxy_port, timeout=120)
     try:
-        found = _extract(zip_path, paths.zapret_dir, os.path.join("bin", "winws.exe"))
+        found = _extract(zip_path, paths.zapret_dir, ZAPRET_MARKERS)
     finally:
         try:
             os.remove(zip_path)
@@ -542,7 +571,7 @@ class ZapretRunner:
                 raise DpiError("zapret ещё не скачан")
             ensure_list_files(strategy["args"])
             try:
-                r = self.helper.start(self.NAME, "winws", strategy["args"], os.path.dirname(self.paths.winws))
+                r = self.helper.start(self.NAME, self.paths.winws_kind, strategy["args"], os.path.dirname(self.paths.winws))
             except AdminError as exc:
                 raise DpiAdminError(str(exc)) from exc
             if not r.get("ok"):

@@ -142,7 +142,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.awg_active: Server | None = None
         # один помощник с правами администратора на сеанс: zapret и режим TUN
         self.admin = elevated.AdminHelper(app_dir, self.paths.data_dir, {
-            "winws": self.dpi_paths.winws, "singbox": self.tun_paths.singbox, "tun2proxy": self.tun_paths.tun2proxy,
+            "winws": self.dpi_paths.winws1, "winws2": self.dpi_paths.winws2, "singbox": self.tun_paths.singbox, "tun2proxy": self.tun_paths.tun2proxy,
             "xray": self.paths.xray, "xray_legacy": self.paths.legacy_xray})
         self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin)
         self.byedpi = dpi.ByeDpiRunner(self.dpi_paths)

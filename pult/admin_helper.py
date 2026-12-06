@@ -157,9 +157,15 @@ class Helper:
     def _check_args(self, kind: str, args: list) -> str:
         if not all(isinstance(a, str) for a in args):
             return "неверные параметры"
-        if kind == "winws":
+        if kind in ("winws", "winws2"):
             if any(a.lower().startswith("--debug") for a in args):
                 return "неверные параметры"
+            if kind == "winws2":  # скрипты lua — только из папки самой сборки zapret (рядом с winws2.exe)
+                base = os.path.dirname(os.path.dirname(self.allowed["winws2"]))
+                for a in args:
+                    if a.lower().startswith(("--lua-init=", "--lua-gc")) and "=@" in a:
+                        if not _inside(a.split("=@", 1)[1], base):
+                            return "неверные параметры"
             return ""
         if kind in ("xray", "xray_legacy", "singbox"):
             if len(args) != 3 or args[0] != "run" or args[1] != "-c":
