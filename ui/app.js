@@ -1256,6 +1256,7 @@ const FEATURES = [
   { title: "fg_games", items: [{ id: "games", get: setting("game_mode"), set: saveSetting("game_mode") }] },
   { title: "fg_updates", items: [
     { id: "autoupd", nav: "updates" },
+    { id: "awg_engine", get: () => S.settings.awg_auto_engine !== false, set: autoFlag("awg_auto_engine") },
   ] },
 ];
 

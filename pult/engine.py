@@ -3411,7 +3411,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     ADS_ASK_WINDOW = 90  # за сколько секунд считать повторные заходы на закрытый сайт
     # «Автоматика»: выключатели, которые не требуют переподключения
     AUTO_FLAGS = ("auto_routes", "auto_stall", "auto_ask_direct", "ads_ask_sites", "cert_watch", "failover", "sub_alerts", "hotkey_enabled", "kill_switch",
-                  "net_profiles", "app_update", "smart_notices", "fp_auto", "data_watch", "net_memory")
+                  "net_profiles", "app_update", "smart_notices", "fp_auto", "data_watch", "net_memory",
+                  "awg_auto_engine")
 
     def _ads_site_hit(self, host: str) -> None:
         """Заблокирован адрес самого сайта (не его рекламного поддомена) и к нему стучатся снова —

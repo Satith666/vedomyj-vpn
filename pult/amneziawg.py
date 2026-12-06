@@ -6,13 +6,20 @@ AmneziaWG — это WireGuard с маскировкой (мусорные па�
   • включает туннель командой клиента «amneziawg.exe /installtunnelservice <файл.conf>» через помощника с правами
     администратора (в его белом списке — только этот exe из Program Files и только наш файл в папке data);
   • выключает — «/uninstalltunnelservice vedomyj» и стирает файл с закрытым ключом.
+1.30 «Своя Амнезия»: отдельную программу ставить не нужно. Если её нет, программа сама скачивает официальный
+установщик Amnezia с GitHub (контрольная сумма сверяется с GitHub), а помощник распаковывает его без установки
+(msiexec /a) в Program Files → VEDOMYJ → AmneziaWG, проверив подпись Amnezia, — это движок, как Xray.
+Выключается настройкой «Свой движок AmneziaWG» (awg_auto_engine).
 Пока работает AmneziaWG, весь трафик компьютера идёт через него: ядро Xray выключено, правила программы
 (российское напрямую, реклама, свои маршруты) в этом режиме не действуют — так и пишется в окне.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+import platform
+import re
 import subprocess
 import sys
 import threading
@@ -24,11 +31,21 @@ from .links import Server
 IS_WINDOWS = sys.platform == "win32"
 TUNNEL = "vedomyj"
 SERVICE = f"AmneziaWGTunnel${TUNNEL}"
-DOWNLOAD_URL = "https://github.com/amnezia-vpn/amneziawg-windows-client/releases"
+CLIENT_REPO = "amnezia-vpn/amneziawg-windows-client"
+DOWNLOAD_URL = f"https://github.com/{CLIENT_REPO}/releases"
+
+
+def own_dir() -> str:
+    """Движок, распакованный программой (та же папка, что у помощника: Program Files → VEDOMYJ → AmneziaWG)."""
+    for env in ("ProgramW6432", "ProgramFiles"):
+        root = os.environ.get(env)
+        if root and os.path.isdir(root):
+            return os.path.join(root, "VEDOMYJ", "AmneziaWG")
+    return ""
 
 
 def find_client() -> str:
-    """Путь к amneziawg.exe, если клиент AmneziaWG для Windows установлен; иначе ""."""
+    """Путь к amneziawg.exe: установленная программа AmneziaWG или движок, распакованный программой; иначе ""."""
     if not IS_WINDOWS:
         return ""
     for env in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
@@ -37,7 +54,32 @@ def find_client() -> str:
             path = os.path.join(root, "AmneziaWG", "amneziawg.exe")
             if os.path.isfile(path):
                 return path
+    own = own_dir()
+    if own and os.path.isfile(os.path.join(own, "amneziawg.exe")):
+        return os.path.join(own, "amneziawg.exe")
     return ""
+
+
+def arch() -> str:
+    m = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or platform.machine()).lower()
+    return "arm64" if m in ("arm64", "aarch64") else "amd64"
+
+
+def pick_msi(release: dict, cpu: str) -> dict:
+    """Официальный установщик для этого компьютера: amneziawg-amd64-3.1.0.msi и т.п."""
+    rx = re.compile(rf"^amneziawg-{cpu}-\d{{1,4}}(\.\d{{1,6}}){{1,3}}\.msi$")
+    for a in release.get("assets") or []:
+        if rx.match(str(a.get("name") or "")) and str(a.get("browser_download_url") or "").startswith("https://"):
+            return a
+    return {}
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _service_state(name: str) -> int | None:
@@ -134,9 +176,51 @@ class AwgMixin:
         return [s for s in self.servers if s.engine == "awg"]
 
     def _awg_admin(self) -> None:
-        if not self.awg.client and not self.awg.refresh():
-            raise RuntimeError("Для AmneziaWG нужна программа AmneziaWG для Windows. Скачай её на GitHub "
-                               "(«Движок → AmneziaWG → Скачать клиент»), установи и нажми снова.")
+        if self.awg.client or self.awg.refresh():
+            return
+        if self.settings.get("awg_auto_engine", True):
+            self.awg_engine_get()
+            return
+        raise RuntimeError("Для AmneziaWG нужен движок AmneziaWG. Включи «Свой движок AmneziaWG» (Настройки → Обновления) "
+                           "или скачай программу AmneziaWG на GitHub («Движок → AmneziaWG → Скачать клиент»).")
+
+    def awg_engine_get(self) -> str:
+        """Скачать официальный установщик AmneziaWG и распаковать движок без установки (через помощника)."""
+        from . import dpi, netutil
+        cpu = arch()
+        self.progress("Скачиваю движок AmneziaWG (официальный, ~4 МБ)…")
+        os.makedirs(self.awg.folder, exist_ok=True)
+
+        def job(port):
+            release = dpi.latest_release(CLIENT_REPO, port)
+            asset = pick_msi(release, cpu)
+            if not asset:
+                raise RuntimeError(f"в выпуске AmneziaWG нет установщика для {cpu}")
+            path = os.path.join(self.awg.folder, asset["name"])
+            netutil.download_file(asset["browser_download_url"], path, proxy_port=port, timeout=180)
+            want = str(asset.get("digest") or "")
+            if want.startswith("sha256:") and sha256_file(path) != want[7:].lower():
+                os.remove(path)
+                raise RuntimeError("скачанный установщик AmneziaWG повреждён (не совпала контрольная сумма GitHub)")
+            return path, str(release.get("tag_name") or "")
+
+        path, tag = self._fetch_any(job, "AmneziaWG")
+        try:
+            self.progress("Распаковываю движок AmneziaWG (без установки)…")
+            r = self.admin.run("awg_unpack", [path], timeout=240)
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if not r.get("ok"):
+            raise RuntimeError(f"Движок AmneziaWG не готов: {r.get('error') or 'помощник вернул ошибку'}.")
+        if not self.awg.refresh():
+            raise RuntimeError("Движок AmneziaWG распакован, но не найден — попробуй ещё раз.")
+        self.settings["awg_engine_ver"] = tag
+        self.save()
+        self.log(f"Движок AmneziaWG {tag} готов (официальный, без установки отдельной программы).")
+        return tag
 
     def connect_awg(self, srv: Server) -> None:
         if srv.engine != "awg":
@@ -428,6 +512,9 @@ class AwgMixin:
         if not self.awg.client and IS_WINDOWS:
             self.awg.refresh()  # клиент могли установить, пока программа открыта (проверка — пара вызовов isfile)
         own = [x for x in self.awg_servers() if x.name == warp.NAME and x.sub_id == "manual"]
-        return {"client": bool(self.awg.client), "active": self.awg_active.key if self.awg_active else "",
+        auto = IS_WINDOWS and bool(self.settings.get("awg_auto_engine", True))
+        engine = "" if not self.awg.client else ("own" if os.path.dirname(self.awg.client) == own_dir() else "official")
+        return {"client": bool(self.awg.client) or auto, "engine": engine, "auto": auto,
+                "active": self.awg_active.key if self.awg_active else "",
                 "name": self.awg_active.name if self.awg_active else "", "count": len(self.awg_servers()),
                 "warp": own[0].key if own else "", "download": DOWNLOAD_URL}

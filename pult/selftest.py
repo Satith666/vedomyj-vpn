@@ -5737,15 +5737,17 @@ def t_engines():
         tunnel["on"] = False
         e.awg_watch()
         check(not e.awg_active and any(p["key"] == "awg_down" for p in e.problems_list()), "«AmneziaWG остановился»")
-        # клиента нет — понятная ошибка и ссылка на загрузку
+        # клиента нет и «Свой движок AmneziaWG» выключен — понятная ошибка и ссылка на загрузку
         e.awg.client = ""
         e.awg.refresh = lambda: ""
+        e.settings["awg_auto_engine"] = False
         try:
             e.connect(by["Дом"])
             check(False, "без клиента AmneziaWG — ошибка")
         except RuntimeError as exc:
-            check("AmneziaWG для Windows" in str(exc), str(exc))
+            check("Свой движок AmneziaWG" in str(exc), str(exc))
         check(e.state()["awg"]["client"] is False and "amneziawg-windows-client" in e.state()["awg"]["download"], "ссылка")
+        e.settings["awg_auto_engine"] = True
         # мост не поднялся (sing-box нет и не скачался) — TUIC честно не подключается, остальное работает
         os.remove(e.tun_paths.singbox)
         e._fetch_any = lambda job, what: (_ for _ in ()).throw(RuntimeError("no network"))
@@ -5764,6 +5766,144 @@ def t_engines():
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
         HEALTH_PORT.clear()
+
+
+@case("Свой движок AmneziaWG на ПК: официальный установщик без установки, подпись Amnezia, контрольная сумма GitHub")
+def t_awg_engine():
+    from pult import admin_helper, amneziawg, dpi, netutil
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    saved = (dpi.latest_release, netutil.download_file)
+    try:
+        e = make_engine(tmp)
+        pf = os.path.join(tmp, "ProgramFiles")
+        own = os.path.join(pf, "VEDOMYJ", "AmneziaWG")
+        helper = admin_helper.Helper("t", {}, 0, e.paths.data_dir)
+        helper.own_awg_dir = lambda: own
+        sigs = {"msi": "Valid|CN=Privacy Technologies OU, O=Privacy Technologies OU, S=Harjumaa, C=EE",
+                "exe": "Valid|CN=Privacy Technologies OU, O=Privacy Technologies OU, S=Harjumaa, C=EE",
+                "dll": "Valid|CN=WireGuard LLC, O=WireGuard LLC, L=Boulder, S=Colorado, C=US"}
+        helper.signature = lambda path: sigs["msi" if path.endswith(".msi") else path.rsplit(".", 1)[-1]]
+        runs = []
+
+        def fake_msiexec(msi, target, timeout):
+            runs.append((msi, target))
+            check(_norm_in(msi, os.path.dirname(own)), "msiexec получает копию установщика из папки администратора")
+            d = os.path.join(target, "AmneziaWG")
+            os.makedirs(d)
+            for name, body in (("amneziawg.exe", b"MZexe"), ("awg.exe", b"MZawg"), ("wintun.dll", b"MZdll")):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(body)
+            with open(os.path.join(target, os.path.basename(msi)), "wb") as f:
+                f.write(b"copy")
+            return 0
+
+        helper.msiexec_unpack = fake_msiexec
+        folder = os.path.join(e.paths.data_dir, "awg")
+        os.makedirs(folder, exist_ok=True)
+        msi = os.path.join(folder, "amneziawg-amd64-3.1.0.msi")
+        with open(msi, "wb") as f:
+            f.write(b"MSI" * 100)
+        # параметры: только наш установщик из папки data/awg, с правильным именем
+        outside = os.path.join(tmp, "amneziawg-amd64-3.1.0.msi")
+        shutil.copy(msi, outside)
+        check("вне папки" in helper.run("awg_unpack", [outside])["error"], "установщик вне папки программы — нет")
+        bad = os.path.join(folder, "evil.msi")
+        shutil.copy(msi, bad)
+        check("вне папки" in helper.run("awg_unpack", [bad])["error"], "чужое имя установщика — нет")
+        check(helper.run("awg_unpack", [msi, "x"])["error"] == "неверные параметры", "лишние параметры")
+        check(not runs, "msiexec не запускался")
+        # подпись установщика не Amnezia — не распаковывается
+        sigs["msi"] = "Valid|CN=Evil, O=Evil Corp, C=XX"
+        r = helper.run("awg_unpack", [msi])
+        check(not r["ok"] and "подписи Amnezia" in r["error"] and not runs, f"чужая подпись: {r}")
+        sigs["msi"] = "NotSigned|"
+        check(not helper.run("awg_unpack", [msi])["ok"], "без подписи — нет")
+        sigs["msi"] = sigs["exe"]
+        # подпись exe внутри — тоже проверяется
+        sigs["exe"] = "HashMismatch|CN=Privacy Technologies OU, O=Privacy Technologies OU, C=EE"
+        r = helper.run("awg_unpack", [msi])
+        check(not r["ok"] and "подписи" in r["error"] and not os.path.exists(own), f"подменённый exe: {r}")
+        sigs["exe"] = sigs["msi"]
+        sigs["dll"] = "Valid|CN=Someone, O=Someone Else LLC, C=US"
+        check(not helper.run("awg_unpack", [msi])["ok"], "dll с чужой подписью — нет")
+        sigs["dll"] = "Valid|CN=WireGuard LLC, O=WireGuard LLC, L=Boulder, S=Colorado, C=US"
+        r = helper.run("awg_unpack", [msi])
+        check(r["ok"] and sorted(os.listdir(own)) == ["amneziawg.exe", "awg.exe", "wintun.dll"], f"распакован: {r}")
+        left = sorted(os.listdir(os.path.dirname(own)))
+        check(left == ["AmneziaWG"], f"временные папки и копия установщика убраны: {left}")
+        # повторная распаковка (новая версия) заменяет старый движок
+        with open(os.path.join(own, "old.txt"), "w") as f:
+            f.write("old")
+        check(helper.run("awg_unpack", [msi])["ok"] and not os.path.exists(os.path.join(own, "old.txt")), "обновление движка")
+        check(admin_helper.signed_by("Valid|CN=X, O=Privacy Technologies OU", admin_helper.AWG_SIGNERS), "подпись в конце строки")
+        check(not admin_helper.signed_by("Valid|CN=X, O=Privacy Technologies OU Fake, C=EE", admin_helper.AWG_SIGNERS),
+              "похожее имя подписчика — нет")
+        # программа: скачать официальный установщик, сверить сумму GitHub, отдать помощнику
+        body = b"official-msi" * 1000
+        digest = hashlib.sha256(body).hexdigest()
+        rel = {"tag_name": "3.1.0", "assets": [
+            {"name": "amneziawg-arm64-3.1.0.msi", "browser_download_url": "https://example.invalid/arm.msi", "digest": "sha256:00"},
+            {"name": "amneziawg-amd64-3.1.0.msi", "browser_download_url": "https://example.invalid/amd.msi", "digest": "sha256:" + digest},
+            {"name": "amneziawg-amd64-3.1.0.msi.sig", "browser_download_url": "https://example.invalid/x"}]}
+        check(amneziawg.pick_msi(rel, "amd64")["browser_download_url"].endswith("amd.msi"), "установщик для amd64")
+        check(amneziawg.pick_msi(rel, "x86") == {}, "нет нужного — пусто")
+        got = []
+
+        def fake_dl(url, dest, proxy_port=None, timeout=60.0, progress=None):
+            got.append(url)
+            with open(dest, "wb") as f:
+                f.write(body if url.endswith("amd.msi") else b"bad")
+            return len(body)
+
+        dpi.latest_release = lambda repo, port=None: rel
+        netutil.download_file = fake_dl
+        e._fetch_any = lambda job, what: job(None)
+        seen = {}
+
+        def fake_admin(kind, args, timeout=40.0):
+            seen["kind"], seen["args"] = kind, list(args)
+            with open(args[0], "rb") as f:
+                seen["body"] = f.read()
+            return helper.run(kind, args) if kind == "awg_unpack" else {"ok": True}
+
+        e.admin.run = fake_admin
+        e.awg.client = ""
+        e.awg.refresh = lambda: os.path.join(own, "amneziawg.exe") if os.path.isfile(os.path.join(own, "amneziawg.exe")) else ""
+        shutil.rmtree(own)
+        old_arch = amneziawg.arch
+        amneziawg.arch = lambda: "amd64"
+        try:
+            tag = e.awg_engine_get()
+        finally:
+            amneziawg.arch = old_arch
+        check(tag == "3.1.0" and got == ["https://example.invalid/amd.msi"], f"скачан официальный установщик: {got}")
+        check(seen["kind"] == "awg_unpack" and seen["body"] == body, "помощник получил проверенный файл")
+        check(not os.path.exists(seen["args"][0]), "скачанный установщик удалён")
+        check(e.settings["awg_engine_ver"] == "3.1.0", "версия движка запомнена")
+        # сумма не совпала — помощник даже не спрашивается
+        rel["assets"][1]["digest"] = "sha256:" + "0" * 64
+        seen.clear()
+        try:
+            e.awg_engine_get()
+            check(False, "повреждённый установщик принят")
+        except RuntimeError as exc:
+            check("контрольная сумма" in str(exc) and not seen, str(exc))
+        # «Свой движок» в окне: клиента нет, но движок скачается сам — кнопка не просит ставить программу
+        e.awg.client = ""
+        e.awg.refresh = lambda: ""
+        st = amneziawg.AwgMixin.awg_state(e)
+        check(st["client"] is (sys.platform == "win32") and st["engine"] == "", f"окно: {st}")
+    finally:
+        dpi.latest_release, netutil.download_file = saved
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _norm_in(path: str, folder: str) -> bool:
+    from pult import admin_helper
+    return admin_helper._inside(path, folder)
 
 
 def _quic_parse_sni(chain: str) -> tuple[int, str]:

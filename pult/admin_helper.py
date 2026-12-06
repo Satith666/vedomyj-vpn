@@ -2,7 +2,8 @@
 
 Windows даёт ему права один раз за сеанс (окно «Разрешить этому приложению вносить изменения?»).
 Он умеет только запускать и останавливать заранее известные программы из папки программы
-(и разово выполнить команду клиента AmneziaWG из Program Files — включить или выключить наш туннель):
+(и разово выполнить команду клиента AmneziaWG из Program Files — включить или выключить наш туннель,
+а также распаковать подписанный Amnezia официальный установщик в Program Files → VEDOMYJ → AmneziaWG):
 - слушает только 127.0.0.1 и требует секретный ключ;
 - запускает только те файлы, пути к которым ему передали при старте (--allow вид=путь);
 - для каждой программы проверяет параметры: ничего, что могло бы записать файлы в чужие места
@@ -17,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -59,8 +61,33 @@ AWG_SCRIPT_KEYS = {"preup", "postup", "predown", "postdown"}  # команды �
 AWG_CONF_MAX = 65536
 
 
+# 1.30 «Своя Амнезия»: движок AmneziaWG без установки отдельной программы. Официальный установщик Amnezia
+# распаковывается (msiexec /a — только файлы, без установки) в Program Files\VEDOMYJ\AmneziaWG: туда пишет лишь
+# администратор, поэтому служба туннеля (она работает от имени системы) не запустит подменённый файл.
+AWG_MSI = re.compile(r"^amneziawg-(amd64|arm64|x86)-\d{1,4}(\.\d{1,6}){1,3}\.msi$")
+AWG_MSI_MAX = 64 * 1024 * 1024
+AWG_SIGNERS = ("O=Privacy Technologies OU,",)  # компания Amnezia: ею подписаны установщик и amneziawg.exe
+AWG_LIB_SIGNERS = AWG_SIGNERS + ("O=WireGuard LLC,",)  # wintun.dll подписан WireGuard
+AWG_FILES = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def _program_files() -> str:
+    for env in ("ProgramW6432", "ProgramFiles"):
+        root = os.environ.get(env)
+        if root and os.path.isdir(root):
+            return root
+    return ""
+
+
+def own_awg_dir() -> str:
+    """Папка движка AmneziaWG, который распаковала сама программа (Program Files → VEDOMYJ → AmneziaWG)."""
+    root = _program_files()
+    return os.path.join(root, "VEDOMYJ", "AmneziaWG") if root else ""
+
+
 def awg_exe() -> str:
-    """Клиент AmneziaWG — только из Program Files (туда может писать лишь администратор), путь не берётся извне."""
+    """Клиент AmneziaWG — только из Program Files (туда может писать лишь администратор), путь не берётся извне:
+    установленная программа AmneziaWG или движок, распакованный программой."""
     if not IS_WINDOWS:
         return ""
     for env in ("ProgramW6432", "ProgramFiles"):
@@ -69,7 +96,42 @@ def awg_exe() -> str:
             path = os.path.join(root, "AmneziaWG", "amneziawg.exe")
             if os.path.isfile(path):
                 return path
+    own = own_awg_dir()
+    if own and os.path.isfile(os.path.join(own, "amneziawg.exe")):
+        return os.path.join(own, "amneziawg.exe")
     return ""
+
+
+def signature(path: str) -> str:
+    """Подпись файла Windows (Authenticode): «Valid|CN=…, O=…». Путь передаётся через переменную окружения,
+    а не в тексте команды — его нельзя превратить в команду PowerShell."""
+    if not IS_WINDOWS:
+        return ""
+    ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    env = dict(os.environ, VEDOMYJ_SIG_PATH=path)
+    try:
+        r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command",
+                            "$s = Get-AuthenticodeSignature -LiteralPath $env:VEDOMYJ_SIG_PATH; "
+                            "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60, env=env, creationflags=0x08000000)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.decode("utf-8", "replace").strip()
+
+
+def signed_by(sig: str, signers: tuple) -> bool:
+    status, _, subject = (sig or "").partition("|")
+    subject = subject.strip() + ","
+    return status.strip() == "Valid" and any(x in subject for x in signers)
+
+
+def msiexec_unpack(msi: str, target: str, timeout: float) -> int:
+    """msiexec /a — «административная установка»: только распаковать файлы установщика в папку, ничего не ставя."""
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "msiexec.exe")
+    # строкой: msiexec сам разбирает «СВОЙСТВО="путь"»; пути — наши (Program Files), кавычек в путях Windows не бывает
+    cmd = f'"{exe}" /a "{msi}" /qn TARGETDIR="{target}"'
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                          creationflags=0x08000000).returncode
 
 
 IFINDEX = re.compile(r"^\d{1,6}$")
@@ -131,6 +193,9 @@ class Helper:
         self.lock = threading.Lock()
         self.stop_flag = threading.Event()
         self.awg_exe = awg_exe
+        self.own_awg_dir = own_awg_dir
+        self.signature = signature
+        self.msiexec_unpack = msiexec_unpack
 
     # ---------- проверка параметров ----------
 
@@ -191,6 +256,16 @@ class Helper:
         (только наш фильтр 127.0.0.1 или прежние адреса — см. dns_commands)."""
         if kind == "dns":
             return "" if dns_commands(list(args)) else "неверные параметры"
+        if kind == "awg_unpack":
+            if len(args) != 1 or not isinstance(args[0], str):
+                return "неверные параметры"
+            path, folder = args[0], os.path.join(self.data_dir, "awg")
+            if not _inside(path, folder) or os.path.islink(path) or not AWG_MSI.match(os.path.basename(path)) \
+                    or not os.path.isfile(path):
+                return "установщик вне папки программы"
+            if os.path.getsize(path) > AWG_MSI_MAX:
+                return "установщик слишком большой"
+            return ""
         if kind != "awg":
             return "запрещённая программа"
         if len(args) != 2 or not all(isinstance(a, str) for a in args):
@@ -222,6 +297,8 @@ class Helper:
             return {"ok": False, "error": error}
         if kind == "dns":
             return self._run_dns(list(args), timeout)
+        if kind == "awg_unpack":
+            return self._awg_unpack(str(args[0]))
         exe = self.awg_exe()
         if not exe:
             return {"ok": False, "error": "клиент AmneziaWG не установлен"}
@@ -234,6 +311,62 @@ class Helper:
         out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]
         return {"ok": r.returncode == 0, "code": r.returncode,
                 "error": "" if r.returncode == 0 else (out or f"код выхода {r.returncode}")}
+
+    def _awg_unpack(self, path: str) -> dict:
+        """Распаковать официальный установщик AmneziaWG в Program Files → VEDOMYJ → AmneziaWG.
+        Установщик сначала копируется в папку администратора (его нельзя подменить между проверкой и запуском),
+        проверяется подпись Amnezia; после распаковки — подпись каждого exe и dll."""
+        dest = self.own_awg_dir()
+        if not dest:
+            return {"ok": False, "error": "нет папки Program Files"}
+        root = os.path.dirname(dest)
+        work, old = dest + ".new", dest + ".old"
+        msi = os.path.join(root, "amneziawg-unpack.msi")
+        try:
+            os.makedirs(root, exist_ok=True)
+            for d in (work, old):
+                shutil.rmtree(d, ignore_errors=True)
+            shutil.copyfile(path, msi)
+            if not signed_by(self.signature(msi), AWG_SIGNERS):
+                return {"ok": False, "error": "у установщика AmneziaWG нет подписи Amnezia — файл не тот, не распаковываю"}
+            os.makedirs(work)
+            try:
+                code = self.msiexec_unpack(msi, work, 180)
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": "распаковка AmneziaWG не закончилась за 3 минуты"}
+            if code != 0:
+                return {"ok": False, "error": f"распаковка AmneziaWG не удалась (код {code})"}
+            found = ""
+            for top, _dirs, files in os.walk(work):
+                if "amneziawg.exe" in files:
+                    found = top
+                    break
+            if not found:
+                return {"ok": False, "error": "в установщике нет amneziawg.exe"}
+            names = sorted(os.listdir(found))
+            for name in names:
+                full = os.path.join(found, name)
+                if not AWG_FILES.match(name) or not os.path.isfile(full) or os.path.islink(full):
+                    return {"ok": False, "error": f"лишний файл в установщике: {name[:40]}"}
+                if name.lower().endswith((".exe", ".dll")):
+                    signers = AWG_SIGNERS if name.lower().endswith(".exe") else AWG_LIB_SIGNERS
+                    if not signed_by(self.signature(full), signers):
+                        return {"ok": False, "error": f"у {name} нет нужной подписи — не использую"}
+            if os.path.isdir(dest):
+                os.replace(dest, old)  # файл занят (туннель работает) — здесь будет ошибка, старый движок цел
+            os.replace(found, dest)
+            return {"ok": True, "files": names}
+        except OSError as exc:
+            if os.path.isdir(old) and not os.path.isdir(dest):
+                os.replace(old, dest)
+            return {"ok": False, "error": f"не удалось распаковать AmneziaWG: {exc}"}
+        finally:
+            for d in (work, old):
+                shutil.rmtree(d, ignore_errors=True)
+            try:
+                os.remove(msi)
+            except OSError:
+                pass
 
     def _run_dns(self, args: list, timeout: float) -> dict:
         exe = netsh_exe()

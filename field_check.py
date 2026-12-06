@@ -427,6 +427,49 @@ def _awg_conf(private: str, public: str) -> str:
         "", "[Peer]", f"PublicKey = {public}", "AllowedIPs = 10.250.0.0/24", "Endpoint = 203.0.113.40:51820"])
 
 
+def check_awg_engine(paths: xray.Paths) -> None:
+    """1.30 «Своя Амнезия» по-настоящему (только на GitHub, с правами администратора): тот же путь, что у программы, —
+    официальный установщик с GitHub, контрольная сумма, подпись Amnezia, распаковка msiexec /a помощником
+    в Program Files → VEDOMYJ → AmneziaWG. Дальше туннель и WARP проверяются этим движком."""
+    from pult import dpi, netutil
+    if amneziawg.find_client():
+        add("info", T("Клиент AmneziaWG уже есть — распаковка своего движка не проверяется",
+                      "AmneziaWG client already present — own engine unpack not checked"))
+        return
+    release = dpi.latest_release(amneziawg.CLIENT_REPO)
+    asset = amneziawg.pick_msi(release, amneziawg.arch())
+    if not asset:
+        add("error", T("В выпуске AmneziaWG нет установщика", "No installer in the AmneziaWG release"),
+            ", ".join(str(a.get("name")) for a in release.get("assets") or [])[:300])
+        return
+    folder = os.path.join(paths.data_dir, "awg")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, asset["name"])
+    netutil.download_file(asset["browser_download_url"], path, timeout=180)
+    want = str(asset.get("digest") or "")
+    add("ok" if want.startswith("sha256:") and amneziawg.sha256_file(path) == want[7:].lower() else "error",
+        T("Установщик AmneziaWG: контрольная сумма GitHub совпала", "AmneziaWG installer: GitHub checksum matches"), want[:20])
+    sig = admin_helper.signature(path)
+    add("ok" if admin_helper.signed_by(sig, admin_helper.AWG_SIGNERS) else "error",
+        T("Установщик AmneziaWG подписан Amnezia", "AmneziaWG installer is signed by Amnezia"), sig[:120])
+    helper = admin_helper.Helper("ci", {}, 0, paths.data_dir)
+    t0 = time.time()
+    r = helper.run("awg_unpack", [path])
+    os.remove(path)
+    exe = amneziawg.find_client()
+    good = r.get("ok") and exe and os.path.dirname(exe) == amneziawg.own_dir() and helper.awg_exe() == exe
+    add("ok" if good else "error",
+        T("Свой движок AmneziaWG распакован без установки", "Own AmneziaWG engine unpacked without installing"),
+        f"{r.get('error') or ', '.join(r.get('files') or [])} ({time.time() - t0:.1f} с)")
+    # подменённый установщик (не та подпись) помощник не распаковывает
+    with open(path, "wb") as f:
+        f.write(b"not an msi" * 100)
+    r = helper.run("awg_unpack", [path])
+    os.remove(path)
+    add("ok" if not r.get("ok") and "подписи" in r.get("error", "") else "error",
+        T("Подменённый установщик не распаковывается", "A forged installer is not unpacked"), r.get("error", "")[:200])
+
+
 def check_awg(paths: xray.Paths, live: bool) -> None:
     import base64 as b64
     client = amneziawg.find_client()
@@ -1196,6 +1239,8 @@ def main() -> None:
         guard(T("Способы для Xray (1.20)", "Xray methods (1.20)"), lambda: check_xray_methods(paths, paths.xray))
     guard(T("Отпечаток сертификата", "Certificate pin"), check_certpin)
     if IS_WINDOWS:
+        if CI and IS_WINDOWS:
+            guard("Свой движок AmneziaWG", lambda: check_awg_engine(paths))
         guard("AmneziaWG", lambda: check_awg(paths, live=CI))
     guard("WARP", lambda: check_warp_xray(paths, check_warp(paths, live=CI and IS_WINDOWS)) if paths.xray_exists()
           else check_warp(paths, live=CI and IS_WINDOWS))

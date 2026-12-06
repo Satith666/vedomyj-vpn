@@ -39,67 +39,8 @@ jobs:
         run: python -m pult.selftest
 
       # дальше — даже если самопроверка нашла ошибку: за один запуск видно всё
-      # 1.30 «Своя Амнезия»: официальный клиент AmneziaWG для Windows собирается здесь из исходников (его же
-      # build.bat) — программа будет поднимать туннель сама, без установки приложения Amnezia
-      # 1.30 «Своя Амнезия» (проба): официальный установщик распаковывается БЕЗ установки (msiexec /a) — только файлы
-      - name: AmneziaWG без установки (распаковка официального установщика, проба)
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 8
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $rel = Invoke-RestMethod -Uri https://api.github.com/repos/amnezia-vpn/amneziawg-windows-client/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $asset = $rel.assets | Where-Object { $_.name -match '^amneziawg-amd64-[\d.]+\.msi$' } | Select-Object -First 1
-          Write-Host "Выпуск $($rel.tag_name): $($asset.name), digest=$($asset.digest), size=$($asset.size)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile awgx.msi
-          Write-Host ("SHA256 файла: " + (Get-FileHash awgx.msi -Algorithm SHA256).Hash)
-          Write-Host ("Подпись установщика: " + (Get-AuthenticodeSignature awgx.msi).Status + " / " + (Get-AuthenticodeSignature awgx.msi).SignerCertificate.Subject)
-          $dst = Join-Path $env:ProgramFiles "VEDOMYJ\awgprobe"
-          New-Item -ItemType Directory -Force $dst | Out-Null
-          $p = Start-Process msiexec.exe -ArgumentList '/a', "`"$PWD\awgx.msi`"", '/qn', "TARGETDIR=`"$dst`"" -PassThru
-          if (-not $p.WaitForExit(180000)) { Write-Host "msiexec /a не закончил за 3 минуты" }
-          Write-Host "msiexec /a: код $($p.ExitCode)"
-          Get-ChildItem $dst -Recurse -File | ForEach-Object {
-            $sig = Get-AuthenticodeSignature $_.FullName
-            Write-Host ("  {0}  {1} байт  подпись={2}  {3}" -f $_.FullName.Substring($dst.Length), $_.Length, $sig.Status, $sig.SignerCertificate.Subject)
-          }
-          $exe = Get-ChildItem $dst -Recurse -Filter amneziawg.exe | Select-Object -First 1
-          if ($exe) {
-            Write-Host "Найден: $($exe.FullName)"
-            $conf = Join-Path $env:RUNNER_TEMP "probe1.conf"
-            "[Interface]`nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=`nAddress = 10.9.9.2/32`nJc = 4`nJmin = 40`nJmax = 70`nS1 = 0`nS2 = 0`nH1 = 1`nH2 = 2`nH3 = 3`nH4 = 4`n[Peer]`nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=`nAllowedIPs = 10.9.9.0/24`nEndpoint = 127.0.0.1:51999`n" | Set-Content -Encoding utf8 $conf
-            & $exe.FullName /installtunnelservice $conf; Write-Host "installtunnelservice: $LASTEXITCODE"
-            Start-Sleep 5
-            Get-Service 'AmneziaWGTunnel$probe1' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Служба: $($_.Status)" }
-            (Get-CimInstance Win32_Service -Filter "Name='AmneziaWGTunnel`$probe1'").PathName | ForEach-Object { Write-Host "Путь службы: $_" }
-            Get-NetAdapter -Name probe1 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Адаптер: $($_.Name) $($_.Status) $($_.InterfaceDescription)" }
-            & $exe.FullName /uninstalltunnelservice probe1; Write-Host "uninstalltunnelservice: $LASTEXITCODE"
-          }
-          Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
-
-      - name: Клиент AmneziaWG (официальный, из его выпусков на GitHub)
-        if: success() || failure()
-        timeout-minutes: 8
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $rel = Invoke-RestMethod -Uri https://api.github.com/repos/amnezia-vpn/amneziawg-windows-client/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $asset = $rel.assets | Where-Object { $_.name -match '^amneziawg-amd64-[\d.]+\.msi$' } | Select-Object -First 1
-          if (-not $asset) {
-            Write-Host "::warning::В выпуске $($rel.tag_name) нет amneziawg-amd64-*.msi: $($rel.assets.name -join ', ')"
-            exit 0
-          }
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile awg.msi
-          # -Wait ждал бы и программу, которую установщик запускает после установки, — ждём только сам msiexec
-          $p = Start-Process msiexec.exe -ArgumentList '/i', 'awg.msi', '/qn', '/norestart' -PassThru
-          if (-not $p.WaitForExit(300000)) { Write-Host "::warning::Установщик AmneziaWG не закончил за 5 минут" }
-          Write-Host "Установка $($asset.name): код $($p.ExitCode)"
-          Get-ChildItem -Path $env:ProgramFiles -Filter amneziawg.exe -Recurse -ErrorAction SilentlyContinue |
-            ForEach-Object { Write-Host "Клиент: $($_.FullName)" }
-
+      # 1.30 «Своя Амнезия»: программу AmneziaWG больше не ставим — field_check.py --ci сам скачивает официальный
+      # установщик, проверяет подпись и распаковывает движок без установки (как программа у человека)
       - name: Настоящие ядра, движки и туннель AmneziaWG
         if: success() || failure()
         env:

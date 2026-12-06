@@ -521,7 +521,8 @@ class UIServer:
                      "sub_alerts": "Предупреждения о подписке", "hotkey_enabled": "Горячая клавиша",
                      "kill_switch": "Kill switch", "net_profiles": "Профили сетей",
                      "app_update": "Автообновление программы", "smart_notices": "Умные уведомления",
-                     "fp_auto": "Подбор отпечатка TLS", "data_watch": "Сторож данных", "net_memory": "Память сетей"}
+                     "fp_auto": "Подбор отпечатка TLS", "data_watch": "Сторож данных", "net_memory": "Память сетей",
+                     "awg_auto_engine": "Свой движок AmneziaWG"}
             for key in e.AUTO_FLAGS:
                 if key in a:
                     e.settings[key] = bool(a[key])

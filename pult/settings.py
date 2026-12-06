@@ -59,6 +59,8 @@ DEFAULTS: dict = {
     "net_ways": {},       # хеш сети → {"server", "fp", "mask", "at"}
     "cert_pins": {},      # ключ сервера → SHA-256 его сертификата (серверы «не проверять сертификат», см. certpin.py)
     "engine_pick": "auto",  # «Движок» на главной: auto, xray, hy2 (Hysteria2), singbox (TUIC, AnyTLS), awg (AmneziaWG)
+    "awg_auto_engine": True,  # 1.30: нет программы AmneziaWG — скачать официальный движок и распаковать без установки
+    "awg_engine_ver": "",
     "last_awg_key": "",     # какой конфиг AmneziaWG был включён (чтобы показать его после перезапуска программы)
     "background": True,  # закрыл окно — программа работает дальше, значок у часов
     "background_hint_shown": False,
