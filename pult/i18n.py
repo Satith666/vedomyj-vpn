@@ -1148,6 +1148,8 @@ RULES: list[tuple[str, str]] = [
     (r"в зеркале другие программы, чем на GitHub \(", "the mirror has different programs than GitHub ("),
     (r"\) — не ставлю; обновлю, когда GitHub откроется", ") — not installing; will update when GitHub opens"),
     (r"; запасное зеркало: ", "; backup mirror: "),
+    # длинные ошибки в журнале обрезаются — тогда и начало сообщения о зеркале переводится целиком
+    (r"GitHub недоступен, а с[^;)]*", "GitHub is unreachable, and the mirror can't be trusted unchecked"),
     # --- диспетчер подключения ---
     (r"^Диспетчер: не меняю сервер — ", "Dispatcher: not switching the server — "),
     (r"^Диспетчер: не возвращаюсь к лучшему серверу — ", "Dispatcher: not returning to the best server — "),

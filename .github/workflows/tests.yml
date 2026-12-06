@@ -47,6 +47,11 @@ jobs:
           echo "ByeDPI $TAG"
           python build/byedpi_check.py /tmp/byedpi/ciadpi
 
+      - name: Последняя сборка zapret (Flowseal) — такая, какой её ждёт программа
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python build/zapret_check.py
+
       - name: Окно программы в настоящем браузере
         run: |
           npm install --no-save --no-audit --no-fund playwright@1 >/dev/null
