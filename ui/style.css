@@ -1216,3 +1216,31 @@ textarea.input { height: auto; }
 .con-main .method-row .m-pick { order: 0; flex: initial; }
 .con-main .route .rt-line { display: block; }
 .con-main .route .rt-row { flex-wrap: nowrap; }
+
+/* ---------- 1.32: широкое окно как в Happ — панель разделов слева, серверы по центру, подключение справа ----------
+   С 1120 px: слева узкая панель (значок + подпись), на главной — две колонки: серверы и карточка подключения,
+   которая не уезжает при прокрутке списка. Уже 1120 px — всё как раньше: одна колонка, кнопки разделов сверху. */
+.rail { display: none; }
+@media (min-width: 1120px) {
+  .app { display: grid; grid-template-columns: 76px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .app > .topbar { grid-column: 1 / -1; }
+  .rail { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 8px; grid-column: 1; grid-row: 2;
+    border-right: 1px solid var(--line); background: var(--bg); overflow-y: auto; }
+  .main { grid-column: 2; grid-row: 2; }
+  .rail-btn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 2px 7px;
+    border: 0; border-radius: 12px; background: transparent; color: var(--muted); font: 500 10.5px var(--font); cursor: pointer; }
+  .rail-btn .i { width: 21px; height: 21px; }
+  .rail-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail-btn:hover { background: var(--panel-2); color: var(--text); }
+  .rail-btn.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  .rail-btn.on .i { color: var(--accent); }
+  .rail-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .rail-btn .fam-dot { position: absolute; top: 7px; right: 16px; }
+  #familyBtn, #moreBtn { display: none; }
+
+  /* главная: серверы слева, подключение справа (прилипает к верху) */
+  .page:has(> .console) { max-width: 1320px; display: grid; grid-template-columns: minmax(0, 1fr) 430px; align-items: start; gap: 18px; }
+  .page:has(> .console) > .console { grid-column: 2; grid-row: 1 / span 6; position: sticky; top: 12px; }
+  .page:has(> .console) > #srvSection { grid-column: 1; grid-row: 1 / span 6; }
+  .page:has(> .console) > :not(.console):not(#srvSection) { grid-column: 1; }
+}

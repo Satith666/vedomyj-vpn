@@ -128,14 +128,14 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   ok(homeSel === "111" && homeSw === "11" && multiBefore !== multiAfter && apMethod === "server" && apBack === "auto",
     "Главный экран: Маршрутизация, Подключение, Движок, Мультисервер и Автопереход", `${homeSel} ${homeSw} ${multiBefore}→${multiAfter} ${apMethod}→${apBack}`);
   await page.keyboard.press("Escape");
-  await page.locator("#moreBtn").click();
+  await page.locator('.rail-btn[data-nav="more"]:visible, #moreBtn:visible').first().click();
   await page.waitForSelector('[data-dd="route"]');
   ok(await page.locator('[data-dd="conn"]').count() === 1 && await page.locator('[data-dd="engine"]').count() === 1,
     "Маршрутизация, подключение и движок — и в «Дополнительно»");
 
   // 4в. «Семья»: кнопка на главном, приглашение с QR, настройка устройства → посылка
   await page.locator("#backBtn").click();
-  await page.locator("#familyBtn").click();
+  await page.locator('.rail-btn[data-nav="family"]:visible, #familyBtn:visible').first().click();
   await page.waitForSelector("#famPage");
   await page.locator('[data-act="fam_invite"]').click();
   await page.fill("#mFamMe", "Сын");

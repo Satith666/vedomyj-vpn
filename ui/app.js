@@ -408,6 +408,22 @@ function renderTop() {
   fam.setAttribute("aria-label", famWait ? t("fam_btn_wait") : t("nav_family"));
   document.title = t("app");
   document.documentElement.lang = LANG;
+  renderRail(famWait);
+}
+
+/* Широкое окно (как в Happ): слева узкая панель разделов, на главной — серверы по центру и подключение справа.
+   В узком окне панели нет — разделы открываются кнопками сверху, как раньше. */
+const RAIL = [["home", "globe", "rail_home"], ["features", "sliders", "rail_features"], ["family", "family", "nav_family"],
+  ["status", "shield", "rail_status"], ["log", "log", "nav_log"], ["more", "gear", "rail_more"]];
+const RAIL_OF = { more: "more", features: "features", family: "family", status: "status", log: "log", home: "home" };
+function renderRail(famWait) {
+  const rail = $("#rail");
+  if (!rail) return;
+  const meta = PAGES[page] || {};
+  const cur = RAIL_OF[page] || RAIL_OF[meta.back] || "more";
+  const html = RAIL.map(([p, ic, label]) => `<button type="button" class="rail-btn${cur === p ? " on" : ""}" data-nav="${p}"
+      aria-label="${esc(t(label))}" title="${esc(t(label))}" ${cur === p ? 'aria-current="page"' : ""}>${icon(ic)}${p === "family" && famWait ? '<i class="fam-dot" aria-hidden="true"></i>' : ""}<span>${esc(t(label))}</span></button>`).join("");
+  if (rail._html !== html) { rail.innerHTML = html; rail._html = html; }
 }
 
 function go(p) {
