@@ -226,9 +226,9 @@ class AwgMixin:
         if srv.engine != "awg":
             raise RuntimeError("Это не конфиг AmneziaWG.")
         self._awg_admin()
-        if self.connected or self.filter_on or self.kill_on:
-            self.disconnect(quiet=True, keep_filter=False)  # весь трафик возьмёт AmneziaWG — ядро Xray не нужно
-        self.disconnect_awg(quiet=True, restore_filter=False)  # прошлый туннель (и оставшийся от прошлого запуска) — выключить
+        if self.connected or self.kill_on:
+            self.disconnect(quiet=True)  # весь трафик возьмёт AmneziaWG — ядро Xray не нужно
+        self.disconnect_awg(quiet=True)  # прошлый туннель (и оставшийся от прошлого запуска) — выключить
         self.progress(f"Включаю AmneziaWG: {srv.name}")
         if warp.is_warp(srv.awg_conf):
             self._connect_warp(srv)
@@ -465,7 +465,7 @@ class AwgMixin:
         self._journal("reconnect", srv)
         self.notify("status")
 
-    def disconnect_awg(self, quiet: bool = False, restore_filter: bool = True) -> None:
+    def disconnect_awg(self, quiet: bool = False) -> None:
         if self.awg.client and (self.awg_active or self.awg.running()):  # иначе незачем спрашивать права администратора
             try:
                 self.admin.run("awg", ["/uninstalltunnelservice", TUNNEL])
@@ -479,12 +479,6 @@ class AwgMixin:
         self.awg_active = None
         if was and not quiet:
             self.log(f"AmneziaWG выключен: {was.name}.")
-        if was and restore_filter and not self._closing and self._filter_wanted() and not self.connected:
-            try:
-                self.start_filter()  # «Без рекламы» без VPN снова работает, как до AmneziaWG
-            except Exception as exc:
-                self._filter_fail_at = time.time()
-                self.log(f"Блокировка рекламы без VPN не включилась: {exc}")
         self.notify("status")
 
     def awg_watch(self) -> None:

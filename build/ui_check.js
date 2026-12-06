@@ -103,9 +103,10 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   const routeOk = await page.locator(".route .rt-node").count();
   ok(routeOk >= 2, "Путь трафика на главном экране", `звеньев: ${routeOk}`);
 
-  // 1.31: маршрутизация, подключение, движок и переключатели — в панели «Настройки» у «Автонастройки»;
-  // закрыта — их нет на экране, открыта — все на месте (и в «Дополнительно»)
-  const closedSel = await page.evaluate(() => document.querySelectorAll('#hero [data-dd="route"], #hero .tg-grid').length);
+  // 1.31: маршрутизация, подключение и движок — на главном; переключатели — в панели «Настройки» у «Автонастройки»
+  // (закрыта — их нет на экране, открыта — все на месте)
+  const closedSel = await page.evaluate(() => document.querySelectorAll('#hero .tg-grid').length
+    + 1 - document.querySelectorAll('#hero [data-dd="route"]').length);
   if (!(await page.evaluate(() => !!document.querySelector("#quickPanel")))) await page.click('[data-act="quick_toggle"]');
   await page.waitForSelector("#quickPanel");
   const homeSel = await page.evaluate(() => ["route", "conn", "engine"].map(d => document.querySelectorAll(`#hero [data-dd="${d}"]`).length).join(""));
@@ -225,7 +226,7 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.waitForTimeout(150);
   ok(closedSel === 0 && col.inside && col.below && col.cols === 2 && col.tiles === 4 && col.cards === 1
     && scopeItems.length >= 2 && /Во всех подписках/.test(scopeItems[0]),
-    "Главный экран проще: настройки — в панели «Настройки» (закрыта — их не видно), плитки по две в ряд; «Автонастройка ▾» — выбор подписки",
+    "Главный экран проще: три списка на виду, переключатели — в панели «Настройки» (закрыта — их не видно), плитки по две в ряд; «Автонастройка ▾» — выбор подписки",
     `${closedSel} ${JSON.stringify(col)} | ${scopeItems.join(" / ")}`);
   // окно уже (масштаб Windows, размер окна): ничего не уменьшается целиком, текст того же размера, списки — у кнопок
   const font = () => page.evaluate(() => [getComputedStyle(document.querySelector(".con-main .hero-state")).fontSize,
@@ -269,21 +270,23 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.locator("#nwBox [data-close]").first().click();
   ok(/Telegram/.test(nwText) && nwSite === 1, "«Не работает»: сервис проверяется всеми путями, есть вкладка «Сайт»", nwText.slice(0, 90));
 
-  // 5г. реклама: «Проверить блокировку» с «Исправить», списки «Монстра», окно «Монстр»
-  await page.evaluate(() => go("ads"));
-  await page.waitForSelector('[data-act="ads_check_run"]');
-  await page.waitForSelector('[data-act="ads_check_run"]:not([disabled])', { timeout: 60000 });
-  await page.click('[data-act="ads_check_run"]');
-  await page.waitForSelector("#adsCheck .chk-row", { timeout: 60000 });
-  const chk = await page.$$eval("#adsCheck .chk-row", (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
-  const monsterRows = await page.locator('[data-act="ads_list"][data-id^="m_"]').count();
-  await page.click('.monster-card [data-act="monster"]');
-  await page.waitForSelector(".modal h2");
-  const monsterTitle = await page.textContent(".modal h2");
-  await page.locator(".modal [data-close]").first().click();
-  ok(chk.length >= 1 && monsterRows === 3 && /Монстр/.test(monsterTitle),
-    "Реклама: «Проверить блокировку», списки «Монстра», как установить «Монстра»", `${chk.length} ${monsterRows} ${chk[0] ? chk[0].slice(0, 50) : ""}`);
-  await page.evaluate(() => go("home"));
+  // 5г. 1.31: рекламы нет нигде — ни в «Дополнительно», ни в функциях, ни на главном; защита при обрыве — в панели
+  const adsLeft = await page.evaluate(() => {
+    go("more");
+    const more = document.querySelector("#page").textContent;
+    go("features");
+    const feat = document.querySelector("#page").textContent;
+    go("home");
+    return [/реклам/i.test(more), /реклам/i.test(feat), /реклам/i.test(document.querySelector("#hero").textContent)].join("");
+  });
+  if (!(await page.evaluate(() => !!document.querySelector("#quickPanel")))) await page.click('[data-act="quick_toggle"]');
+  await page.click('#quickPanel [data-act="tile_kill"]');
+  await page.waitForTimeout(700);
+  const killOn = await page.evaluate(() => !!S.settings.kill_switch);
+  await page.click('#quickPanel [data-act="tile_kill"]');
+  await page.waitForTimeout(700);
+  const killOff = await page.evaluate(() => !!S.settings.kill_switch);
+  ok(adsLeft === "falsefalsefalse" && killOn && !killOff, "Рекламы в окне нет; «Защита при обрыве VPN» включается в панели", `${adsLeft} ${killOn} ${killOff}`);
 
   // 5д. WARP во встроенном ядре: «Через VPN и WARP» в выборе маршрута, «Запасной WARP» в профессиональных
   await page.evaluate(() => go("routes"));
@@ -354,7 +357,7 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   // 6. отступы: все экраны и главные окна на трёх ширинах окна
   const audit = fs.readFileSync(path.join(__dirname, "layout_audit.js"), "utf8");
   const PAGES = ["home", "status", "more", "features", "zapret", "byedpi", "services", "routes", "traffic", "updates", "settings",
-    "log", "tips", "manual", "share", "ads", "errors", "family", "pro"];
+    "log", "tips", "manual", "share", "errors", "family", "pro"];
   const MODALS = ["modalAddSub()", "modalAddServer()", "modalAwgStart()", "modalFamInvite()", "modalVps()", "modalNotWorking()"];
   const tight = [];
   for (const [w, h] of [[1180, 760], [900, 700], [720, 640]]) {

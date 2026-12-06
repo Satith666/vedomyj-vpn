@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from . import APP_VERSION, adblock, i18n, netutil, proxies, routing, services, subscription, sysproxy, tester, xray
+from . import APP_VERSION, i18n, netutil, proxies, routing, services, subscription, sysproxy, tester, xray
 
 
 def T(ru: str, en: str) -> str:
@@ -283,11 +283,6 @@ def run(e, include_selftest: bool = True, stop=None, progress=None, app_running:
                 "" if okk else T("Автопереход сам попробует другой способ. Можно нажать «Подобрать лучшую стратегию».",
                                  "Auto switch will try another method. You can also click “Find the best strategy”."))
 
-    # --- блокировка рекламы ---
-    if not stopped():
-        step(T("Проверка программы: блокировка рекламы", "Program check: ad blocking"))
-        _check_ads(r, e, app_running)
-
     # --- свои маршруты и прокси ---
     if not stopped() and ((e.settings.get("routes") or {}) or (e.settings.get("proxies") or [])):
         step(T("Проверка программы: свои маршруты и прокси", "Program check: own routes and proxies"))
@@ -370,50 +365,6 @@ def _ago(ts: float) -> str:
     return T(f"{m // 1440} дн назад", f"{m // 1440} days ago")
 
 
-def _check_ads(r: Report, e, app_running: bool) -> None:
-    s = e.settings
-    if not s.get("block_ads"):
-        r.info(T("Блокировка рекламы выключена", "Ad blocking is off"))
-        return
-    info = s.get("ads_info") or {}
-    level = s.get("ads_level", adblock.DEFAULT_LEVEL)
-    ready = os.path.isfile(e._ads_dat)
-    if not ready:
-        r.warn(T("Списки рекламы не скачаны — работает короткий встроенный список",
-                 "Ad lists are not downloaded — a short built-in list is used"),
-               T("Открой «Блокировка рекламы» и нажми «Обновить списки».", "Open Ad blocking and press Update lists."))
-    else:
-        total = f"{int(info.get('total', 0)):,}".replace(",", " ")
-        when = _ago(s.get("ads_updated_at", 0))
-        r.ok(T(f"Списки рекламы: адресов — {total}, сила «{level}», обновлены {when}",
-               f"Ad lists: {total} addresses, level “{level}”, updated {when}"))
-        if info.get("missing"):
-            r.warn(T("Не все списки рекламы скачались: ", "Not all ad lists downloaded: ") + ", ".join(info["missing"]),
-                   T("Нажми «Обновить списки» ещё раз.", "Press Update lists again."))
-        if e.paths.xray_exists():
-            ok, msg = xray.check_config(e.paths, _geo_config({"domain": [adblock.RULE]}))
-            if ok:
-                r.ok(T("Ядро принимает список рекламы", "The core accepts the ad list"))
-            else:
-                r.warn(T("Ядро не приняло список рекламы — работает запасной список",
-                         "The core rejected the ad list — the fallback list is used"), i18n.tr(msg))
-    paused = float(s.get("ads_pause_until") or 0)
-    if paused > time.time():
-        r.info(T(f"Блокировка рекламы на паузе до {time.strftime('%H:%M', time.localtime(paused))}",
-                 f"Ad blocking is paused until {time.strftime('%H:%M', time.localtime(paused))}"))
-    elif not e.connected and s.get("ads_without_vpn", True) and not app_running:
-        if e.filter_on:
-            r.ok(T("Блокировка рекламы работает без VPN", "Ad blocking works without VPN"))
-        else:
-            r.info(T("Блокировка рекламы без VPN включится, когда программа запущена",
-                     "Ad blocking without VPN turns on while the program is running"))
-    elif e.core_running:
-        r.ok(T("Блокировка рекламы работает", "Ad blocking works"))
-    st = getattr(e, "ads_stats", None) or {}
-    if st.get("day") == time.strftime("%Y-%m-%d") and st.get("today"):
-        r.info(T(f"Сегодня заблокировано рекламы: {st['today']}", f"Ads blocked today: {st['today']}"))
-
-
 def _check_routes(r: Report, e, stop) -> None:
     state = e.routes_state()
     warns = [(k, v["warn"]) for k, v in state["services"].items() if v.get("warn")]
@@ -477,12 +428,12 @@ def settings_summary(s: dict) -> str:
     def lines(key: str) -> int:
         return sum(1 for x in (s.get(key) or "").splitlines() if x.strip() and not x.strip().startswith("#"))
     parts = [f"mode={s.get('mode', 'smart')}"]
-    for k in ("ru_direct", "system_proxy", "tun_enabled", "leak_protection", "dns_encrypted", "block_ads", "ads_without_vpn",
+    for k in ("ru_direct", "system_proxy", "tun_enabled", "leak_protection", "dns_encrypted",
               "mask_auto", "whitelist_auto", "autopilot", "multi_enabled", "zapret_enabled", "allow_lan", "game_mode",
-              "auto_connect_on_start", "autostart", "background", "auto_routes", "auto_stall", "ads_ask_sites"):
+              "auto_connect_on_start", "autostart", "background", "auto_routes", "auto_stall"):
         if k in s:
             parts.append(f"{k}={'on' if s.get(k) else 'off'}")
-    for k in ("tun_engine", "byedpi_role", "ads_level"):
+    for k in ("tun_engine", "byedpi_role"):
         if s.get(k):
             parts.append(f"{k}={s.get(k)}")
     parts += [f"proxy_list={lines('proxy_list')}", f"direct_list={lines('direct_list')}", f"block_list={lines('block_list')}",
@@ -570,8 +521,7 @@ def finish(r: Report, e) -> dict:
     errors = sum(1 for i in r.items if i["level"] == "error")
     warnings = sum(1 for i in r.items if i["level"] == "warn")
     marks = {"ok": "[OK]", "info": "[i]", "warn": "[!]", "error": "[ОШИБКА]" if i18n.lang() == "ru" else "[ERROR]"}
-    state = T("подключено", "connected") if e.connected else T("фильтр рекламы без VPN", "ad filter without VPN") \
-        if getattr(e, "filter_on", False) else T("не подключено", "not connected")
+    state = T("подключено", "connected") if e.connected else T("не подключено", "not connected")
     lines = [f"VEDOMYJ VPN {APP_VERSION} — {T('проверка программы', 'program check')} {time.strftime('%Y-%m-%d %H:%M')}",
              f"{platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}, "
              f"Xray {getattr(e, 'xray_ver', '') or '?'}",

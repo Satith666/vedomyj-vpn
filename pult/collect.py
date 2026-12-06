@@ -114,7 +114,6 @@ class CollectMixin:
                           step=getattr(self, "ladder_step", ""), problems=len(self.problems),
                           safe=bool(getattr(self, "safe_mode", False)),
                           dpi=str(getattr(self, "dpi_mode", "") or ""), tun=str(getattr(self, "tun_active", "") or ""),
-                          ads=bool(self.settings.get("block_ads")),
                           net=str((getattr(self, "net_profile", None) or {}).get("kind") or ""),
                           sysproxy=bool(self.settings.get("system_proxy")))
 
@@ -212,7 +211,6 @@ class CollectMixin:
                          + (f", проблем: {s.get('problems')}" if s.get("problems") else "")
                          + (f", ускорение: {s.get('dpi')}" if s.get("dpi") else "")
                          + (f", TUN: {s.get('tun')}" if s.get("tun") else "")
-                         + (", без рекламы" if s.get("ads") else "")
                          + (f", сеть: {s.get('net')}" if s.get("net") else "")
                          + (", безопасный запуск" if s.get("safe") else ""))
         if not states:

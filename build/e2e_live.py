@@ -192,7 +192,7 @@ class Servers:
 
 USER_SETTINGS = dict(
     lang="ru", mode="vpn", ru_direct=True, system_proxy=True, leak_protection=True, dns_encrypted=False,
-    block_ads=False, ads_without_vpn=True, mask_auto=True, whitelist_auto=True, autopilot=False, multi_enabled=True,
+    mask_auto=True, whitelist_auto=True, autopilot=False, multi_enabled=True,
     zapret_enabled=False, byedpi_role="off", allow_lan=False, game_mode=False, auto_connect_on_start=False,
     autostart=False, background=True, auto_routes=True, auto_stall=True, failover=True, stall_check=True,
     warp_fallback=False, family_dht=False, collect_until=0,

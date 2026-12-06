@@ -499,7 +499,7 @@ def bind_outbound(ob: dict, interface: str) -> dict:
 def build_run_config(server: Server, settings: dict, ports: dict, access_log: str, use_geo: bool,
                      geo_ru_ip: bool = True, dpi: dict | None = None, tun: dict | None = None,
                      mask: bool = False, core_version: str = "", multi: list[dict] | None = None,
-                     routes: list[dict] | None = None, ads: str | None = None,
+                     routes: list[dict] | None = None,
                      failover: list[dict] | None = None) -> dict:
     """tun: {"engine": "xray"|"singbox"|"tun2proxy", "ipv6": bool, "leak": bool, "bind": имя адаптера}.
     routes: свои маршруты сервисов и сайтов — [{"tag", "domains", "ips", "server"?, "mask"?, "proxy"?}]."""
@@ -546,14 +546,11 @@ def build_run_config(server: Server, settings: dict, ports: dict, access_log: st
         # прямые соединения узнают адрес через встроенный (зашифрованный) DNS, а не через DNS провайдера
         direct["settings"] = {"domainStrategy": "UseIP" if ipv6 else "UseIPv4"}
     block = {"tag": "block", "protocol": "blackhole"}
-    if ads is None:  # старый вызов: только переключатель «Без рекламы» и списки runetfreedom
-        ads = "geo" if settings.get("block_ads") else ""
     # первый outbound — маршрут по умолчанию для всего, что не попало ни в одно правило
     if routing.default_outbound(mode) == "proxy":
         outbounds = proxy_obs + [direct, block]
     else:
         outbounds = [direct] + proxy_obs + [block]
-    outbounds.append({"tag": "adblock", "protocol": "blackhole"})  # реклама — отдельно, чтобы считать в журнале
     for m in multi or []:  # Мультисервер: дополнительные серверы для отдельных сервисов
         outbounds += proxy_outbounds(m["server"], m["tag"], m.get("mask", False), core_version, bind)
     outbounds += route_outbounds(routes, core_version, bind)  # свои маршруты: выбранный сервер или свой прокси
@@ -581,7 +578,7 @@ def build_run_config(server: Server, settings: dict, ports: dict, access_log: st
     rules += routing.build_rules(mode, settings.get("proxy_list", ""), settings.get("direct_list", ""),
                                  settings.get("block_list", ""), ru_direct=settings.get("ru_direct", True),
                                  use_geo=use_geo, geo_ru_ip=geo_ru_ip, dpi=dpi,
-                                 block_ads=ads, multi=multi, routes=routes,
+                                 multi=multi, routes=routes,
                                  torrent=settings.get("torrent_route", "direct") if server.protocol != "direct" else "",
                                  block_quic=bool(tun) and settings.get("block_quic", True))
     if failover:

@@ -497,27 +497,12 @@ class UIServer:
             if reconnect and e.core_running:
                 vpn_task("Применяю маршрут", e.reconnect)
             return True
-        if action == "ads_set":
-            changes = {k: a[k] for k in ("enabled", "without_vpn", "level", "lists", "custom", "allow", "dns_system",
-                                         "dns_home") if k in a}
-            need_download, need_apply = e.set_ads(**changes)
-            if need_download and e.settings.get("block_ads"):
-                task("Скачиваю списки рекламы", e.update_adblock, True, "level" in changes or "lists" in changes)
-            elif need_apply:
-                def rebuild():
-                    if e.settings.get("block_ads"):
-                        e.build_adblock()
-                    e.apply_ads()
-                task("Применяю блокировку рекламы", rebuild)
-            return e.ads_state()
-        if action == "ads_update":
-            return task("Скачиваю списки рекламы", e.update_adblock)
         # автоподбор для сайтов
         if action == "auto_flags":
             names = {"auto_routes": "Автоподбор для сайтов", "auto_stall": "Проверка, догружаются ли сайты",
                      "auto_ask_direct": "Вопрос «сайт не открывается через VPN»",
                      "cert_watch": "Слежка за подменой сертификатов",
-                     "ads_ask_sites": "Вопрос «сайт закрыт блокировщиком»", "failover": "Мгновенное переключение",
+                     "failover": "Мгновенное переключение",
                      "sub_alerts": "Предупреждения о подписке", "hotkey_enabled": "Горячая клавиша",
                      "kill_switch": "Kill switch", "net_profiles": "Профили сетей",
                      "app_update": "Автообновление программы", "smart_notices": "Умные уведомления",
@@ -624,25 +609,6 @@ class UIServer:
             if e.core_running:
                 vpn_task("Применяю маршрут", e.reconnect)
             return True
-        if action == "ads_lookup":
-            return e.ads_lookup(str(a.get("host", "")))
-        if action == "ads_allow":
-            entry = e.ads_allow(str(a.get("host", "")))
-
-            def rebuild_allow():
-                e.build_adblock()
-                e.apply_ads()
-            task("Применяю блокировку рекламы", rebuild_allow)
-            return entry
-        if action == "ads_site":
-            allow = bool(a.get("allow"))
-            entry = e.ads_site_answer(str(a.get("site", "")), allow)
-            if allow:
-                def rebuild_site():
-                    e.build_adblock()
-                    e.apply_ads()
-                task("Применяю блокировку рекламы", rebuild_site)
-            return entry
         if action == "vpn_site":
             # ответ на «сайт не открывается через VPN»: напрямую (своё правило) или оставить как есть
             direct = bool(a.get("direct"))
@@ -653,10 +619,6 @@ class UIServer:
             if direct and e.core_running:
                 vpn_task("Применяю маршрут", e.apply_routes, False)
             return entry
-        if action == "ads_pause":
-            e.ads_pause(int(a.get("minutes", 0) or 0))
-            vpn_task("Применяю блокировку рекламы", e.apply_ads)
-            return True
         if action == "proxy_report":
             # страница проверки IP прокси (насколько он «засвечен») — адрес берётся только из результата проверки
             import ipaddress
@@ -954,20 +916,6 @@ class UIServer:
             e.fuses_clear()
             e.notify("settings")
             return True
-        if action == "ads_check":
-            return task("Проверяю блокировку рекламы", e.ads_check)
-        if action == "ads_apply":
-            return vpn_task("Применяю блокировку рекламы", e.apply_ads)
-        if action == "monster_open":
-            # «Монстр» лежит рядом с программой (extras/monster-adblock), если его положили в архив
-            folder = os.path.join(e.paths.app_dir, "extras", "monster-adblock")
-            found = os.path.isfile(os.path.join(folder, "manifest.json"))
-            if found and a.get("show"):
-                if sys.platform == "win32":
-                    os.startfile(folder)  # type: ignore[attr-defined]
-                else:
-                    subprocess.Popen(["xdg-open", folder])
-            return {"found": found, "path": folder if found else ""}
         if action == "open_folder":
             if sys.platform == "win32":
                 os.startfile(e.paths.app_dir)  # type: ignore[attr-defined]
@@ -1057,7 +1005,7 @@ class UIServer:
         s["auto_update_hours"] = hours
         s.update({k: max(0.0, v) for k, v in other_hours.items()})
         guard_before = {k: s.get(k) for k in protect.GUARDED_KEYS
-                        if k in a and k != "block_ads" and s.get(k) != (a[k] if k == "tun_engine" else bool(a[k]))}
+                        if k in a and s.get(k) != (a[k] if k == "tun_engine" else bool(a[k]))}
         for key in ("system_proxy", "autopilot", "allow_lan", "auto_connect_on_start", "game_mode", "ru_direct",
                     "tun_enabled", "leak_protection", "dns_encrypted", "lan_auth",
                     "mask_auto", "multi_enabled", "whitelist_auto", "background", "block_quic"):
@@ -1080,27 +1028,20 @@ class UIServer:
         lan_changed = (lan_socks, lan_http) != (s["lan_socks_port"], s["lan_http_port"])
         s.update(lan_socks_port=lan_socks, lan_http_port=lan_http)
         ports_changed = (socks, http) != (s["socks_port"], s["http_port"]) or (lan_changed and s.get("allow_lan"))
-        ads_download = False
-        if "block_ads" in a:  # плитка «Без рекламы»: включает и блокировку без VPN
-            ads_download, _ = e.set_ads(enabled=bool(a["block_ads"]))
         if e.core_running and ports_changed:
             server = e.current if e.connected else None
 
             def job():
                 with e._conn_lock:  # смена портов — целиком, без вмешательства фоновых задач
-                    e.disconnect(keep_filter=False)
+                    e.disconnect()
                     s.update(socks_port=socks, http_port=http)
                     if server:
                         e.connect(server)
-                    elif e._filter_wanted():
-                        e.start_filter()
             vpn_task("Меняю порты", job)
         else:
             s.update(socks_port=socks, http_port=http)
             e.save()
-            if ads_download:
-                task("Скачиваю списки рекламы", e.update_adblock)
-            elif e.core_running or e._filter_wanted():
+            if e.core_running:
                 if guard_before:
                     e.guard_change(guard_before, protect.change_label(guard_before))
                 vpn_task("Применяю настройки", e.reconnect)

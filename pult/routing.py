@@ -216,9 +216,6 @@ def domain_strategy(mode: str) -> str:
     return "AsIs" if mode == "vpn" else "IPIfNonMatch"
 
 
-ADS_RULE = "ext:adblock.dat:ads"  # = adblock.RULE (файл собирает pult/adblock.py)
-
-
 def is_ip_entry(value: str) -> bool:
     """Запись — IP-адрес или подсеть (а не домен)."""
     try:
@@ -230,7 +227,7 @@ def is_ip_entry(value: str) -> bool:
 
 def build_rules(mode: str, user_proxy: str, user_direct: str, user_block: str, ru_direct: bool = True,
                 use_geo: bool = False, geo_ru_ip: bool = True, dpi: dict | None = None,
-                block_ads: bool | str = False, multi: list[dict] | None = None,
+                multi: list[dict] | None = None,
                 routes: list[dict] | None = None, torrent: str = "", block_quic: bool = False) -> list[dict]:
     """Правила Xray. Порядок важен: первое совпадение побеждает.
     Если ни одно правило не подошло, трафик уходит в первый outbound — его выбирает default_outbound().
@@ -277,17 +274,10 @@ def build_rules(mode: str, user_proxy: str, user_direct: str, user_block: str, r
         add(d, i, tag)
     # свои маршруты сервисов: выбранный сервер, свой прокси, обход замедления
     add_routes([r for r in routes or [] if not r.get("early") and not r.get("auto") and not r.get("app")])
-    # реклама, всплывающие окна, трекеры и опасные сайты — в «чёрную дыру» (свои правила выше и важнее).
-    # "dat" — свои списки (adblock.dat), True/"geo" — запасной список рекламы из файлов runetfreedom
-    if block_ads == "dat":
-        add([ADS_RULE], [], "adblock")
-    elif block_ads and use_geo:
-        add(["geosite:category-ads-all"], [], "adblock")
-    # приложения (Discord, игры, торрент-клиенты): после рекламы — реклама в них тоже блокируется,
-    # и раньше автоматики — выбор человека для приложения главнее
+    # приложения (Discord, игры, торрент-клиенты): раньше автоматики — выбор человека для приложения главнее
     add_routes([r for r in routes or [] if r.get("app")])
     # автоподбор: сайты, которые программа сама проверила и увела в VPN или на другой сервер.
-    # Ниже своих правил и рекламы (реклама не уходит в VPN мимо блокировщика), выше встроенных списков
+    # Ниже своих правил, выше встроенных списков
     add_routes([r for r in routes or [] if r.get("auto")])
     # обход замедлений: YouTube и Discord идут напрямую (их чинит zapret) или через ByeDPI, а не через VPN.
     # В «Глобальной» маршрутизации всё идёт через VPN — там обход не используется.

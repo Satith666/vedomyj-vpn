@@ -2,7 +2,7 @@
 
 Самопроверка (python -m pult.selftest) гоняет программу на имитации. Здесь — то, что можно проверить только на
 настоящем Windows с настоящим ядром: принимает ли ядро Xray новые настройки (приложения, торренты, мгновенное
-переключение, маскировка, kill switch, реклама, TUN), добавляются ли правила на лету, работают ли DPAPI,
+переключение, маскировка, kill switch, TUN), добавляются ли правила на лету, работают ли DPAPI,
 горячая клавиша, распознавание Wi-Fi, поиск приложений, «замирание» соединений у провайдера, проверка утечек
 и подпись выпусков.
 
@@ -122,7 +122,6 @@ def check_core(paths: xray.Paths, exe: str, label: str, legacy: bool = False) ->
                      netutil.find_free_ports(7, start=23100)))
     access = os.path.join(paths.data_dir, "field-check-access.log")
     geo = paths.geo_ready()
-    ads_dat = os.path.isfile(os.path.join(paths.bin_dir, "adblock.dat"))
     kill = None
     try:
         from pult.engine import Engine
@@ -140,16 +139,12 @@ def check_core(paths: xray.Paths, exe: str, label: str, legacy: bool = False) ->
          {"failover": [{"server": s2, "mask": False}]}),
         (T("маскировка, способ 1", "masking, variant 1"), {}, {"mask": 1}),
         (T("маскировка, способ 2", "masking, variant 2"), {}, {"mask": 2}),
-        (T("блокировка рекламы", "ad blocking"), {"block_ads": True}, {"ads": "dat" if ads_dat else "geo"}),
         (T("всё через VPN", "everything via VPN"), {"mode": "vpn"}, {}),
         (T("режим TUN (Xray)", "TUN mode (Xray)"), {},
          {"tun": {"engine": "xray", "ipv6": True, "leak": True, "bind": ""}}),
     ]
     if kill is not None:
         cases.append((T("kill switch (VPN сломался)", "kill switch (VPN broken)"), {}, {"server": kill}))
-    if not ads_dat:
-        add("info", T("Файла списков рекламы ещё нет — реклама проверяется запасным списком",
-                      "No ad list file yet — ads are checked with the fallback list"))
     for title, s_over, kw in cases:
         server = kw.pop("server", s1)
         try:

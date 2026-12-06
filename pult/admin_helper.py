@@ -160,9 +160,8 @@ def netsh_exe() -> str:
 
 
 def dns_commands(args: list) -> list[list[str]] | None:
-    """DNS адаптера (блокировка рекламы «через DNS»). Разрешено только:
-    ["filter", индекс, запасной DNS?] — первым 127.0.0.1 (наш фильтр), вторым прежний DNS;
-    ["static", индекс, DNS1, DNS2?] — вернуть прежние адреса; ["dhcp", индекс] — вернуть «автоматически».
+    """DNS адаптера: только вернуть, как было до старой «блокировки рекламы через DNS» (dnsrestore.py):
+    ["static", индекс, DNS1, DNS2?] — прежние адреса; ["dhcp", индекс] — «автоматически».
     → команды netsh (без exe) или None, если что-то не так."""
     if len(args) < 2 or not all(isinstance(a, str) for a in args) or not IFINDEX.match(args[1]):
         return None
@@ -170,9 +169,7 @@ def dns_commands(args: list) -> list[list[str]] | None:
     base = ["interface", "ipv4"]
     if mode == "dhcp" and not rest:
         return [base + ["set", "dnsservers", f"name={idx}", "source=dhcp"]]
-    if mode == "filter" and len(rest) <= 1:
-        servers = ["127.0.0.1"] + rest
-    elif mode == "static" and 1 <= len(rest) <= 2:
+    if mode == "static" and 1 <= len(rest) <= 2:
         servers = rest
     else:
         return None

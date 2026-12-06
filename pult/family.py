@@ -38,7 +38,8 @@ TO_DEVICE, TO_HELPER = 0, 1
 # Что помощник может поменять на устройстве — и ничего больше.
 OPS = ("sub_add", "sub_remove", "sub_update", "servers_add", "server_remove", "method", "set", "reconnect",
        "warp_create", "report")
-SET_KEYS = ("block_ads", "dns_encrypted", "accel")
+SET_KEYS = ("dns_encrypted", "accel")
+OLD_SET_KEYS = ("block_ads",)  # 1.31: рекламы больше нет — посылка прошлой версии с ней принимается, настройка пропускается
 METHODS = ("auto", "server", "awg", "off")
 OP_NAMES = {"sub_add": "добавить подписку", "sub_remove": "удалить подписку", "sub_update": "обновить подписки",
             "servers_add": "добавить серверы", "server_remove": "удалить сервер", "method": "сменить способ",
@@ -206,10 +207,10 @@ def check_ops(ops) -> list[dict]:
             raise FamilyError("В посылке неизвестный способ.")
         if op["op"] == "set":
             vals = op.get("values")
-            if not isinstance(vals, dict) or not vals or any(k not in SET_KEYS or not isinstance(v, bool)
+            if not isinstance(vals, dict) or not vals or any(k not in SET_KEYS + OLD_SET_KEYS or not isinstance(v, bool)
                                                              for k, v in vals.items()):
                 raise FamilyError("В посылке неизвестная настройка.")
-            o["values"] = dict(vals)
+            o["values"] = {k: v for k, v in vals.items() if k in SET_KEYS}  # может стать пустым — тогда ничего не меняется
         if op["op"] == "sub_add" and not re.match(r"^https?://", o.get("url", "")):
             raise FamilyError("В посылке подписка без ссылки https://.")
         if op["op"] in ("sub_remove", "server_remove") and not (o.get("id") or o.get("url")):
@@ -230,8 +231,9 @@ def summary(ops: list[dict]) -> list[str]:
         elif o["op"] == "method":
             t += f": {({'auto': 'Авто', 'server': 'VPN-сервер', 'awg': 'AmneziaWG', 'off': 'Без VPN'})[o['method']]}"
         elif o["op"] == "set":
-            names = {"block_ads": "без рекламы", "dns_encrypted": "шифрование DNS", "accel": "ускорение YouTube и Discord"}
-            t += ": " + ", ".join(f"{names[k]} — {'вкл' if v else 'выкл'}" for k, v in o["values"].items())
+            names = {"dns_encrypted": "шифрование DNS", "accel": "ускорение YouTube и Discord"}
+            if o["values"]:
+                t += ": " + ", ".join(f"{names[k]} — {'вкл' if v else 'выкл'}" for k, v in o["values"].items())
         out.append(t)
     return out
 
@@ -543,7 +545,7 @@ class FamilyMixin:
         ent["pending"] = None
         self._lane.why = f"настройки от «{ent['name']}» (Семья)"
         was_on = bool(self.connected or self.awg_active)
-        guard_keys = ("mode", "dns_encrypted", "block_ads", "engine_pick")
+        guard_keys = ("mode", "dns_encrypted", "engine_pick")
         before = {k: self.settings.get(k) for k in guard_keys}
         results, reconnect = [], False
         for op in pending["ops"]:
@@ -611,12 +613,7 @@ class FamilyMixin:
         if kind == "set":
             again = False
             for k, v in op["values"].items():
-                if k == "block_ads":
-                    download, _ = self.set_ads(enabled=v)
-                    if download:
-                        self.update_adblock()
-                    again = True
-                elif k == "dns_encrypted":
+                if k == "dns_encrypted":
                     if bool(self.settings.get("dns_encrypted")) != v:
                         self.settings["dns_encrypted"] = v
                         again = True
@@ -645,7 +642,7 @@ class FamilyMixin:
                 "method": self.method(), "subs": subs,
                 "manual": [{"id": server_id(x.link), "name": x.name, "kind": "awg" if x.engine == "awg" else "server"}
                            for x in manual][:60],
-                "set": {"block_ads": bool(s.get("block_ads")), "dns_encrypted": bool(s.get("dns_encrypted")),
+                "set": {"dns_encrypted": bool(s.get("dns_encrypted")),
                         "accel": accel},
                 "accel_ok": bool(self.dpi_supported),
                 "problems": [p["title"] for p in self.problems_list()][:6]}

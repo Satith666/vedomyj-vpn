@@ -1858,9 +1858,8 @@ def t_auto_routes():
               "автоправило «другой сервер» в настройках ядра")
         st_ = e.settings
         text = json.dumps(routing.build_rules("smart", st_.get("proxy_list", ""), st_.get("direct_list", ""),
-                                              st_.get("block_list", ""), use_geo=True, block_ads="dat", routes=plan))
-        check(text.index("ext:adblock.dat:ads") < text.index("domain:region.example") < text.index("geosite:ru-blocked"),
-              "автоправила — после рекламы, но до встроенных списков")
+                                              st_.get("block_list", ""), use_geo=True, routes=plan))
+        check(text.index("domain:region.example") < text.index("geosite:ru-blocked"), "автоправила — до встроенных списков")
         st = e.state()["auto"]
         check(st["enabled"] and any(x["site"] == "region.example" for x in st["items"]), f"состояние для интерфейса: {st}")
         e.auto_forget("region.example")
@@ -1967,7 +1966,7 @@ def t_repair_site():
         now = time.time()
         for dt, h, out in ((-400, "unrelated.example", "direct"), (-30, "www.site.example", "direct"),
                            (-29, "img.cdnfreeze.example", "direct"), (-28, "video.region2.example", "proxy"),
-                           (-27, "ads.tracker.example", "adblock"), (-26, "static.site.example", "direct")):
+                           (-27, "ads.tracker.example", "block"), (-26, "static.site.example", "direct")):
             e._host_log.append((now + dt, h, out))
             e.connections[h] = {"host": h, "count": 1, "route": out, "last": "", "port": 443}
         r = e.repair_site("https://www.site.example/page")
@@ -2038,10 +2037,7 @@ def t_apps():
         rules = cfg["routing"]["rules"]
         idx = lambda pred: next(i for i, r in enumerate(rules) if pred(r))  # noqa: E731
         check(rules[idx(lambda r: r.get("protocol") == ["bittorrent"])]["outboundTag"] == "direct", "торренты напрямую")
-        i_app = idx(lambda r: r.get("process") == ["game"])
-        i_ads = idx(lambda r: any("ads" in d for d in r.get("domain", [])) and _ot(r) == "adblock") \
-            if any(r.get("outboundTag") == "adblock" for r in rules) else -1
-        check(i_app > i_ads, "правила приложений после рекламы — реклама в них тоже блокируется")
+        check(not any(r.get("outboundTag") == "adblock" for r in rules), "блокировки рекламы больше нет (1.31)")
         st = e.apps_state()
         disc = next(x for x in st["items"] if x["name"] == "Discord")
         check("TUN" in disc["warn"] and disc["preset"] and disc["voice"], f"подсказка про TUN для Discord: {disc}")
@@ -2837,7 +2833,7 @@ def _write_tool(path, text):
     os.chmod(path, 0o755)
 
 
-@case("Режим TUN: три движка, Авто, откат на прокси, защита помощника, DNS и реклама")
+@case("Режим TUN: три движка, Авто, откат на прокси, защита помощника, DNS")
 def t_tun():
     if sys.platform == "win32":
         return  # настоящий TUN требует прав администратора — проверяется на имитации в Linux
@@ -2966,13 +2962,10 @@ def t_tun():
         r = e.admin.call({"cmd": "start", "name": "x", "kind": "xray", "exe": "/bin/sh", "args": [], "cwd": tmp})
         check(not r.get("ok"), "помощник должен запускать только известные файлы")
 
-        # реклама: правило есть только со списками сайтов и только при включённой галочке
-        rules = routing.build_rules("smart", "", "", "", use_geo=True, block_ads=True)
-        check(any("geosite:category-ads-all" in r.get("domain", []) and _ot(r) == "adblock" for r in rules),
-              "блокировка рекламы")
-        check(not any("geosite:category-ads-all" in r.get("domain", []) for r in
-                      routing.build_rules("smart", "", "", "", use_geo=False, block_ads=True)),
-              "без списков сайтов правило рекламы ломало бы ядро")
+        # 1.31: блокировки рекламы нет — ни правила, ни выхода «adblock»
+        rules = routing.build_rules("smart", "", "", "", use_geo=True)
+        check(not any("geosite:category-ads-all" in r.get("domain", []) or _ot(r) == "adblock" for r in rules),
+              "правил рекламы нет")
     finally:
         tun.ElevatedXray.start, tun.ElevatedXray.stop, tun.ElevatedXray.alive, tun.ipv6_available = orig
         try:
@@ -3227,21 +3220,18 @@ def t_routes():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-@case("Проверка программы: реклама, свои прокси и маршруты, отчёт без ссылок, ключей, адресов и паролей")
+@case("Проверка программы: свои прокси и маршруты, отчёт без ссылок, ключей, адресов и паролей")
 def t_diagnostics():
-    from pult import adblock, diagnostics
+    from pult import diagnostics
     tmp = tempfile.mkdtemp(prefix="pult-selftest-")
     e = None
-    old_url, old_svc = adblock.main_url, engmod.services.check_service
+    old_svc = engmod.services.check_service
     try:
-        adblock.main_url = lambda list_id, level="pro": ["http://127.0.0.1:%d/ads/%s" % (WEB, adblock.cache_name(list_id, level)[:-4])]
         engmod.services.check_service = lambda svc, port: {"state": "ok"}
         e = make_engine(tmp)
         e.startup()
         e.add_subscription(f"http://127.0.0.1:{WEB}/sub?token=SECRET-TOKEN-42")
         wait_idle(e)
-        e.set_ads(enabled=True)
-        e.update_adblock(apply=False)
         p = e.add_proxy("socks5://alice:Very-Secret-Pw@198.51.100.77:1080", "Резидент")
         wait_idle(e)
         e.set_service_route("TikTok", f"custom:{p['id']}")
@@ -3255,7 +3245,7 @@ def t_diagnostics():
         rep = diagnostics.run(e, include_selftest=False)
         text = rep["text"]
         titles = " | ".join(i["title"] for i in rep["items"])
-        check("Списки рекламы:" in text and "Ядро принимает список рекламы" in text, "проверена блокировка рекламы:\n" + titles)
+        check("рекл" not in text.lower(), "о рекламе в отчёте ничего нет:\n" + titles)
         check("Свой прокси «Резидент»: работает, страна NL (используется в маршрутах)" in text, "проверен свой прокси:\n" + titles)
         check("Свои маршруты: 2, все в порядке" in text, "проверены свои маршруты:\n" + titles)
         check("Настройки: mode=" in text and "routes=2" in text and "own_proxies=1" in text, "в отчёте сводка настроек")
@@ -3280,200 +3270,9 @@ def t_diagnostics():
         e.disconnect()
         wait_idle(e)
     finally:
-        adblock.main_url, engmod.services.check_service = old_url, old_svc
+        engmod.services.check_service = old_svc
         if e:
             e.shutdown()
-
-
-@case("Блокировка рекламы: списки, исключения, файл для ядра, работа без VPN, пауза и журнал")
-def t_adblock():
-    from pult import adblock
-    # разбор списков: домены, hosts, *.домен, правила ||домен^ без условий
-    got = adblock.parse("# c\nexample-ads.com\n0.0.0.0 hosts.example\n*.wild.example\nbad domain\n||xy.example^\n", "domains")
-    check(got == {"example-ads.com", "hosts.example", "wild.example", "xy.example"}, f"разбор списка: {got}")
-    ru = adblock.parse(ADS_LISTS["ru"], "adblock")
-    check("an.yandex.ru" in ru and "yandex.ru" not in ru and "site.example" not in ru and len(ru) == 61,
-          "из правил AdGuard берутся только адреса целиком, без $third-party и путей")
-    check(adblock.parse_user("https://Shop.Example.com/x\n||ads.site.ru^\n# комментарий\n*.cdn.example") ==
-          {"shop.example.com", "ads.site.ru", "cdn.example"}, "свои сайты из поля ввода")
-    # исключения: сам сайт, его поддомены и «родитель» не блокируются
-    doms = {"example.com", "ads.example.com", "cdn.allowed.com", "allowed.com", "other.net"}
-    check(adblock.apply_allow(doms, {"cdn.allowed.com", "example.com"}) == {"other.net"}, "исключения")
-    check(adblock.minimize({"a.com", "x.a.com", "b.org"}) == ["a.com", "b.org"], "поддомены не дублируются")
-    data = adblock.encode_geosite("ads", ["a.com", "b.org"])
-    check(adblock.decode_geosite(data) == {"ADS": ["a.com", "b.org"]}, "файл для ядра читается обратно")
-
-    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
-    e = None
-    old_url = adblock.main_url
-    try:
-        adblock.main_url = lambda list_id, level="pro": ["http://127.0.0.1:%d/ads/broken" % WEB,
-                                                         "http://127.0.0.1:%d/ads/%s" % (WEB, adblock.cache_name(list_id, level)[:-4])]
-        e = make_engine(tmp)
-        e.startup()
-        need_download, need_apply = e.set_ads(enabled=True)
-        check(need_download and need_apply, "первое включение скачивает списки")
-        info = e.update_adblock(apply=False)
-        check(info["total"] > 200 and info["lists"]["main"] == 68 and not info["missing"], f"сборка: {info}")
-        check(info["lists"]["easylist"] == 57 and info["lists"]["m_ads"] == 57 + 55 + 55 and info["lists"]["pgl"] == 55
-              and info["lists"]["urlhaus"] == 55, f"списки «Монстра» скачаны и разобраны: {info['lists']}")
-        with open(e._ads_dat, "rb") as f:
-            dat = adblock.decode_geosite(f.read())["ADS"]
-        check("adserver-3p.example" in dat and "popserver.example" in dat and "thirdparty-only.example" not in dat
-              and "scripty.example" not in dat and "ubo-x.example" not in dat and "10.20.30.40" not in dat,
-              "из EasyList и uBlock — только правила на весь адрес")
-        check("el0.ads-el.example" not in dat and "el1.ads-el.example" in dat and "ep3.track.example" in dat,
-              "исключения самих списков (@@) соблюдаются, $generichide — не исключение")
-        # «Монстр» выключен — его списки не собираются
-        e.set_ads(lists={"m_ads": False})
-        info2 = e.build_adblock()
-        check("easylist" not in info2["lists"] and "easyprivacy" in info2["lists"] and not e.ads_state()["lists"]["m_ads"],
-              f"группа «Монстра» выключается одной галочкой: {sorted(info2['lists'])}")
-        e.set_ads(lists={"m_ads": True})
-        # обрезанный список не заменяет хороший
-        cut = {"easylist": "||only.example^\n" * 3}
-        old_web = dict(ADS_LISTS)
-        ADS_LISTS.update(cut)
-        try:
-            try:
-                adblock.download("easylist", e._ads_cache)
-                check(False, "почти пустой список не принимается")
-            except Exception as exc:
-                check("почти нет адресов" in str(exc), str(exc))
-        finally:
-            ADS_LISTS.clear()
-            ADS_LISTS.update(old_web)
-        check(adblock.load("easylist", e._ads_cache) and len(adblock.load("easylist", e._ads_cache)) == 57,
-              "старая копия списка осталась")
-        e.build_adblock()
-        with open(e._ads_dat, "rb") as f:
-            dat = adblock.decode_geosite(f.read())["ADS"]
-        check("doubleclick.net" in dat and "ad.doubleclick.net" not in dat and "popads.net" in dat
-              and "ru5.adnet.example" in dat, "в файле для ядра все списки, без лишних поддоменов")
-        lk = e.ads_lookup("https://sub.doubleclick.net/path")
-        check(lk["blocked"] and {"id": "main", "match": "doubleclick.net"} in lk["lists"], f"«Проверить сайт»: {lk}")
-        check(not e.ads_lookup("example.com")["blocked"], "обычный сайт не блокируется")
-        # встроенная защита: сами большие сайты и «неприкасаемые» (картинки, мессенджеры, банки) не блокируются
-        check("yandex.ru" not in dat and "www.youtube.com" not in dat and "i.imgur.com" not in dat
-              and "an.yandex.ru" in dat and "manga-site.example" in dat, "встроенная защита сайтов")
-        ly = e.ads_lookup("yandex.ru")
-        check(ly["protected"] and not ly["blocked"] and ly["lists"], f"«Проверить сайт»: защищённый сайт: {ly}")
-        check(e.ads_lookup("an.yandex.ru")["blocked"], "рекламный поддомен защищённого сайта блокируется")
-        check(adblock.site_name("www.manga-site.example") == "manga-site.example" and not adblock.site_name("cdn.x.example")
-              and adblock.site_name("bbc.co.uk") == "bbc.co.uk", "адрес самого сайта")
-        check(adblock.looks_like_ads("www.google-analytics.com") and adblock.looks_like_ads("popads.net")
-              and not adblock.looks_like_ads("trackmania.com") and not adblock.looks_like_ads("statista.com"),
-              "рекламные адреса узнаются по названию")
-        # VPN выключен — реклама блокируется без него: ядро без сервера, всё остальное напрямую
-        wait_idle(e)
-        e.apply_ads()
-        check(e.filter_on and not e.connected, "блокировка рекламы без VPN")
-        with open(e.paths.run_config, encoding="utf-8") as f:
-            cfg = json.load(f)
-        proxy = next(o for o in cfg["outbounds"] if o["tag"] == "proxy")
-        check(proxy["protocol"] == "freedom", "без VPN «через VPN» тоже напрямую")
-        check(any(adblock.RULE in r.get("domain", []) and _ot(r) == "adblock" for r in cfg["routing"]["rules"]),
-              "правило своих списков рекламы")
-        check(e.state()["filter_on"] and not e.state()["connected"], "интерфейс: VPN выключен, реклама блокируется")
-        # ядро не приняло файл списков — фильтр всё равно работает на запасном списке
-        orig_start = engmod.XrayProcess.start
-
-        def picky_start(self, config, *a, **kw):
-            if adblock.RULE in json.dumps(config):
-                raise engmod.XrayError("failed to load ext:adblock.dat: bad file")
-            return orig_start(self, config, *a, **kw)
-        engmod.XrayProcess.start = picky_start
-        try:
-            e.start_filter()
-        finally:
-            engmod.XrayProcess.start = orig_start
-        with open(e.paths.run_config, encoding="utf-8") as f:
-            text = f.read()
-        check(e.filter_on and adblock.RULE not in text and not os.path.isfile(e._ads_dat),
-              "файл рекламы не подошёл ядру — запасной список")
-        e.update_adblock(apply=True)
-        with open(e.paths.run_config, encoding="utf-8") as f:
-            check(adblock.RULE in f.read(), "после пересборки снова свои списки")
-        # подключение VPN заменяет фильтр, отключение возвращает его
-        e.add_subscription(f"http://127.0.0.1:{WEB}/sub")
-        fast = next(x for x in e.servers if x.endpoint.startswith("fast"))
-        e.connect(fast)
-        check(e.connected and not e.filter_on, "VPN заменяет фильтр")
-        e.disconnect()
-        check(e.filter_on and not e.connected, "после отключения VPN реклама снова блокируется")
-        wait_idle(e, 30)  # фильтр перезапущен и журнал соединений начат заново — только потом пишем в него
-        # журнал: реклама считается отдельно от своих блокировок, «Разрешить» — в исключения
-        with open(e.paths.access_log, "a", encoding="utf-8") as f:
-            f.write("2026/11/12 10:00:00.000000 from 127.0.0.1:5000 accepted tcp:ads1.example-ads.net:443 "
-                    "[http-in -> adblock]\n")
-            f.write("2026/11/12 10:00:01.000000 from 127.0.0.1:5001 accepted tcp:mine.example:443 [http-in -> block]\n")
-        e._tail_access_log()
-        st = e.ads_state()
-        check(st["today"] == 1 and st["recent"][0]["host"] == "ads1.example-ads.net", f"журнал рекламы: {st['recent']}")
-        check(e.ads_allow("ads1.example-ads.net") == "ads1.example-ads.net" and not e.ads_state()["recent"],
-              "«Разрешить» из журнала")
-        e.build_adblock()
-        with open(e._ads_dat, "rb") as f:
-            check("ads1.example-ads.net" not in adblock.decode_geosite(f.read())["ADS"], "исключение работает")
-        # к закрытому сайту стучатся снова и снова — программа спрашивает, не разрешить ли его
-        events = []
-        e._raw_notify = lambda ev, **d: events.append((ev, d))
-        with open(e.paths.access_log, "a", encoding="utf-8") as f:
-            for i, h in enumerate(("www.manga-site.example", "manga-site.example", "doubleclick.net", "doubleclick.net",
-                                   "pop1.popunder.example", "pop1.popunder.example")):
-                f.write(f"2026/11/12 10:01:0{i}.000000 from 127.0.0.1:50{i}0 accepted tcp:{h}:443 [http-in -> adblock]\n")
-        e._tail_access_log()
-        for _ in range(50):
-            if e.ads_suspects:
-                break
-            time.sleep(0.1)
-        sus = list(e.ads_suspects)
-        check(len(sus) == 1 and sus[0]["site"] == "manga-site.example" and sus[0]["lists"] == ["реклама и трекеры"],
-              f"«сайт закрыт блокировщиком»: {sus}")
-        check(any(ev == "ads_site" for ev, _ in events) and e.tray_queue, "вопрос в окне и у значка в трее")
-        check(e.ads_state()["suspects"][0]["site"] == "manga-site.example", "закрытый сайт виден в разделе «Реклама»")
-        e.ads_site_answer("manga-site.example", allow=False)
-        check(not e.ads_suspects and "manga-site.example" in e.settings["ads_site_ignore"], "«Не надо» — больше не спрашивать")
-        e._ads_site_asked.clear()
-        e._ads_site_hit("manga-site.example"); e._ads_site_hit("manga-site.example")
-        time.sleep(0.3)
-        check(not e.ads_suspects, "после «Не надо» не спрашивает")
-        e.settings["ads_site_ignore"] = []
-        check(e.ads_site_answer("www.manga-site.example", allow=True) == "manga-site.example"
-              and "manga-site.example" in e.settings["ads_allow"], "«Разрешить» сайт целиком")
-        e._raw_notify = lambda ev, **d: None
-        # сила списка: недостающий скачивается
-        e.set_ads(level="light")
-        e.update_adblock(apply=False, only_missing=True)
-        check(e.settings["ads_info"]["lists"]["main"] == 60, "смена силы блокировки")
-        # пауза: правила рекламы нет, а после паузы — снова есть
-        e.ads_pause(5)
-        e.apply_ads()
-        check(not e._filter_wanted() and not e.filter_on, "на паузе фильтр без VPN не нужен")
-        check(e._ads_mode() == "", "на паузе реклама не блокируется и с VPN")
-        e.ads_pause(0)
-        e.apply_ads()
-        check(e.filter_on, "после паузы фильтр снова работает")
-        # после обновления программы: «Сильная» → «Обычная» (один раз), списки пересобираются с защитой сайтов
-        e.settings.update(ads_rev=0, ads_level="pro", ads_updated_at=time.time())
-        e._ads_migrate()
-        check(e.settings["ads_level"] == "normal" and e.settings["ads_rev"] == 2 and e.settings["ads_updated_at"] == 0,
-              "переход на «Обычную» силу после обновления")
-        e.settings["ads_level"] = "pro"
-        e._ads_migrate()
-        check(e.settings["ads_level"] == "pro", "выбор «Сильной» после перехода не сбрасывается")
-        # выключили блокировку — фильтр без VPN останавливается
-        e.set_ads(enabled=False)
-        e.apply_ads()
-        check(not e.filter_on and not e.proc.alive(), "выключение блокировки рекламы")
-        wait_idle(e)
-    finally:
-        adblock.main_url = old_url
-        try:
-            e.shutdown()
-        except Exception:
-            pass
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 @case("Белые списки: программа замечает их, переходит на подходящий сервер и возвращается")
@@ -5724,9 +5523,6 @@ def t_engines():
         check(e.toggle_target() is by["Дом"], "большая кнопка в режиме AmneziaWG")
         e.connect(by["Дом"])  # то же, что «connect» в окне
         check(e.awg_active is by["Дом"] and not e.connected and tunnel["on"], "AmneziaWG включён, Xray выключен")
-        e.settings["block_ads"] = True
-        check(not e._filter_wanted(), "пока работает AmneziaWG, «Без рекламы» без VPN не запускает ядро")
-        e.settings["block_ads"] = False
         check("PrivateKey" in tunnel.get("conf", "") and tunnel["calls"][-1][0] == "/installtunnelservice", "клиент получил конфиг")
         st = e.state()
         check(st["awg"]["active"] == by["Дом"].key and st["awg"]["name"] == "Дом", f"окно: {st['awg']}")
@@ -6863,222 +6659,59 @@ def t_notworking():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-@case("«Проверить блокировку рекламы»: списки, фильтр, путь браузера, рекламные адреса, «Монстр»")
-def t_ads_check():
-    from pult import adblock
-    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
-    e = None
-    old_url, old_check = adblock.main_url, services.check_url
-    try:
-        adblock.main_url = lambda list_id, level="pro": ["http://127.0.0.1:%d/ads/%s" % (WEB, adblock.cache_name(list_id, level)[:-4])]
-        e = make_engine(tmp)
-        e._monitor_tick = lambda tick: None
-        e.startup()
-        r = e.ads_check()
-        check(r["errors"] == 1 and r["items"][0]["fix"] == "ads_on", f"блокировка выключена — сразу так и сказать: {r['items']}")
-        e.set_ads(enabled=True)
-        r = e.ads_check()
-        fixes = {x["fix"] for x in r["items"]}
-        check("ads_update" in fixes and any("Не скачались списки" in x["title"] for x in r["items"]),
-              f"списки не скачаны — «Исправить» скачает: {[x['title'] for x in r['items']]}")
-        e.update_adblock(apply=False)
-        e.settings["system_proxy"] = False
-        wait_idle(e)
-        e.apply_ads()
-        check(e.filter_on, "фильтр без VPN работает")
-        probes = []
-
-        def blocked(url, port, region_sensitive, timeout=10.0):
-            probes.append((url, port))
-            return {"state": services.BLOCKED, "detail": "соединение сброшено", "ms": None}
-        services.check_url = blocked
-        r = e.ads_check()
-        titles = [x["title"] for x in r["items"]]
-        check(any("Браузеры идут мимо программы" in t for t in titles)
-              and any(x["fix"] == "sysproxy_on" for x in r["items"]), f"системный прокси выключен: {titles}")
-        check(any(t.startswith("Списки скачаны") for t in titles) and any(t == "Рекламные адреса закрыты" for t in titles),
-              f"списки и рекламные адреса в порядке: {titles}")
-        check(probes and all(p == e.ports["http"] for _, p in probes), "рекламные адреса проверяются через вход программы")
-        check(any(x["fix"] == "monster" for x in r["items"]), "про YouTube — подсказка про «Монстра»")
-        check(e.ads_state()["check"]["at"], "итог виден в окне")
-        services.check_url = lambda url, port, region_sensitive, timeout=10.0: {"state": services.OK, "detail": "", "ms": 50}
-        e.settings["system_proxy"] = True
-        r = e.ads_check()
-        bad = [x for x in r["items"] if x["title"] == "Рекламные адреса открываются через программу"]
-        check(bad and bad[0]["fix"] == "ads_apply" and r["errors"] >= 1, f"реклама проходит — «Исправить» применит снова: {r['items']}")
-        e.settings["ads_updated_at"] = time.time() - 10 * 86400
-        r = e.ads_check()
-        check(any(x["title"].startswith("Списки не обновлялись 10") for x in r["items"]), "старые списки — предупреждение")
-        ui = UIServer(os.path.join(APP_DIR, "ui"), "tok")
-        ui.engine = e
-        m = ui.dispatch("monster_open", {})
-        check(m == {"found": False, "path": ""}, f"«Монстра» рядом с программой нет: {m}")
-        ext = os.path.join(e.paths.app_dir, "extras", "monster-adblock")
-        os.makedirs(ext)
-        with open(os.path.join(ext, "manifest.json"), "w") as f:
-            f.write("{}")
-        check(ui.dispatch("monster_open", {})["found"], "«Монстр» в комплекте найден")
-        i18n.set_lang("en")
-        try:
-            r = e.ads_check()
-            check(not any(i18n.CYRILLIC.search(x["title"] + x["detail"]) for x in r["items"]), f"по-английски: {r['items']}")
-        finally:
-            i18n.set_lang("ru")
-    finally:
-        adblock.main_url, services.check_url = old_url, old_check
-        if e:
-            e.shutdown()
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-@case("Реклама «через DNS»: свой DNS-фильтр, все программы, весь дом, возврат DNS после сбоя, помощник")
-def t_dns_mode():
-    from pult import admin_helper, adblock, dnsfilter, dnsmode
-    import struct as _st
-
-    def q(name: str, qtype: int = 1, qid: int = 0x1234) -> bytes:
-        return _st.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + b"".join(
-            bytes([len(x)]) + x.encode() for x in name.split(".")) + b"\x00" + _st.pack(">HH", qtype, 1)
-    # «настоящий» DNS выше: на всё отвечает 93.184.216.34
-    up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    up.bind(("127.0.0.1", 0))
-    up_port = up.getsockname()[1]
-    asked = []
-
-    def serve_up():
-        while True:
-            try:
-                data, addr = up.recvfrom(4096)
-            except OSError:
-                return
-            asked.append(data)
-            qn = dnsfilter.parse_question(data)
-            resp = data[:2] + _st.pack(">HHHHH", 0x8180, 1, 1, 0, 0) + data[12:qn[2]] + \
-                b"\xc0\x0c" + _st.pack(">HHIH", 1, 1, 120, 4) + bytes([93, 184, 216, 34])
-            up.sendto(resp, addr)
-    threading.Thread(target=serve_up, daemon=True).start()
-    old_fwd = dnsfilter.DnsFilter._forward
-
-    def fwd(self, query):
-        s2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s2.settimeout(2)
-        try:
-            s2.sendto(query, ("127.0.0.1", up_port))
-            return s2.recvfrom(4096)[0]
-        except OSError:
-            return None
-        finally:
-            s2.close()
-    dnsfilter.DnsFilter._forward = fwd
+@case("Реклама убрана (1.31): DNS компьютера после старой «рекламы через DNS» возвращается, файлы удаляются, помощник")
+def t_ads_removed():
+    from pult import admin_helper, share
     tmp = tempfile.mkdtemp(prefix="pult-selftest-")
     e = None
     try:
-        check(dnsfilter.parse_question(q("Ads.Example.com"))[:2] == ("ads.example.com", 1), "разбор вопроса DNS")
-        check(dnsfilter.parse_question(b"\x00" * 5) is None, "мусор — не вопрос")
-        f = dnsfilter.DnsFilter(["8.8.8.8", "127.0.0.1", "nonsense"])
-        check(f.upstreams == ["8.8.8.8"], "выше — только настоящие DNS, не мы сами")
-        f.set_domains({"doubleclick.net", "ads.example.com"})
-        r = f.answer(q("x.doubleclick.net"))
-        check(r[:2] == b"\x12\x34" and r[-4:] == b"\x00\x00\x00\x00" and r[3] & 0x0F == 0, "реклама → 0.0.0.0, без ошибки")
-        r6 = f.answer(q("ads.example.com", 28))
-        check(r6[-16:] == b"\x00" * 16, "для IPv6 — ::")
-        n = len(asked)
-        ok = f.answer(q("site.example", qid=0x0101))
-        check(ok[:2] == b"\x01\x01" and ok[-4:] == bytes([93, 184, 216, 34]) and len(asked) == n + 1, "обычный сайт — ответ сверху")
-        ok2 = f.answer(q("site.example", qid=0x0202))
-        check(ok2[:2] == b"\x02\x02" and len(asked) == n + 1, "повтор — из кэша, со своим номером запроса")
-        check(f.stats["blocked"] == 2, f"счётчик: {f.stats}")
-        # сервер: UDP и TCP
-        port = netutil.find_free_ports(1, 25300)[0]
-        f.start(["127.0.0.1"], port)
-        try:
-            c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            c.settimeout(3)
-            c.sendto(q("doubleclick.net"), ("127.0.0.1", port))
-            check(c.recvfrom(4096)[0][-4:] == b"\x00\x00\x00\x00", "сервер по UDP")
-            c.close()
-            t = socket.create_connection(("127.0.0.1", port), timeout=3)
-            pkt = q("site.example", qid=0x0303)
-            t.sendall(_st.pack(">H", len(pkt)) + pkt)
-            ln = _st.unpack(">H", t.recv(2))[0]
-            body = t.recv(ln)
-            t.close()
-            check(body[:2] == b"\x03\x03" and body[-4:] == bytes([93, 184, 216, 34]), "сервер по TCP")
-        finally:
-            f.stop()
-        # помощник: DNS адаптера — только наш фильтр или прежние адреса
-        check(admin_helper.dns_commands(["filter", "12", "192.168.1.1"])[0][-3:] == ["address=127.0.0.1", "register=primary", "validate=no"],
-              "помощник: первым — наш фильтр")
-        for bad in (["filter", "1", "1.1.1.1", "8.8.8.8"], ["static", "x", "1.1.1.1"], ["static", "1", "1.1.1.1 & calc"],
-                    ["run", "1"], ["dhcp", "1", "1.1.1.1"], ["filter", "1", "::1"]):
+        # помощник: DNS адаптера — только вернуть прежние адреса или «автоматически»; ставить 127.0.0.1 больше нельзя
+        check(admin_helper.dns_commands(["static", "7", "10.0.0.53", "10.0.0.54"])[0][-3:]
+              == ["address=10.0.0.53", "register=primary", "validate=no"], "прежние адреса")
+        for bad in (["filter", "12", "192.168.1.1"], ["filter", "1"], ["static", "x", "1.1.1.1"],
+                    ["static", "1", "1.1.1.1 & calc"], ["run", "1"], ["dhcp", "1", "1.1.1.1"], ["static", "1", "::1"]):
             check(admin_helper.dns_commands(bad) is None, f"помощник не пропускает: {bad}")
         hp = admin_helper.Helper("tok", {}, 0, tmp)
         check(hp._check_run("dns", ["dhcp", "3"]) == "" and hp._check_run("dns", ["dhcp", "3; x"]) != "", "проверка в помощнике")
-        # движок: все программы
+        # от прошлой версии остались DNS на нашем фильтре, файл списков и старые настройки
         e = make_engine(tmp)
-        e._monitor_tick = lambda tick: None
-        e.startup()
+        os.makedirs(e.paths.data_dir, exist_ok=True)
+        os.makedirs(e.paths.bin_dir, exist_ok=True)
+        with open(e._dns_state_path, "w") as fh:
+            json.dump({"adapters": [{"index": 12, "servers": ["192.168.1.1"], "static": False, "gateway": "192.168.1.1"},
+                                    {"index": 7, "servers": ["10.0.0.53", "10.0.0.54"], "static": True, "gateway": ""}]}, fh)
+        with open(os.path.join(e.paths.bin_dir, "adblock.dat"), "wb") as fh:
+            fh.write(b"x")
+        os.makedirs(os.path.join(e.paths.data_dir, "adblock"), exist_ok=True)
         calls = []
         e.admin.run = lambda kind, args, timeout=40.0: calls.append((kind, list(args))) or {"ok": True}
-        e._dns_lister = lambda: [{"index": 12, "servers": ["192.168.1.1"], "static": False, "gateway": "192.168.1.1"},
-                                 {"index": 7, "servers": ["10.0.0.53", "10.0.0.54"], "static": True, "gateway": "10.0.0.1"}]
-        e.DNS_PORT = netutil.find_free_ports(1, 25400)[0]
-        e.settings["block_ads"] = True
-        os.makedirs(os.path.dirname(e._ads_dat), exist_ok=True)
-        with open(e._ads_dat, "wb") as fh:
-            fh.write(adblock.encode_geosite("ads", ["doubleclick.net"]))
-        e.set_ads(dns_system=True)
-        e.apply_ads()
-        st = e.ads_state()["dns"]
-        check(st["running"] and st["switched"] and ("dns", ["filter", "12", "192.168.1.1"]) in calls
-              and ("dns", ["filter", "7", "10.0.0.53"]) in calls, f"DNS адаптеров → наш фильтр, вторым — прежний: {calls}")
-        check(os.path.isfile(e._dns_state_path), "прежние настройки записаны до изменений")
-        check(e.dnsf.is_blocked("ad.doubleclick.net") and "10.0.0.53" in e.dnsf.upstreams, "те же списки, выше — прежний DNS")
-        e.ads_pause(5)
-        check(not e.dnsf.is_blocked("ad.doubleclick.net"), "пауза — и через DNS всё пропускается")
-        e.ads_pause(0)
-        calls.clear()
-        e.set_ads(dns_system=False)
-        e.apply_ads()
+        e.startup()
+        for _ in range(50):
+            if not os.path.isfile(e._dns_state_path):
+                break
+            time.sleep(0.05)
         check(("dns", ["dhcp", "12"]) in calls and ("dns", ["static", "7", "10.0.0.53", "10.0.0.54"]) in calls
-              and not os.path.isfile(e._dns_state_path) and not e.ads_state()["dns"]["running"],
-              f"выключили — DNS как было (DHCP или прежние адреса): {calls}")
-        # сбой: программа закрылась, не вернув DNS — при запуске возвращается
-        with open(e._dns_state_path, "w") as fh:
-            json.dump({"adapters": [{"index": 5, "servers": ["1.1.1.1"], "static": True, "gateway": ""}]}, fh)
-        calls.clear()
-        e.dns_startup()
-        check(calls == [("dns", ["static", "5", "1.1.1.1"])] and not os.path.isfile(e._dns_state_path), f"возврат после сбоя: {calls}")
-        # Windows не дала прав — запись остаётся, прежние адреса не теряются
+              and not os.path.isfile(e._dns_state_path), f"DNS компьютера — как было до рекламы: {calls}")
+        check(not os.path.exists(os.path.join(e.paths.bin_dir, "adblock.dat"))
+              and not os.path.exists(os.path.join(e.paths.data_dir, "adblock")), "файлы рекламы удалены")
+        # Windows не дала прав — запись остаётся до следующего запуска
         with open(e._dns_state_path, "w") as fh:
             json.dump({"adapters": [{"index": 5, "servers": ["1.1.1.1"], "static": True, "gateway": ""}]}, fh)
         e.admin.run = lambda kind, args, timeout=40.0: {"ok": False, "error": "access denied"}
-        e.set_ads(dns_system=True)
-        e.apply_ads()
+        e.dns_startup()
         with open(e._dns_state_path) as fh:
-            check(json.load(fh)["adapters"][0]["index"] == 5, "непрошедший возврат не затирает прежние адреса")
-        check(e.ads_state()["dns"]["error"], "Windows не дала поменять DNS — так и сказано")
-        e.admin.run = lambda kind, args, timeout=40.0: calls.append((kind, list(args))) or {"ok": True}
-        e.set_ads(dns_system=False)
-        e.apply_ads()
-        # весь дом: фильтр слушает адрес компьютера в сети
-        old_lan = netutil.lan_ip
-        netutil.lan_ip = lambda: "127.0.0.3"
-        try:
-            calls.clear()
-            e.set_ads(dns_home=True)
-            e.apply_ads()
-            st = e.ads_state()["dns"]
-            check(st["running"] and st["home_ip"] == "127.0.0.3" and not calls and not st["switched"],
-                  f"весь дом: фильтр на адресе компьютера, DNS самого компьютера не трогается: {st} {calls}")
-        finally:
-            netutil.lan_ip = old_lan
-        e.set_ads(enabled=False)
-        e.apply_ads()
-        check(not e.ads_state()["dns"]["running"], "блокировку выключили — фильтр DNS тоже")
+            check(json.load(fh)["adapters"][0]["index"] == 5, "не вышло — прежние адреса не теряются")
+        # настройки рекламы нигде не показываются и не принимаются
+        st = e.state()
+        check("ads" not in st and "filter_on" not in st and "block_ads" not in st["settings"], "в окне рекламы нет")
+        check(not any(k.startswith("ads_") or k == "block_ads" for k in e.settings), "в настройках рекламы нет")
+        r = share.parse({"format": share.FORMAT, "settings": {"block_ads": True, "ads_level": "pro", "dns_encrypted": True}})
+        check(r["settings"] == {"dns_encrypted": True} and not r["skipped"], f"старый файл настроек: реклама — молча мимо: {r}")
+        cfg = xray.build_run_config(links.parse_link("vless://71111111-1111-4111-8111-111111111111@a.example:443?security=reality&pbk=K&sni=a.com&type=tcp#A"),
+                                    dict(e.settings), dict(zip(("socks", "http", "health", "api", "direct", "direct_http", "metrics"),
+                                                               range(23100, 23107))), e.paths.access_log, True)
+        check(not any(o["tag"] == "adblock" for o in cfg["outbounds"]), "в ядре нет выхода «adblock»")
     finally:
-        dnsfilter.DnsFilter._forward = old_fwd
-        up.close()
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

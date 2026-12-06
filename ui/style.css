@@ -583,12 +583,6 @@ button.list-row:hover { background: var(--panel-2); }
 }
 @media (prefers-reduced-motion: reduce) { .raw-lists > summary b::before { transition: none; } }
 
-/* блокировка рекламы */
-.ads-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: var(--good-soft);
-  color: var(--good); font-size: 12px; font-weight: 600; }
-.ads-chip .i { width: 13px; height: 13px; }
-.ads-pause { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
-.ads-row { grid-template-columns: minmax(0, 1fr) 72px auto; padding-top: 7px; padding-bottom: 7px; }
 .card > .feat-row:first-child { border-top: 0; }
 .lists.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lists .hint { display: block; margin: -2px 0 6px; }
@@ -603,14 +597,11 @@ button.list-row:hover { background: var(--panel-2); }
 
 .ok-line { color: var(--good); margin: 0; overflow-wrap: anywhere; }
 .warn-line { color: var(--warn); margin: 0; overflow-wrap: anywhere; }
-form[data-form="ads_lookup"] { flex-wrap: nowrap; }
-form[data-form="ads_lookup"] .input { flex: 1 1 auto; min-width: 0; width: auto; }
 
 /* вопрос во всплывающем окне и «похоже, закрыты нужные сайты» */
 .toast.ask .toast-text { display: flex; flex-direction: column; gap: 10px; }
 .toast-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .sus-row { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 16px; }
-.ads-suspects { border-color: var(--warn); }
 .repair-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; padding: 8px 14px; }
 .repair-table { border: 1px solid var(--line); border-radius: 12px; }
 @media (max-width: 640px) { .repair-row { grid-template-columns: minmax(0, 1fr) auto; } .repair-row .list-text { grid-column: 1 / -1; grid-row: 2; } }
@@ -919,10 +910,7 @@ textarea.input { height: auto; }
 .chk-row.ok > .i { color: var(--good); } .chk-row.warn > .i { color: var(--warn); } .chk-row.error > .i { color: var(--bad); }
 .chk-row .list-text { flex: 1 1 auto; min-width: 0; }
 .chk-row .btn { flex: none; }
-.monster-card { display: flex; align-items: center; gap: 12px; }
-.monster-card .list-text { flex: 1 1 auto; min-width: 0; }
 .feat-row.sub-head { background: var(--panel-2); }
-.dns-ip { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--text); font-weight: 600; }
 
 /* 1.26.1: «Способ» — ровный список сверху вниз (Авто / VPN-сервер / AmneziaWG / Zapret / ByeDPI): у всех строк
    одна высота, название и пояснение в одну строку, стрелка выбора — только у «VPN-сервер» и «AmneziaWG» */
@@ -1149,3 +1137,15 @@ textarea.input { height: auto; }
 .seg button[aria-checked="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--accent-line); }
 .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 1.31: живые цифры — крупно; огонёк по линии бежит, только когда трафик правда идёт */
+.rt-live { gap: 16px; }
+.lv { flex-direction: column; align-items: flex-start; gap: 1px; line-height: 1.15; }
+.lv small { font: 400 11px var(--font); color: var(--muted); white-space: nowrap; }
+.lv b { font: 600 17px var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); }
+.lv b i { font: 400 11.5px var(--font); font-style: normal; color: var(--muted); margin-left: 3px; }
+.lv.good b { color: var(--good); } .lv.warn b { color: var(--warn); } .lv.bad b { color: var(--bad); }
+.lv.flow b { color: var(--text); }
+.route:not(.flowing) .rt-line.on { animation: none; background: var(--good); opacity: .55; }
+.lv .i { display: none; }
+@media (max-width: 760px) { .con-main .route { flex-wrap: wrap; } .rt-live { width: 100%; justify-content: space-between; } }

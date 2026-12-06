@@ -59,13 +59,6 @@ def _path(v):
     raise ValueError
 
 
-def _ads_lists(v):
-    if not isinstance(v, dict):
-        raise ValueError
-    return {k: bool(v[k]) for k in ("popups", "threats", "ru", "telemetry", "m_ads", "m_privacy", "m_malware")
-            if k in v and isinstance(v[k], bool)}
-
-
 def _strategy_name(v):
     if v == "" or (isinstance(v, str) and len(v) <= 120 and re.fullmatch(r"[\w .()+\-]+", v)):
         return v
@@ -106,17 +99,10 @@ FIELDS = {
     "tun_engine": _choice("auto", "xray", "singbox", "tun2proxy"),
     "leak_protection": _bool,
     "dns_encrypted": _bool,
-    "block_ads": _bool,
-    "ads_level": _choice("light", "normal", "pro", "pro_plus"),
-    "ads_lists": _ads_lists,
-    "ads_custom": _text(200_000),
-    "ads_allow": _text(200_000),
-    "ads_without_vpn": _bool,
     "mask_auto": _bool,
     "multi_enabled": _bool,
     "auto_routes": _bool,
     "auto_stall": _bool,
-    "ads_ask_sites": _bool,
     "torrent_route": _choice("direct", "proxy", "block"),
     "failover": _bool,
     "sub_alerts": _bool,
@@ -152,7 +138,8 @@ def parse(data) -> dict:
     for key, value in raw.items():
         check = FIELDS.get(key)
         if not check:
-            skipped.append(str(key)[:40])
+            if not (key == "block_ads" or str(key).startswith("ads_")):  # реклама из файлов до 1.31 — молча
+                skipped.append(str(key)[:40])
             continue
         try:
             settings[key] = check(value)

@@ -192,9 +192,7 @@ const vpnSiteAnswer = (site, direct) => act("vpn_site", { site, direct }).then(r
   if (r.ok) { toast(t(direct ? "vpn_site_directed" : "vpn_site_kept", { h: r.result }), "ok", 3500); scheduleRefresh(50); }
 });
 
-const adsSiteAnswer = (site, allow) => act("ads_site", { site, allow }).then(r => {
-  if (r.ok) { toast(t(allow ? "ads_site_allowed" : "ads_site_kept", { h: r.result }), "ok", 3500); scheduleRefresh(50); }
-});
+
 
 async function copy(text, message) {
   try {
@@ -380,7 +378,7 @@ const PAGES = {
   traffic: { back: "more", title: "nav_traffic" }, updates: { back: "more", title: "nav_updates" },
   settings: { back: "more", title: "nav_settings" }, log: { back: "more", title: "nav_log" },
   tips: { back: "more", title: "nav_tips" }, manual: { back: "more", title: "nav_manual" },
-  share: { back: "more", title: "nav_share" }, ads: { back: "more", title: "nav_ads" },
+  share: { back: "more", title: "nav_share" },
   errors: { back: "more", title: "nav_errors" }, status: { back: "home", title: "nav_status" },
   family: { back: "home", title: "nav_family" }, pro: { back: "more", title: "nav_pro" },
 };
@@ -509,16 +507,22 @@ function heroLive() {
   if (connecting) cls = "is-busy";
   const ping = S.connected ? live.ping : null;
   const [down, downU] = rate(live.proxy_down);
-  // 1.31: пинг и скорость — две маленькие цифры в строке «Пути трафика» (страна выхода уже там же)
-  const stats = S.connected ? `<span class="lv ${pingClass(ping)}" title="${esc(t("stat_ping"))}">${icon("signal")}${ping != null ? `${ping}<small>${t("ms")}</small>` : "—"}</span>
-          <span class="lv" title="${esc(t("stat_speed"))}">${icon("speed")}${down}<small>${downU}</small></span>` : "";
-  return { cls: cls ? `power ${cls}` : "power", stats };
+  const [up, upU] = rate(live.proxy_up);
+  // трафик идёт — огонёк бежит по линии «Пути трафика»; стоит — линия просто горит (видно, что VPN жив, но тихо)
+  const flowing = S.connected && ((live.proxy_down || 0) + (live.proxy_up || 0)) > 1024;
+  // 1.31: пинг, загрузка и отдача — крупно справа в «Пути трафика» (страна выхода уже там же)
+  const lv = (cls, label, val, unit) => `<span class="lv ${cls}"><small>${label}</small><b>${val}${unit ? `<i>${unit}</i>` : ""}</b></span>`;
+  const stats = S.connected ? lv(pingClass(ping), t("stat_ping"), ping != null ? ping : "—", ping != null ? t("ms") : "")
+    + lv(flowing ? "flow" : "", `↓ ${t("stat_down")}`, down, downU) + lv(flowing ? "flow" : "", `↑ ${t("stat_up")}`, up, upU) : "";
+  return { cls: cls ? `power ${cls}` : "power", stats, flowing };
 }
 
 function updateHeroLive() {
   const box = $("#hero");
   if (!box) return;
-  const { cls, stats } = heroLive();
+  const { cls, stats, flowing } = heroLive();
+  const route = box.querySelector(".route");
+  if (route) route.classList.toggle("flowing", !!flowing);
   const power = box.querySelector(".power");
   if (power && power.className !== cls) {
     power.className = cls;
@@ -551,7 +555,6 @@ function renderHero() {
   else if (noVpn) line = `<span>${esc(accelRun ? t("novpn_on") : t("novpn_off"))}</span>`;
   else if (best) line = `<span>${t("best_server")}</span>${cc(best.cc)}<b>${esc(best.name)}</b>`;
   else line = `<span>${S.servers.length ? t("press_check") : t("add_sub_hint")}</span>`;
-  if (!on && S.filter_on) line += `<span class="ads-chip">${icon("block")}${t("ads_chip")}</span>`;
   if (!on && S.kill_on) line = `<span class="kill-chip">${icon("lock")}${t("kill_chip")}</span>`;
   if (on && S.vpn_until) line += `<span class="timer-chip">${t("vpn_until", { n: Math.max(1, Math.round((S.vpn_until - Date.now() / 1000) / 60)) })}</span>`;
   // «Автонастройка ▾»: стрелка — где искать лучший сервер (все подписки или одна)
@@ -562,8 +565,8 @@ function renderHero() {
       aria-expanded="false" aria-label="${esc(t("auto_scope_dd"))}" title="${esc(t("auto_scope_dd"))}">${icon("down")}</button></span>`;
   const hv = healthVerdict();
   const J = S.journal || {};
-  // 1.31 «Проще»: на виду — кнопка, сервер, способ, путь трафика. Маршрутизация, подключение, движок,
-  // белые списки и переключатели — в панели «Настройки подключения» (кнопка рядом с «Автонастройкой»).
+  // 1.31 «Проще»: на виду — кнопка, сервер, способ, путь трафика, маршрутизация, подключение и движок.
+  // Переключатели (ускорение, белые списки, DNS, автопереход, мультисервер) — в панели «Настройки» у «Автонастройки».
   const qn = quickOnCount();
   const html = `
     <div class="con-grid">
@@ -589,8 +592,8 @@ function renderHero() {
           <button type="button" class="btn btn-small" data-act="pick_server">${t("m_change")}</button>
         </div>
         ${routeHtml(on, connecting, awgOn, accelRun)}
+        <div class="selects home-selects">${connSelects("h")}</div>
         ${quickOpen ? `<div class="quick" id="quickPanel" role="region" aria-label="${esc(t("quick_title"))}">
-          <div class="selects home-selects">${connSelects("h")}</div>
           <div class="tg-grid">${toggleRows()}</div>
         </div>` : ""}
         <div class="con-foot">
@@ -786,7 +789,7 @@ let quickOpen = (() => { try { return localStorage.getItem("quickOpen") === "1";
 function quickOnCount() {
   const st = S.settings || {};
   const d = S.dpi || {};
-  return [!!d.supported && (dpiOn("zapret") || dpiOn("byedpi")), !!(S.wl || {}).on, !!st.dns_encrypted,
+  return [!!d.supported && (dpiOn("zapret") || dpiOn("byedpi")), !!(S.wl || {}).on, !!st.dns_encrypted, !!st.kill_switch,
     (S.method || "auto") === "auto", !!st.multi_enabled].filter(Boolean).length;
 }
 
@@ -815,7 +818,10 @@ function toggleRows() {
       sw(st.dns_encrypted, `data-act="tile_set" data-key="dns_encrypted" aria-label="${esc(t("i_dns_name"))}"`))
     + row(t("i_autopilot_name"), autoSub, sw(autoOn, `data-act="home_autopilot" aria-label="${esc(t("i_autopilot_name"))}"`))
     + row(t("i_multi_name"), multiSub,
-      sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`));
+      sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`))
+    // защита при обрыве (kill switch): VPN упал — зарубежное не идёт напрямую и не видит настоящий IP
+    + row(t("kill_tile"), S.kill_on ? t("kill_tile_active") : st.kill_switch ? t("kill_tile_on") : (S.net && S.net.kill) ? t("kill_tile_net") : t("off"),
+      sw(!!st.kill_switch, `data-act="tile_kill" aria-label="${esc(t("kill_tile"))}"`), true);
 }
 
 /* Маршрут, подключение (прокси или TUN) и движок — три выпадающих списка: на главном и в «Ещё → Подключение». */
@@ -1191,7 +1197,6 @@ function renderMore() {
       ${row("manual", "monitor", t("nav_manual"), t("more_manual"), esc(`127.0.0.1:${S.settings.socks_port}`))}
     </section>
     <section class="list-card"><h2>${t("more_sites")}</h2>
-      ${row("ads", "block", t("nav_ads"), t("more_ads"), esc(adsSide()), true)}
       ${row("services", "services", t("nav_services"), t("more_services"), esc(servicesSummary()))}
       ${row("routes", "routes", t("nav_routes"), t("more_routes"), esc(t("rules_n", { n: ownRulesCount() })))}
       ${row("traffic", "traffic", t("nav_traffic"), t("more_traffic"))}
@@ -1223,7 +1228,6 @@ const FEATURES = [
     { id: "auto_routes", get: () => S.settings.auto_routes !== false, set: autoFlag("auto_routes") },
     { id: "auto_stall", get: () => S.settings.auto_stall !== false, set: autoFlag("auto_stall") },
     { id: "ask_direct", get: () => S.settings.auto_ask_direct !== false, set: autoFlag("auto_ask_direct") },
-    { id: "ads_ask", get: () => S.settings.ads_ask_sites !== false, set: autoFlag("ads_ask_sites") },
     { id: "failover", get: () => S.settings.failover !== false, set: autoFlag("failover") },
     { id: "net_profiles", get: () => !!(S.net && S.net.enabled), set: autoFlag("net_profiles"), extra: () => netExtra() },
     { id: "sub_alerts", get: () => S.settings.sub_alerts !== false, set: autoFlag("sub_alerts") },
@@ -1254,7 +1258,6 @@ const FEATURES = [
   ] },
   { title: "fg_protect", items: [
     { id: "dns", get: setting("dns_encrypted"), set: saveSetting("dns_encrypted") },
-    { id: "ads", get: setting("block_ads"), set: v => adsSet({ enabled: v }) },
     { id: "leak", get: setting("leak_protection"), set: saveSetting("leak_protection") },
     { id: "kill_switch", get: () => !!S.settings.kill_switch, set: autoFlag("kill_switch") },
     { id: "certs", get: () => S.settings.cert_watch !== false, set: autoFlag("cert_watch") },
@@ -1533,221 +1536,6 @@ function renderByedpi(full) {
     ${dpiChain("byedpi")}
     ${dpiUpdates("byedpi")}
     <section class="card card-pad stack" style="gap:10px">${infoBlocks("byedpi")}</section>`;
-}
-
-/* ---------- блокировка рекламы ---------- */
-
-const ADS_LEVELS = ["light", "normal", "pro", "pro_plus"];
-const ADS_LISTS = ["popups", "threats", "ru", "telemetry"];
-const ADS_MONSTER = ["m_ads", "m_privacy", "m_malware"];
-
-/* «Проверить блокировку рекламы»: пункты с «Исправить» (adscheck.py). */
-const ADS_FIX = {
-  ads_on: () => adsSet({ enabled: true }),
-  ads_resume: () => act("ads_pause", { minutes: 0 }).then(r => r.ok && scheduleRefresh(50)),
-  ads_update: () => act("ads_update"),
-  ads_apply: () => act("ads_apply"),
-  ads_without_vpn: () => adsSet({ without_vpn: true }),
-  sysproxy_on: () => act("save_settings", { system_proxy: true }).then(r => r.ok && toast(t("system_proxy_on"), "ok", 3500)),
-  quic_on: () => act("save_settings", { block_quic: true }).then(r => r.ok && toast(t("block_quic_on"), "ok", 3500)),
-  tun: () => go("more"),
-  dns_on: () => adsSet({ dns_system: true }),
-  monster: () => modalMonster(),
-};
-const ADS_FIX_LABEL = { ads_on: "fix_turn_on", ads_resume: "ads_resume", ads_update: "fix_download", ads_apply: "fix_apply",
-  ads_without_vpn: "fix_turn_on", sysproxy_on: "fix_turn_on", quic_on: "fix_turn_on", tun: "fix_where", dns_on: "fix_turn_on",
-  monster: "monster_how" };
-
-/* Реклама «через DNS»: во всех программах и для всего дома (dnsmode.py). */
-function adsDnsRows(a) {
-  const d = a.dns || {};
-  const off = !a.enabled || !d.supported;
-  const home = d.home && d.running && d.home_ip
-    ? `<span class="dns-ip">${t("ads_dns_home_ip", { ip: d.home_ip })} <button class="link-btn" data-act="copy_text" data-text="${esc(d.home_ip)}">${t("copy")}</button></span>` : "";
-  return `<div class="feat-row">
-      <span class="list-text"><b>${t("ads_dns_sys")}</b><span>${t(d.supported ? "ads_dns_sys_d" : "dpi_st_win")}</span></span>
-      ${sw(d.system, `data-act="ads_dns" data-k="dns_system" aria-label="${esc(t("ads_dns_sys"))}"`, off)}</div>
-    <div class="feat-row">
-      <span class="list-text"><b>${t("ads_dns_home")}</b><span>${t("ads_dns_home_d")}</span>${home}</span>
-      ${sw(d.home, `data-act="ads_dns" data-k="dns_home" aria-label="${esc(t("ads_dns_home"))}"`, off)}</div>
-    ${d.error ? `<div class="feat-row"><span class="warn-line">${esc(d.error)}</span></div>` : ""}`;
-}
-
-function adsCheckHtml() {
-  const c = S.ads && S.ads.check;
-  const running = busy("ads") && /блокировк|blocking/i.test(S.busy || "");
-  const ic = { ok: "check", info: "shield", warn: "alert", error: "x" };
-  const rows = c ? c.items.map(x => `<div class="chk-row ${x.level}">${icon(ic[x.level] || "alert")}
-      <span class="list-text"><b>${esc(x.title)}</b>${x.detail ? `<span>${esc(x.detail)}</span>` : ""}</span>
-      ${x.fix && ADS_FIX[x.fix] && x.level !== "ok" ? `<button class="btn btn-small ${x.level === "error" ? "btn-primary" : ""}" data-act="ads_fix" data-fix="${x.fix}">${t(ADS_FIX_LABEL[x.fix])}</button>` : ""}</div>`).join("") : "";
-  const sum = c ? (c.errors || c.warnings ? t("ads_chk_sum", { e: c.errors, w: c.warnings }) : t("ads_chk_ok")) : t("ads_chk_hint");
-  return `<section class="card ads-chk" id="adsCheck">
-    <div class="chk-head"><span class="list-text"><b>${t("ads_chk_title")}</b><span>${esc(sum)}</span></span>
-      ${running ? stopBtn(true) : `<button class="btn btn-small ${c ? "" : "btn-primary"}" data-act="ads_check_run" ${S.busy ? "disabled" : ""}>${icon("refresh")}${t("ads_chk_btn")}</button>`}</div>
-    ${rows ? `<div class="chk-list">${rows}</div>` : ""}</section>`;
-}
-
-/* «Монстр» — расширение для браузера: реклама внутри страниц и в YouTube. */
-function modalMonster() {
-  act("monster_open", {}, { quiet: true }).then(r => {
-    const found = r.ok && r.result.found;
-    openModal(`<h2>${t("monster_title")}</h2>
-      <p class="modal-text">${esc(t("monster_text"))}</p>
-      ${found ? `<ol class="steps">
-          <li>${t("monster_s1")} <button class="link-btn" id="mCopyExt">${t("monster_copy")}</button></li>
-          <li>${t("monster_s2")}</li>
-          <li>${t("monster_s3")} <button class="link-btn" id="mShowExt">${t("monster_show")}</button></li>
-          <li>${t("monster_s4")}</li></ol>`
-        : `<p class="warn-line">${esc(t("monster_missing"))}</p>`}
-      <div class="modal-actions"><button class="btn btn-primary" data-close>${t("close")}</button></div>`, m => {
-      const c = m.querySelector("#mCopyExt");
-      if (c) c.addEventListener("click", () => copy("chrome://extensions", t("monster_copied")));
-      const sh = m.querySelector("#mShowExt");
-      if (sh) sh.addEventListener("click", () => act("monster_open", { show: true }));
-    });
-  });
-}
-const hhmm = ts => new Date(ts * 1000).toLocaleTimeString(LANG === "ru" ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" });
-
-/* Коротко о состоянии: для плитки на главной и пункта в «Дополнительно». */
-function adsSide() {
-  const a = S.ads || {};
-  if (!a.enabled) return t("off");
-  if (a.paused_until) return t("ads_paused_until", { time: hhmm(a.paused_until) });
-  if (busy("ads")) return t("ads_loading");
-  if (!a.ready) return t("ads_basic");
-  return a.today ? t("ads_today_n", { n: a.today }) : t("on");
-}
-
-function adsStatus() {
-  const a = S.ads;
-  if (!a.enabled) return { cls: "", text: t("ads_st_off") };
-  if (a.paused_until) return { cls: "warn", text: t("ads_paused_until", { time: hhmm(a.paused_until) }) };
-  if (S.connected) return { cls: "ok", text: t("ads_st_vpn") };
-  if (S.filter_on) return { cls: "ok", text: t("ads_st_novpn") };
-  return { cls: "warn", text: a.without_vpn ? t("ads_st_starting") : t("ads_st_waiting") };
-}
-
-function renderAds(full) {
-  const a = S.ads;
-  if (!a) return;
-  const f = document.activeElement && document.activeElement.id;
-  if (!full && (f === "adsCustom" || f === "adsAllow" || f === "adsHost")) return;
-  const keep = id => $(`#${id}`) ? $(`#${id}`).value : null;
-  const custom = keep("adsCustom") ?? a.custom, allow = keep("adsAllow") ?? a.allow;
-  const st = adsStatus();
-  const loading = busy("ads");
-  const meta = [
-    a.ready ? t("ads_total", { n: a.total.toLocaleString(LANG === "ru" ? "ru-RU" : "en-US") }) : t("ads_basic_long"),
-    a.updated_at ? t("ads_updated", { when: ago(a.updated_at).replace(/^\S+\s/, "") }) : "",
-  ].filter(Boolean);
-  const level = lv => `<button type="button" role="radio" aria-checked="${a.level === lv}" data-act="ads_level" data-v="${lv}">${t("ads_lv_" + lv)}</button>`;
-  const listRow = id => `<div class="feat-row">
-      <span class="list-text"><b>${t("ads_l_" + id)}</b><span>${t("ads_l_" + id + "_d")}${a.lists[id] && a.counts[id] ? ` ${t("ads_count", { n: a.counts[id].toLocaleString(LANG === "ru" ? "ru-RU" : "en-US") })}` : ""}</span></span>
-      ${sw(a.lists[id], `data-act="ads_list" data-id="${id}" aria-label="${esc(t("ads_l_" + id))}"`, !a.enabled)}</div>`;
-  const recent = a.recent.length ? a.recent.slice(0, 25).map(x => `<div class="t-row ads-row">
-      <span class="conn-host" title="${esc(x.host)}">${esc(x.host)}</span><span class="conn-num">${esc(x.time)}</span>
-      <button class="btn btn-small" data-act="ads_allow" data-host="${esc(x.host)}">${t("ads_allow_btn")}</button></div>`).join("")
-    : `<div class="empty-row">${a.enabled ? t("ads_journal_empty") : t("ads_journal_off")}</div>`;
-  const pause = a.paused_until
-    ? `<button class="btn btn-small" data-act="ads_pause" data-m="0">${t("ads_resume")}</button>`
-    : [5, 30, 60].map(m => `<button class="btn btn-small" data-act="ads_pause" data-m="${m}" ${a.enabled ? "" : "disabled"}>${t("ads_pause_m", { n: m })}</button>`).join("");
-  $("#page").innerHTML = `<p class="page-intro">${esc(t("ads_intro"))} <button class="link-btn" data-info="ads">${t("more")}</button></p>
-    <section class="card card-pad dpi-status">
-      <div class="dpi-status-top">
-        <span class="dpi-ico">${icon("block")}</span>
-        <div class="dpi-status-text"><b>${t("i_ads_name")}</b><span class="dpi-line"><i class="dot ${st.cls}"></i>${esc(st.text)}</span></div>
-        ${sw(a.enabled, `data-act="ads_toggle" aria-label="${esc(t("i_ads_name"))}"`)}
-      </div>
-      <div class="dpi-meta">${meta.map(m => `<span>${esc(m)}</span>`).join("")}${a.enabled && a.today ? `<span>${esc(t("ads_today_n", { n: a.today }))}</span>` : ""}</div>
-      <div class="ads-pause"><span class="hint">${t("ads_pause_hint")}</span><span class="grow"></span>${pause}</div>
-    </section>
-    ${adsCheckHtml()}
-    <section class="card card-pad monster-card"><span class="dpi-ico">${icon("shield")}</span>
-      <span class="list-text"><b>${t("monster_card")}</b><span>${t("monster_card_d")}</span></span>
-      <button class="btn btn-small" data-act="monster">${t("monster_how")}</button></section>
-    ${(a.suspects || []).length ? `<section class="card ads-suspects">
-      <div class="card-head"><b>${t("ads_sus_title")}</b><span class="hint">${t("ads_sus_hint")}</span></div>
-      ${a.suspects.map(x => `<div class="t-row sus-row">
-        <span class="list-text"><b>${esc(x.site)}</b><span>${esc(t(x.threat ? "ads_sus_threat" : "ads_sus_list", { list: x.lists.join(", ") }))}. ${esc(cap(ago(x.at, "ago")))}</span></span>
-        <div class="auto-actions"><button class="btn btn-small ${x.threat ? "" : "btn-primary"}" data-act="ads_site_allow" data-site="${esc(x.site)}">${t("ads_site_allow")}</button>
-          <button class="btn btn-small btn-ghost" data-act="ads_site_keep" data-site="${esc(x.site)}">${t("ads_site_keep")}</button></div></div>`).join("")}
-    </section>` : ""}
-    <section class="card">
-      <div class="feat-row first">
-        <span class="list-text"><b>${t("ads_novpn")}</b><span>${t("ads_novpn_d")}</span></span>
-        ${sw(a.without_vpn, `data-act="ads_novpn" aria-label="${esc(t("ads_novpn"))}"`, !a.enabled)}</div>
-      ${adsDnsRows(a)}
-      <div class="feat-row">
-        <span class="list-text"><b>${t("ads_level")}</b><span>${t("ads_lv_" + a.level + "_d")}</span></span>
-        <span class="seg" role="radiogroup" aria-label="${esc(t("ads_level"))}">${ADS_LEVELS.map(level).join("")}</span></div>
-      ${ADS_LISTS.map(listRow).join("")}
-      <div class="feat-row sub-head"><span class="list-text"><b>${t("ads_monster_head")}</b><span>${t("ads_monster_head_d")}</span></span></div>
-      ${ADS_MONSTER.map(listRow).join("")}
-      <div class="feat-row">
-        <span class="list-text"><b>${t("ads_lists_upd")}</b><span>${esc(a.updated_at ? t("ads_updated", { when: ago(a.updated_at).replace(/^\S+\s/, "") }) : t("ads_never"))}</span></span>
-        ${loading ? stopBtn(true) : `<button class="btn btn-small" data-act="ads_update" ${a.enabled && !S.busy ? "" : "disabled"}>${icon("refresh")}${t("update_now")}</button>`}</div>
-    </section>
-    <section class="card card-pad stack" style="gap:10px">
-      <b>${t("ads_check")}</b><span class="hint">${t("ads_check_hint")}</span>
-      <form class="toolbar" data-form="ads_lookup"><input class="input grow" id="adsHost" spellcheck="false" placeholder="example.com" value="${esc(adsLookupHost)}">
-        <button class="btn" type="submit">${t("ads_check_btn")}</button></form>
-      <div id="adsLookup">${adsLookupHtml()}</div>
-    </section>
-    <section class="card">
-      <div class="card-head"><b>${t("ads_journal")}</b><span class="hint">${t("ads_journal_hint")}</span></div>
-      <div class="table site-table">${recent}</div>
-    </section>
-    <section class="card card-pad stack" style="gap:12px">
-      <div class="lists two">
-        <div><h3>${t("ads_custom")}</h3><span class="hint">${t("ads_custom_hint")}</span>
-          <textarea class="input" id="adsCustom" rows="6" spellcheck="false" placeholder="ads.example.com">${esc(custom)}</textarea></div>
-        <div><h3>${t("ads_allow")}</h3><span class="hint">${t("ads_allow_hint")}</span>
-          <textarea class="input" id="adsAllow" rows="6" spellcheck="false" placeholder="sberbank.ru">${esc(allow)}</textarea></div>
-      </div>
-      <div class="toolbar"><span class="grow"></span><button class="btn btn-primary" data-act="ads_save_lists" ${a.enabled ? "" : "disabled"}>${t("save_apply")}</button></div>
-    </section>
-    <section class="card card-pad stack" style="gap:6px">
-      <b>${t("ads_limits")}</b>
-      <span class="hint">${t("ads_limits_text")}</span>
-    </section>`;
-  $('[data-form="ads_lookup"]').addEventListener("submit", e => {
-    e.preventDefault();
-    adsLookupHost = $("#adsHost").value.trim();
-    if (adsLookupHost) runAdsLookup();
-  });
-}
-
-function runAdsLookup() {
-  return act("ads_lookup", { host: adsLookupHost }).then(r => {
-    if (!r.ok) return;
-    adsLookupRes = r.result;
-    const box = $("#adsLookup");
-    if (box) box.innerHTML = adsLookupHtml();
-  });
-}
-
-const adsSet = changes => act("ads_set", changes).then(r => { if (r.ok) scheduleRefresh(50); return r; });
-
-let adsLookupHost = "";
-let adsLookupRes = null;
-function adsLookupHtml() {
-  const r = adsLookupRes;
-  if (!r) return "";
-  const names = { main: t("ads_l_main"), popups: t("ads_l_popups"), threats: t("ads_l_threats"), ru: t("ads_l_ru"), telemetry: t("ads_l_telemetry") };
-  let html;
-  if (r.allowed) html = `<p class="ok-line">${esc(t("ads_lk_allowed", { h: r.host }))}</p>`;
-  else if (r.protected && (r.lists || []).length) html = `<p class="ok-line">${esc(t("ads_lk_protected", { h: r.host, why: r.lists.map(x => names[x.id]).join(", ") }))}</p>`;
-  else if (r.blocked) {
-    const why = (r.lists || []).map(x => names[x.id] + (x.match !== r.host ? ` (${x.match})` : ""));
-    if (r.custom) why.push(t("ads_lk_own") + (r.custom !== r.host ? ` (${r.custom})` : ""));
-    html = `<p class="warn-line">${esc(t("ads_lk_blocked", { h: r.host, why: why.join(", ") }))}</p>
-      <div class="toolbar"><button class="btn btn-small" data-act="ads_allow" data-host="${esc(r.host)}">${t("ads_allow_btn")}</button></div>`;
-  } else html = `<p class="ok-line">${esc(t("ads_lk_free", { h: r.host }))}</p>`;
-  if (r.user_rule === "block") html += `<p class="warn-line">${esc(t("ads_lk_rule"))}</p>`;
-  if (!r.enabled) html += `<p class="hint">${esc(t("ads_lk_off"))}</p>`;
-  else if (r.mode === "geo") html += `<p class="hint">${esc(t("ads_lk_geo"))}</p>`;
-  return html;
 }
 
 /* ---------- поделиться: файл настроек и QR-код ---------- */
@@ -2128,8 +1916,8 @@ function multiFor(name) {
 
 /* Теги ядра для своих маршрутов: multiN — Мультисервер, pinN — выбранный сервер, customN — свой прокси */
 const routeGroup = r => /^(multi|pin)\d/.test(r || "") ? "proxy" : /^custom\d/.test(r || "") ? "custom"
-  : r === "adblock" ? "block" : r;
-const routeLabel = r => r === "adblock" ? t("r_adblock") : routeGroup(r) === "custom" ? t("r_custom")
+  : r;
+const routeLabel = r => routeGroup(r) === "custom" ? t("r_custom")
   : t(ROUTE_KEYS[routeGroup(r)] || "r_direct");
 
 function stateCell(r, column) {
@@ -2258,7 +2046,7 @@ function repairHtml() {
   const rows = r.hosts.map(x => `<div class="t-row repair-row">
       <span class="site-host" title="${esc(x.host)}">${esc(x.host)}</span>
       <span class="list-text"><b>${state(x)}</b><span>${esc(x.detail || "")}</span></span>
-      ${x.state === "blocked" && x.route === "adblock" ? `<button class="btn btn-small" data-act="ads_allow" data-host="${esc(x.host)}">${t("ads_allow_btn")}</button>` : "<span></span>"}
+      <span></span>
     </div>`).join("");
   return `<div class="site-res stack" style="gap:8px"><div><b>${esc(r.site)}</b> — ${esc(r.verdict)}</div>
     <div class="table site-table repair-table">${rows}</div></div>`;
@@ -3130,7 +2918,6 @@ function renderPage(full = false) {
       if (!full && document.activeElement && (document.activeElement.id === "siteUrl" || document.activeElement.matches("select"))) return null;
       return renderServices();
     case "routes": return renderRoutes(full);
-    case "ads": return renderAds(full);
     case "traffic": return full ? renderTraffic() : renderTrafficRows();
     case "updates": return renderUpdates();
     case "settings": return renderSettings(full);
@@ -3396,7 +3183,6 @@ function modalFamDevice(pair) {
       <label class="field"><span>${t("method_title")} <small class="hint">(${esc(t("fam_now", { v: sn ? t(FAM_METHODS[sn.method] || "m_auto") : t("fam_unknown") }))})</small></span>
         <select class="input" id="mFamMethod"><option value="">${t("fam_keep")}</option>
           ${Object.keys(FAM_METHODS).map(k => `<option value="${k}">${t(FAM_METHODS[k])}</option>`).join("")}</select></label>
-      ${tri("block_ads", t("i_ads_name"), sn && sn.set.block_ads)}
       ${tri("dns_encrypted", t("i_dns_name"), sn && sn.set.dns_encrypted)}
       ${tri("accel", t("accel_name"), sn && sn.set.accel, !sn || sn.accel_ok)}
       <b>${t("fam_actions")}</b>
@@ -3788,6 +3574,12 @@ const ACTIONS = {
     renderHero();
     act("save_settings", { [key]: v }).then(r => r.ok && toast(t(`${key}_${v ? "on" : "off"}`), "ok", 3500));
   },
+  tile_kill: () => {
+    const v = !S.settings.kill_switch;
+    S.settings.kill_switch = v;
+    renderHero();
+    autoFlag("kill_switch")(v).then(() => toast(t(v ? "kill_tile_toast_on" : "kill_tile_toast_off"), v ? "ok" : "info", 6000));
+  },
   home_autopilot: () => {
     // переключатель на главном = способ «Авто» (вкл) или «VPN-сервер» (выкл)
     const m = (S.method || "auto") === "auto" ? "server" : "auto";
@@ -3899,29 +3691,8 @@ const ACTIONS = {
     if (r.ok) { toast(t("auto_cleared"), "ok", 3000); scheduleRefresh(50); }
   }),
   conn_menu: el => connMenu(el),
-  tile_ads: () => adsSet({ enabled: !S.settings.block_ads }),
-  ads_toggle: () => adsSet({ enabled: !S.ads.enabled }),
-  ads_novpn: () => adsSet({ without_vpn: !S.ads.without_vpn }),
-  ads_level: el => adsSet({ level: el.dataset.v }),
-  ads_list: el => adsSet({ lists: { [el.dataset.id]: !S.ads.lists[el.dataset.id] } }),
-  ads_update: () => act("ads_update"),
-  ads_check_run: () => act("ads_check").then(r => r.ok && scheduleRefresh(50)),
-  copy_text: el => copy(el.dataset.text, t("ads_dns_copied")),
-  ads_dns: el => adsSet({ [el.dataset.k]: !(S.ads.dns || {})[el.dataset.k === "dns_system" ? "system" : "home"] }),
-  ads_fix: el => { const f = ADS_FIX[el.dataset.fix]; if (f) f(); },
-  monster: () => modalMonster(),
   vpn_site_direct: el => vpnSiteAnswer(el.dataset.site, true),
   vpn_site_keep: el => vpnSiteAnswer(el.dataset.site, false),
-  ads_site_allow: el => adsSiteAnswer(el.dataset.site, true),
-  ads_site_keep: el => adsSiteAnswer(el.dataset.site, false),
-  ads_pause: el => act("ads_pause", { minutes: +el.dataset.m }).then(r => r.ok && scheduleRefresh(50)),
-  ads_allow: el => act("ads_allow", { host: el.dataset.host }).then(r => {
-    if (r.ok) { toast(t("ads_allowed", { host: r.result }), "ok", 3000); scheduleRefresh(50); }
-    if (r.ok && adsLookupRes && adsLookupHost) runAdsLookup();
-  }),
-  ads_save_lists: () => adsSet({ custom: $("#adsCustom").value, allow: $("#adsAllow").value }).then(r => {
-    if (r.ok) toast(t("saved"), "ok", 2500);
-  }),
   proxy_check: el => { proxyChecking = el.dataset.id; act("check_proxy", { id: el.dataset.id }); },
   proxy_chain: el => {
     const v = el.getAttribute("aria-checked") !== "true";
@@ -4330,14 +4101,6 @@ function connectEvents() {
         askToast(t("vpn_site_ask", { h: it.site }), [
           { label: t("vpn_site_direct"), primary: true, run: () => vpnSiteAnswer(it.site, true) },
           { label: t("vpn_site_keep"), run: () => vpnSiteAnswer(it.site, false) }]);
-        scheduleRefresh();
-        break;
-      }
-      case "ads_site": {
-        const it = d.item || {};
-        askToast(t(it.threat ? "ads_site_ask_threat" : "ads_site_ask", { h: it.site, list: (it.lists || []).join(", ") }), [
-          { label: t("ads_site_allow"), primary: !it.threat, run: () => adsSiteAnswer(it.site, true) },
-          { label: t("ads_site_keep"), run: () => adsSiteAnswer(it.site, false) }]);
         scheduleRefresh();
         break;
       }

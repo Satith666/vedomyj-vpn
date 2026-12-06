@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from . import apps, i18n, services
 
 # всё, что может поменять починка, — для «Отменить»
-NW_KEYS = ("routes", "proxy_list", "direct_list", "block_list", "auto_sites", "app_routes", "ads_allow")
+NW_KEYS = ("routes", "proxy_list", "direct_list", "block_list", "auto_sites", "app_routes")
 NW_KINDS = ("service", "app", "site")
 UNDO_TTL = 24 * 3600   # отменить можно в течение суток
 
@@ -238,7 +238,7 @@ class NotWorkingMixin:
         r = self.check_site(raw)
         steps: list[str] = []
         verdict = r["verdict"]
-        if self.connected and r.get("action") != "ads":
+        if self.connected:
             # открылся — проверяем, работает ли целиком (картинки, видео): всё, что сайт загружал
             rep = self.repair_site(r["host"])
             if rep.get("fixed") or any(x.get("state") in (services.STALL_STALL, services.STALL_FAIL)

@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit, quote
 
-from . import (APP_VERSION, adblock, adscheck, amneziawg, dialect, dnsmode, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
+from . import (APP_VERSION, amneziawg, dialect, dnsrestore, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
 from . import links
 from .links import Server, is_private_host, parse_link
@@ -33,8 +33,8 @@ class Cancelled(RuntimeError):
 
 
 class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin, family.FamilyMixin,
-             protect.ProtectMixin, collect.CollectMixin, notworking.NotWorkingMixin, adscheck.AdsCheckMixin,
-             dnsmode.DnsModeMixin, warpauto.WarpAutoMixin):
+             protect.ProtectMixin, collect.CollectMixin, notworking.NotWorkingMixin,
+             dnsrestore.DnsRestoreMixin, warpauto.WarpAutoMixin):
     """События для интерфейса (notify(event, **data)) приходят из рабочих потоков:
     log, busy, servers, server, status, live, connections, services, service, summary, error, settings."""
 
@@ -63,21 +63,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.xray_ver: str | None = None
         self.current: Server | None = None
         self.connected = False
-        # блокировка рекламы без VPN: ядро работает без сервера (реклама блокируется, остальное напрямую)
-        self.filter_on = False
         self.kill_on = False  # kill switch: VPN сломался, «через VPN» закрыто, пока он не заработает
         self._kill_at = 0.0
         self.net_profile: dict = {}  # профиль текущей сети (см. «Профили сетей»)
         self._net_sig = None
-        self._filter_fail_at = 0.0
-        self._ads_paused_state: bool | None = None
-        self.ads_stats: dict = {"day": "", "today": 0, "top": {}, "recent": collections.deque(maxlen=100)}
-        # «сайт закрыт блокировщиком»: заходы на сами сайты (example.com, www.example.com), которые попали в списки
-        self._ads_site_hits: dict[str, list[float]] = {}
-        self._ads_site_asked: set[str] = set()
-        self._ads_ask_times: collections.deque = collections.deque(maxlen=10)
-        self.ads_suspects: collections.deque = collections.deque(maxlen=20)
-        self.ads_check_last: dict | None = None  # «Проверить блокировку рекламы» (adscheck.py)
         self._fm_warned: set[str] = set()  # кому уже подсказали обновить ядро ради fm / перебора портов
         self.tray_queue: collections.deque = collections.deque(maxlen=5)  # всплывающие сообщения у значка в трее
         self.ports: dict = {}
@@ -127,7 +116,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._protect_init()        # предохранители, автооткат, безопасный запуск (protect.py)
         self._collect_init()        # «Сбор ошибок» (collect.py)
         self._nw_init()             # «Не работает» (notworking.py)
-        self._dns_init()            # реклама «через DNS» во всех программах и для всего дома (dnsmode.py)
         self._warpauto_init()       # WARP во встроенном ядре: запасной путь и «WARP после VPN» (warpauto.py)
         self._fam_dht_init()        # «Семья»: посылки доставляются сами через сеть торрентов (family.py, dht.py)
         self._monitor = threading.Thread(target=self._monitor_loop, daemon=True)
@@ -397,11 +385,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.settings["proxy_backup"] = None
         self.settings["proxy_backup_port"] = None
         self.load_cached()
-        self._ads_migrate()
+        self._ads_removed()
         self._routing_migrate()
         self.awg_restore()
-        if os.path.isfile(self._dns_state_path) or any(self._dns_wanted()):
-            threading.Thread(target=self.dns_startup, daemon=True).start()  # DNS компьютера после сбоя — как было
+        if os.path.isfile(self._dns_state_path):
+            threading.Thread(target=self.dns_startup, daemon=True).start()  # DNS компьютера после 1.30 — как было
         self._monitor.start()
         self._check_files()
         if not self.paths.xray_exists():
@@ -466,14 +454,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.stop_event.set()
         self.safe_start_end()
         try:
-            self.disconnect(quiet=True, keep_filter=False)
+            self.disconnect(quiet=True)
             if self.awg_active:
-                self.disconnect_awg(quiet=True, restore_filter=False)  # программа закрыта — AmneziaWG тоже выключается
+                self.disconnect_awg(quiet=True)  # программа закрыта — AmneziaWG тоже выключается
         finally:
             try:
                 self.byedpi.stop()
                 self.zapret.shutdown()
-                self.dns_stop()  # DNS компьютера — как было (до того, как помощник с правами закроется)
                 self.admin.shutdown()
                 if self.hotspot.get("on"):
                     hotspot.run("stop")  # программа закрыта — раздача без VPN никому не нужна
@@ -1248,7 +1235,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if not server.supported:
             raise RuntimeError(f"«{server.name}» — {server.note}.")
         if self.awg_active:
-            self.disconnect_awg(quiet=True, restore_filter=False)  # два VPN сразу не нужны: AmneziaWG выключается
+            self.disconnect_awg(quiet=True)  # два VPN сразу не нужны: AmneziaWG выключается
         if certpin.target(server) and certpin.fill([server], self._pins()):
             self.save()
         if server.engine == "singbox" and not self._ensure_singbox():
@@ -1266,12 +1253,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             except XrayError as last_exc:
                 self.connected = False
                 self._vpn_wanted = False
-                self.filter_on = False  # ядро остановлено — фильтр перезапустит монитор
                 self.notify("status")
                 self.problem("connect", "Не удалось подключиться", str(last_exc), where=server.name,
                              fix="Выбери другой сервер или нажми «Автонастройка».", level="error")
                 raise RuntimeError(f"Не удалось подключиться: {last_exc}") from last_exc
-            self.filter_on = False
             self.kill_on = False
             self.connected = True
             self.current = server
@@ -1298,7 +1283,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _bring_up(self, server: Server, exe: str) -> None:
         """Запуск ядра (и TUN) с этим сервером, системный прокси. Общее для VPN и «рекламы без VPN»."""
         s = self.settings
-        running = self.connected or self.filter_on or self.kill_on  # порты уже наши
+        running = self.connected or self.kill_on  # порты уже наши
         self.ensure_lan_credentials()
         names = ("socks_port", "http_port") + (("lan_socks_port", "lan_http_port") if s.get("allow_lan") else ())
         for name in names:
@@ -1452,7 +1437,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log(f"Сервер «{server.name}» просит новую маскировку (fm или перебор портов), а ядро Xray старое — "
                      "пока без неё. Обнови ядро на странице «Обновления».")
         engines = self._tun_engines(server) if s.get("tun_enabled") and self.tun_supported else []
-        if s.get("tun_enabled") and self.tun_supported and not engines and server is not self.FILTER:
+        if s.get("tun_enabled") and self.tun_supported and not engines:
             why = "; ".join(f"{tun.ENGINE_NAMES[e]}: {self._tun_skipped(e)}" for e in tun.ENGINES if self._tun_skipped(e))
             self.tun_error = why
             self.problem("tun", "Режим TUN сейчас не держится — работаю через системный прокси", why,
@@ -1506,7 +1491,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if tun_cfg and tun_cfg["ipv6"]:
             variants.append(dict(tun_cfg, ipv6=False))  # если IPv6 в системе выключен, адаптер с ним не запустится
         last_exc: Exception | None = None
-        ads = self._ads_mode()
         skip = self._bridge_for(server, exe)
         for variant in variants:
             for geo, geo_ru_ip in attempts:
@@ -1516,10 +1500,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     cfg = xray.build_run_config(server, s_cfg, self.ports, self.paths.access_log, geo, geo_ru_ip,
                                                 dpi=self._dpi_route(), tun=variant, mask=self._use_mask(server),
                                                 core_version=self._version_for(exe),
-                                                multi=[] if server is self.FILTER else
-                                                [m for m in self._multi_routes(server, exe) if m["server"].key not in skip],
+                                                multi=[m for m in self._multi_routes(server, exe) if m["server"].key not in skip],
                                                 routes=[r for r in self._route_plan(server, exe)
-                                                        if not (r.get("server") and r["server"].key in skip)], ads=ads,
+                                                        if not (r.get("server") and r["server"].key in skip)],
                                                 failover=[f for f in self._failover_for(server, exe)
                                                           if f["server"].key not in skip])
                     try:
@@ -1533,16 +1516,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     except XrayError as exc:
                         last_exc = exc
                         low = str(exc).lower()
-                        if ads == "dat" and "adblock" in low:
-                            # файл списков рекламы не подошёл ядру — работаем с запасным списком и пересоберём позже
-                            self.log(f"Списки рекламы не подошли ядру ({exc}). Пока работает запасной список.")
-                            try:
-                                os.remove(self._ads_dat)
-                            except OSError:
-                                pass
-                            self.settings["ads_updated_at"] = 0
-                            ads = "geo"
-                            continue
                         if not self._apps_off and "process" in low and s.get("app_routes"):
                             # ядро не знает правил по процессам — запускаемся без маршрутов приложений
                             self._apps_off = True
@@ -1587,7 +1560,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _bridge_for(self, server: Server, exe: str) -> set[str]:
         """Мост sing-box для серверов TUIC/AnyTLS этого подключения (основной, мультисервер, свои маршруты, запасной).
         Возвращает ключи серверов, которых в мосте нет: если мост не включился, они просто не используются."""
-        extra = [] if server is self.FILTER else [m["server"] for m in self._multi_routes(server, exe)]
+        extra = [m["server"] for m in self._multi_routes(server, exe)]
         extra += [r["server"] for r in self._route_plan(server, exe) if r.get("server")]
         extra += [f["server"] for f in self._failover_for(server, exe)]
         try:
@@ -1638,7 +1611,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _failover_for(self, server: Server, exe: str) -> list[dict]:
         """Запасной сервер внутри ядра: если основной перестал отвечать, новые соединения сразу идут через него,
         без переподключения. Лучший рабочий сервер, кроме основного (по возможности — на другом адресе)."""
-        if server is self.FILTER or self._failover_off or not self.settings.get("failover", True):
+        if self._failover_off or not self.settings.get("failover", True):
             return []
         main_host = (server.endpoint or "").rsplit(":", 1)[0]
         cands = [x for x in tester.ranked(self.pool(), key=self._rank_key())
@@ -1696,22 +1669,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log(f"Проверка соединения: {exc}")
 
     def reconnect(self, urgent: bool = False) -> None:
-        """Применить новые настройки: перезапустить VPN или «рекламу без VPN» — что сейчас работает.
+        """Применить новые настройки: перезапустить VPN, если он работает.
         Автоматика (не человек) с не срочным изменением, пока идут данные, ждёт тишины — см. dispatcher.py."""
         if self.connected and self.current and not urgent and not self.may_apply():
             self.defer_reconnect(getattr(self._lane, "task", "") or "новые настройки")
             return
         if self.connected and self.current:
             self.connect(self.current)
-        elif self._filter_wanted():
-            self.start_filter()
-        elif self.filter_on:
-            self.stop_filter()
 
     @property
     def core_running(self) -> bool:
-        """Ядро работает: VPN, блокировка рекламы без VPN или kill switch."""
-        return self.connected or self.filter_on or self.kill_on
+        """Ядро работает: VPN или kill switch."""
+        return self.connected or self.kill_on
 
     def kill_switch_active(self) -> bool:
         """Включён ли kill switch сейчас: сам по себе или потому что это чужая сеть (профиль сети)."""
@@ -1730,7 +1699,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self.log(f"Kill switch: ядро не запустилось ({exc}). Браузеры всё равно не пойдут мимо VPN.")
             self.connected = False
             self._vpn_wanted = False
-            self.filter_on = False
             self.kill_on = True
             self.current = server
         self._kill_at = time.time()
@@ -1770,9 +1738,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self._take_down()
                 raise
 
-    def disconnect(self, quiet: bool = False, keep_filter: bool = True) -> None:
-        """Отключить VPN. keep_filter — если включена «Блокировка рекламы без VPN», ядро сразу
-        запускается снова без сервера (False — при обновлении ядра, смене портов и выходе)."""
+    def disconnect(self, quiet: bool = False) -> None:
+        """Отключить VPN."""
         was = self.connected
         self._vpn_wanted = False
         if was and not quiet:
@@ -1781,19 +1748,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._take_down()
         if was and not quiet:
             self.log("Отключено.")
-        if keep_filter and not self._closing and self._filter_wanted():
-            try:
-                self.start_filter()
-            except Exception as exc:
-                self._filter_fail_at = time.time()
-                self.log(f"Блокировка рекламы без VPN не включилась: {exc}")
         if not self._closing:
             self.notify("status")
             self.notify("live")
 
     def _take_down(self) -> None:
         with self._conn_lock:
-            self.filter_on = False
             self.kill_on = False
             self.resolve("kill_switch")
             self.tun_proc.stop()
@@ -2341,31 +2301,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         entry = routing.site_entry(host)
         res: dict = {}
         action, verdict, server_name = "", "", ""
-        # закрыт блокировщиком рекламы? Тогда дело не в VPN
-        ads = {}
-        try:
-            ads = self.ads_lookup(host) if self.settings.get("block_ads") else {}
-        except RuntimeError:
-            ads = {}
-        ads_lists = [self._ads_list_name(x["id"]) for x in ads.get("lists") or []] if ads.get("blocked") else []
-        if ads.get("blocked") and not ads.get("custom") and ads_lists and not adblock.only_threats([x["id"] for x in ads["lists"]]):
-            self.ads_allow(host)
-            self.build_adblock()
-            self.apply_ads()
-            action = "ads"
-            verdict = f"Сайт был закрыт блокировщиком рекламы (список {', '.join(f'«{n}»' for n in ads_lists)}) — разрешил его."
         paths: dict = {"direct": self._direct_http()}
         if self.connected:
             paths.update(vpn=self.ports["health"], current=self.ports["http"])
         for column, port in paths.items():
             self.check_stop()
             res[column] = services.check_url(url, port, region_sensitive=True)
-        if action:
-            pass
-        elif ads_lists:
-            verdict = (f"Сайт в списке опасных сайтов ({', '.join(ads_lists)}). Если уверен в нём — нажми «Разрешить» "
-                       f"в разделе «Реклама».")
-        elif not self.connected:
+        if not self.connected:
             verdict = ("Сайт открывается без VPN." if good(res["direct"]) else
                        "Без VPN сайт не открывается. Подключись — программа проверит его через VPN и сама настроит.")
         elif good(res["current"]):
@@ -2464,9 +2406,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self.progress(f"Чиню сайт {site}: {h}")
                 item = {"host": h, "route": route, "state": "", "detail": "", "fix": ""}
                 out.append(item)
-                if route in ("block", adblock.OUTBOUND):
-                    item.update(state="blocked", detail="закрыт блокировщиком рекламы" if route == adblock.OUTBOUND
-                                else "закрыт своим правилом «Блокировать»")
+                if route == "block":
+                    item.update(state="blocked", detail="закрыт своим правилом «Блокировать»")
                     continue
                 if routing.is_ip_entry(h):
                     item.update(state="skip")
@@ -2817,7 +2758,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             own = self.settings.get("app_routes") or {}
             items += [(f"app:{n}", spec, n) for n, spec in sorted(own.items())]
             # Discord целиком через VPN (с голосом — UDP видно только в режиме TUN), если ты не задал ему свой маршрут
-            if main is not self.FILTER and self.settings.get("discord_via_vpn", True) and self.settings.get("tun_enabled") \
+            if self.settings.get("discord_via_vpn", True) and self.settings.get("tun_enabled") \
                     and not any(n.lower().startswith("discord") for n in own):
                 items.append(("app:Discord", {"via": "proxy"}, "Discord"))
         for key, spec, app in items:
@@ -3141,239 +3082,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.notify("settings")
         return self._proxy_public(p)
 
-    # ---------- блокировка рекламы (с VPN и без него) ----------
-
-    # «сервер» для режима без VPN: всё, что не реклама, идёт напрямую
-    FILTER = Server(name="Без VPN", protocol="direct", outbound={"protocol": "freedom", "settings": {}})
     # kill switch: VPN сломался — всё, что должно идти через VPN, никуда не идёт (а не напрямую), пока он не заработает
     KILL = Server(name="Защита: VPN не работает", protocol="blackhole", outbound={"protocol": "blackhole", "settings": {}})
-    ADS_LEVELS = tuple(adblock.LEVELS)
 
-    @property
-    def _ads_dat(self) -> str:
-        return os.path.join(self.paths.bin_dir, adblock.DAT)
-
-    @property
-    def _ads_cache(self) -> str:
-        return os.path.join(self.paths.data_dir, "adblock")
-
-    def _ads_paused(self) -> bool:
-        return float(self.settings.get("ads_pause_until") or 0) > time.time()
-
-    def _ads_mode(self) -> str:
-        """Как блокировать рекламу сейчас: dat — свои списки, geo — запасной список runetfreedom, "" — никак."""
-        if not self.settings.get("block_ads") or self._ads_paused():
-            return ""
-        return "dat" if os.path.isfile(self._ads_dat) else "geo"
-
-    def _filter_wanted(self) -> bool:
-        s = self.settings
-        return bool(s.get("block_ads") and s.get("ads_without_vpn", True) and not self._ads_paused()
-                    and self.paths.xray_exists() and not self._closing
-                    and not self.awg_active)  # пока работает AmneziaWG, ядро Xray не запускается совсем
-
-    def start_filter(self) -> None:
-        """Блокировка рекламы без VPN: ядро работает без сервера — реклама не загружается, остальное
-        идёт напрямую (IP не меняется). Если фильтр уже работает — перезапуск с новыми настройками."""
-        with self._conn_lock:
-            if self.connected or self._closing:
-                return
-            was = self.filter_on
-            self.progress("Включаю блокировку рекламы")
-            try:
-                self._bring_up(self.FILTER, self.paths.xray)
-            except Exception:
-                self.filter_on = False
-                self._filter_fail_at = time.time()
-                raise
-            self.filter_on = True
-            self._filter_fail_at = 0.0
-        if not was:
-            self.log("Блокировка рекламы работает без VPN: реклама не загружается, остальное идёт напрямую.")
-        self.notify("status")
-
-    def stop_filter(self, quiet: bool = False) -> None:
-        if not self.filter_on:
-            return
-        self._take_down()
-        if not quiet:
-            self.log("Блокировка рекламы без VPN выключена.")
-        self.notify("status")
-
-    def apply_ads(self) -> None:
-        """Применить настройки рекламы: перезапустить VPN или фильтр, включить или выключить фильтр."""
-        if self.connected:
-            self.reconnect()
-        elif self._filter_wanted():
-            self.start_filter()
-        elif self.filter_on:
-            self.stop_filter()
-        if self.dnsf or any(self._dns_wanted()) or os.path.isfile(self._dns_state_path):
-            self.dns_apply()  # тот же список — и для блокировки через DNS (или вернуть DNS компьютера как было)
-
-    def _ads_ids(self) -> list[str]:
-        return adblock.list_ids(self.settings.get("ads_lists") or {})
-
-    def build_adblock(self) -> dict | None:
-        """Собрать adblock.dat из скачанных списков, своих сайтов и исключений (без сети)."""
-        s = self.settings
-        level = s.get("ads_level", adblock.DEFAULT_LEVEL)
-        if not any(os.path.isfile(os.path.join(self._ads_cache, adblock.cache_name(i, level))) for i in self._ads_ids()) \
-                and not adblock.parse_user(s.get("ads_custom", "")):
-            return None  # ничего не скачано — пусть работает запасной список
-        args = (self._ads_cache, self._ads_dat, level, s.get("ads_lists") or {}, s.get("ads_custom", ""),
-                s.get("ads_allow", ""))
-        try:
-            info = adblock.build(*args)
-        except PermissionError:
-            # Windows не даёт заменить файл, пока его держит ядро: на секунду останавливаем и запускаем снова.
-            # Под _conn_lock: подключение или отключение человеком дождётся конца и не перепутается с этим
-            with self._conn_lock:
-                server = self.current if self.connected else None
-                was_filter = self.filter_on
-                self._take_down()
-                try:
-                    info = adblock.build(*args)
-                finally:
-                    if server:
-                        self.connect(server)
-                    elif was_filter:
-                        self.start_filter()
-        s["ads_info"] = info
-        self.save()
-        return info
-
-    def update_adblock(self, apply: bool = True, only_missing: bool = False) -> dict:
-        """Скачать списки рекламы и собрать файл для ядра. only_missing — только недостающие (сменили силу)."""
-        s = self.settings
-        level = s.get("ads_level", adblock.DEFAULT_LEVEL)
-        proxy = self.ports.get("health") if self.connected else None
-        errors, got = [], 0
-        for list_id in self._ads_ids():
-            self.check_stop()
-            if only_missing and os.path.isfile(os.path.join(self._ads_cache, adblock.cache_name(list_id, level))):
-                continue
-            self.progress(f"Скачиваю списки рекламы: {self._ads_list_name(list_id)}")
-            try:
-                self._fetch_any(lambda p, lid=list_id: adblock.download(lid, self._ads_cache, level, p),
-                                f"Списки рекламы: {self._ads_list_name(list_id)}")
-                got += 1
-            except Cancelled:
-                raise
-            except Exception as exc:
-                errors.append(f"{self._ads_list_name(list_id)}: {netutil.human_error(exc)}")
-        if got:
-            s["ads_updated_at"] = time.time()
-        info = self.build_adblock()
-        if errors:
-            self.log("Не все списки рекламы скачались: " + "; ".join(errors))
-            if not info:
-                self.problem("adblock", "Списки рекламы не скачались", "; ".join(errors), where="Блокировка рекламы",
-                             fix="Пока работает запасной список. Программа попробует ещё раз позже.")
-        if info:
-            self.resolve("adblock")
-            self.log(f"Списки рекламы готовы: блокируется {info['total']} адресов.")
-        self.save()
-        if apply:
-            self.apply_ads()
-        self.notify("settings")
-        return info or {}
-
-    @staticmethod
-    def _ads_list_name(list_id: str) -> str:
-        return {"main": "реклама и трекеры", "popups": "всплывающие окна", "threats": "опасные сайты",
-                "ru": "российская реклама", "telemetry": "слежка Windows", "easylist": "EasyList",
-                "ubo": "uBlock filters", "ruadlist": "RU AdList", "easyprivacy": "EasyPrivacy",
-                "ubo_privacy": "uBlock Privacy", "pgl": "Peter Lowe", "ru_counters": "RU AdList: счётчики",
-                "urlhaus": "URLhaus", "ubo_badware": "uBlock Badware", "m_ads": "реклама как в «Монстре»",
-                "m_privacy": "трекеры и счётчики", "m_malware": "опасные сайты (URLhaus)"}.get(list_id, list_id)
-
-    def set_ads(self, **changes) -> tuple[bool, bool]:
-        """Настройки блокировки рекламы. Возвращает (нужно скачать списки, нужно пересобрать и применить)."""
-        s = self.settings
-        need_download = need_apply = False
-        if "enabled" in changes:
-            on = bool(changes["enabled"])
-            if on != bool(s.get("block_ads")):
-                s["block_ads"] = on
-                need_apply = True
-                need_download = on and not os.path.isfile(self._ads_dat)
-                self.log("Блокировка рекламы включена." if on else "Блокировка рекламы выключена.")
-        if "without_vpn" in changes and bool(changes["without_vpn"]) != bool(s.get("ads_without_vpn", True)):
-            s["ads_without_vpn"] = bool(changes["without_vpn"])
-            need_apply = True
-        for key in ("dns_system", "dns_home"):
-            if key in changes and bool(changes[key]) != bool(s.get(f"ads_{key}")):
-                s[f"ads_{key}"] = bool(changes[key])
-                need_apply = True
-                self.log({"dns_system": "Реклама во всех программах (через DNS): ", "dns_home": "Реклама для всего дома: "}[key]
-                         + ("включено." if changes[key] else "выключено."))
-        if "level" in changes:
-            level = str(changes["level"])
-            if level not in adblock.LEVELS:
-                raise RuntimeError("Неизвестная сила блокировки.")
-            if level != s.get("ads_level"):
-                s["ads_level"] = level
-                need_download = need_apply = True
-        if "lists" in changes and isinstance(changes["lists"], dict):
-            lists = dict(s.get("ads_lists") or {})
-            for k, v in changes["lists"].items():
-                if k in adblock.TOGGLES and bool(v) != adblock.list_on(lists, k):
-                    lists[k] = bool(v)
-                    need_apply = True
-                    need_download = need_download or bool(v)
-            s["ads_lists"] = lists
-        for key in ("custom", "allow"):
-            if key in changes:
-                text = str(changes[key] or "")[:200000]
-                if text != s.get(f"ads_{key}", ""):
-                    s[f"ads_{key}"] = text
-                    need_apply = True
-        self.save()
-        self.notify("settings")
-        return need_download, need_apply
-
-    def ads_allow(self, host: str) -> str:
-        """«Разрешить» из журнала блокировок: адрес попадает в исключения."""
-        entry = (adblock.parse_user(host) or {""}).pop()
-        if not entry:
-            raise RuntimeError("Не похоже на адрес сайта.")
-        lines = [ln for ln in (self.settings.get("ads_allow") or "").splitlines() if ln.strip()]
-        if entry not in adblock.parse_user("\n".join(lines)):
-            lines.append(entry)
-        self.settings["ads_allow"] = "\n".join(lines)
-        self.ads_stats["recent"] = collections.deque((x for x in self.ads_stats["recent"] if x["host"] != entry
-                                                      and not x["host"].endswith("." + entry)), maxlen=100)
-        self.ads_stats["top"].pop(entry, None)
-        self.save()
-        self.log(f"Реклама: {entry} — в исключениях, больше не блокируется.")
-        self.notify("settings")
-        return entry
-
-    def ads_lookup(self, host: str) -> dict:
-        """«Проверить сайт»: почему он блокируется (какой список, свои сайты, свой список «Блокировать»)."""
-        s = self.settings
-        text = (host or "").strip()
-        if "://" in text:
-            text = urlsplit(text).hostname or ""
-        try:
-            r = adblock.lookup(self._ads_cache, s.get("ads_level", adblock.DEFAULT_LEVEL), s.get("ads_lists") or {},
-                               s.get("ads_custom", ""), s.get("ads_allow", ""), text.split("/", 1)[0])
-        except ValueError as exc:
-            raise RuntimeError(str(exc)) from exc
-        r.update(user_rule=routing.user_rule(r["host"], s), enabled=bool(s.get("block_ads")), mode=self._ads_mode())
-        return r
-
-    def ads_pause(self, minutes: int) -> None:
-        """Пауза блокировки рекламы (0 — снять паузу)."""
-        minutes = max(0, min(int(minutes), 24 * 60))
-        self.settings["ads_pause_until"] = time.time() + minutes * 60 if minutes else 0
-        self._ads_paused_state = bool(minutes)
-        self.save()
-        if self.dnsf:
-            self.dnsf.set_domains(self._dns_domains())  # на паузе фильтр через DNS тоже пропускает всё
-        self.log(f"Блокировка рекламы на паузе {minutes} мин." if minutes else "Блокировка рекламы снова работает.")
-        self.notify("settings")
+    # «Автоматика»: выключатели, которые не требуют переподключения
+    AUTO_FLAGS = ("auto_routes", "auto_stall", "auto_ask_direct", "cert_watch", "failover", "sub_alerts", "hotkey_enabled", "kill_switch",
+                  "net_profiles", "app_update", "smart_notices", "fp_auto", "data_watch", "net_memory",
+                  "awg_auto_engine")
 
     def _routing_migrate(self) -> None:
         """Раньше по умолчанию был «Умный» режим: через VPN только заблокированное. Из-за него сайт открывался,
@@ -3390,115 +3105,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                      "(видео, картинки). Вернуть экономный режим можно на главной.")
         self.save()
 
-    def _ads_migrate(self) -> None:
-        """Один раз после обновления программы: «Обычная» сила вместо «Сильной» и встроенная защита сайтов."""
-        s = self.settings
-        if s.get("ads_rev", 0) >= 2:
-            return
-        s["ads_rev"] = 2
-        if s.get("ads_level") == "pro":
-            s["ads_level"] = "normal"
-            self.log("Блокировка рекламы: сила «Обычная» — она реже закрывает нужные сайты. "
-                     "«Сильную» можно включить в разделе «Реклама».")
-        if s.get("block_ads"):
-            s["ads_updated_at"] = 0  # скачать список новой силы при первой возможности
+    def _ads_removed(self) -> None:
+        """1.31: блокировки рекламы больше нет — убрать её файлы от прошлых версий (настройки рекламы
+        просто не читаются: их нет в settings.DEFAULTS)."""
+        for path in (os.path.join(self.paths.bin_dir, "adblock.dat"), os.path.join(self.paths.data_dir, "adblock")):
             try:
-                self.build_adblock()  # защита сайтов работает сразу, ещё до скачивания
-            except Exception as exc:
-                self.log(f"Списки рекламы пересоберутся позже: {exc}")
-        self.save()
-
-    ADS_ASK_WINDOW = 90  # за сколько секунд считать повторные заходы на закрытый сайт
-    # «Автоматика»: выключатели, которые не требуют переподключения
-    AUTO_FLAGS = ("auto_routes", "auto_stall", "auto_ask_direct", "ads_ask_sites", "cert_watch", "failover", "sub_alerts", "hotkey_enabled", "kill_switch",
-                  "net_profiles", "app_update", "smart_notices", "fp_auto", "data_watch", "net_memory",
-                  "awg_auto_engine")
-
-    def _ads_site_hit(self, host: str) -> None:
-        """Заблокирован адрес самого сайта (не его рекламного поддомена) и к нему стучатся снова —
-        похоже, человек открывает этот сайт. Спросим, не разрешить ли его."""
-        site = adblock.site_name(host)
-        if not self.settings.get("ads_ask_sites", True):
-            return
-        if not site or adblock.looks_like_ads(host) or site in self._ads_site_asked \
-                or site in (self.settings.get("ads_site_ignore") or []) or self._ads_mode() != "dat":
-            return
-        now = time.time()
-        hits = [t for t in self._ads_site_hits.get(site, []) if now - t < self.ADS_ASK_WINDOW] + [now]
-        self._ads_site_hits[site] = hits
-        if len(self._ads_site_hits) > 500:
-            self._ads_site_hits = {k: v for k, v in self._ads_site_hits.items() if now - v[-1] < self.ADS_ASK_WINDOW}
-        if len(hits) < 2:
-            return
-        if sum(1 for t in self._ads_ask_times if now - t < 600) >= 3:
-            return  # не больше трёх вопросов за 10 минут
-        self._ads_site_asked.add(site)
-        self._ads_ask_times.append(now)
-        threading.Thread(target=self._ads_site_suspect, args=(site, host), daemon=True).start()
-
-    def _ads_site_suspect(self, site: str, host: str) -> None:
-        try:
-            r = self.ads_lookup(host)
-        except Exception:
-            return
-        if not r.get("blocked") or r.get("custom"):
-            return  # не из списков (или человек сам добавил его в «Блокировать»)
-        ids = [x["id"] for x in r["lists"]]
-        names = [self._ads_list_name(i) for i in ids]
-        threat = adblock.only_threats(ids)
-        item = {"site": site, "host": host, "lists": names, "threat": threat, "at": time.time()}
-        self.ads_suspects.appendleft(item)
-        where = ", ".join(f"«{n}»" for n in names)
-        self.log(f"Реклама: похоже, закрыт сам сайт {site} (список {where}). Разрешить можно в разделе «Реклама».")
-        self.notify("ads_site", item=dict(item, lists=[i18n.tr(n) for n in names]))
-        lang_en = self.settings.get("lang") == "en"
-        self.tray_queue.append((
-            "Site blocked by ad blocker" if lang_en else "Сайт закрыт блокировщиком",
-            (f"{site} is on the list {', '.join(i18n.tr(n) for n in names)}. Open the app to allow it."
-             if lang_en else f"{site} в списке {where}. Открой программу, чтобы разрешить.")))
-
-    def ads_site_answer(self, site: str, allow: bool) -> str:
-        """Ответ на «сайт закрыт блокировщиком»: разрешить или больше не спрашивать."""
-        site = adblock.site_name(site) or site
-        self.ads_suspects = collections.deque((x for x in self.ads_suspects if x["site"] != site), maxlen=20)
-        if allow:
-            return self.ads_allow(site)
-        ignore = [x for x in (self.settings.get("ads_site_ignore") or []) if x != site][-300:]
-        self.settings["ads_site_ignore"] = ignore + [site]
-        self.save()
-        self.log(f"Реклама: {site} остаётся закрытым, больше не спрашиваю.")
-        self.notify("settings")
-        return site
-
-    def _count_ad(self, host: str) -> None:
-        st = self.ads_stats
-        day = time.strftime("%Y-%m-%d")
-        if st["day"] != day:
-            st.update(day=day, today=0, top={})
-        st["today"] += 1
-        st["top"][host] = st["top"].get(host, 0) + 1
-        if len(st["top"]) > 3000:
-            st["top"] = dict(sorted(st["top"].items(), key=lambda kv: -kv[1])[:1000])
-        st["recent"].appendleft({"host": host, "time": time.strftime("%H:%M:%S")})
-
-    def ads_state(self) -> dict:
-        s = self.settings
-        info = s.get("ads_info") or {}
-        paused = float(s.get("ads_pause_until") or 0)
-        st = self.ads_stats
-        return {"enabled": bool(s.get("block_ads")), "without_vpn": bool(s.get("ads_without_vpn", True)),
-                "level": s.get("ads_level", adblock.DEFAULT_LEVEL), "levels": list(adblock.LEVELS),
-                "lists": {k: adblock.list_on(s.get("ads_lists") or {}, k) for k in adblock.TOGGLES},
-                "check": self.ads_check_last, "dns": self.dns_state(),
-                "counts": info.get("lists", {}), "total": info.get("total", 0),
-                "ready": os.path.isfile(self._ads_dat), "mode": self._ads_mode(),
-                "updated_at": s.get("ads_updated_at", 0), "update_hours": s.get("ads_update_hours", 24),
-                "paused_until": paused if paused > time.time() else 0, "filter_on": self.filter_on,
-                "custom": s.get("ads_custom", ""), "allow": s.get("ads_allow", ""),
-                "today": st["today"] if st["day"] == time.strftime("%Y-%m-%d") else 0,
-                "top": sorted(st["top"].items(), key=lambda kv: -kv[1])[:12],
-                "recent": list(st["recent"])[:40],
-                "suspects": [dict(x, lists=[i18n.tr(n) for n in x["lists"]]) for x in self.ads_suspects]}
+                if os.path.isdir(path):
+                    import shutil
+                    shutil.rmtree(path, ignore_errors=True)
+                elif os.path.isfile(path):
+                    os.remove(path)
+            except OSError:
+                pass
 
     # ---------- обновления ----------
 
@@ -3512,17 +3130,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             with self._conn_lock:
                 if self.connected and self.current:
                     server = self.current
-                    self.disconnect(quiet=True, keep_filter=False)
+                    self.disconnect(quiet=True)
                     try:
                         xray.install_pending_xray(self.paths)
                     finally:
                         self.connect(server)
-                elif self.filter_on:
-                    self.stop_filter(quiet=True)
-                    try:
-                        xray.install_pending_xray(self.paths)
-                    finally:
-                        self.start_filter()
                 else:  # пока качали, VPN выключили — просто ставим
                     xray.install_pending_xray(self.paths)
         else:
@@ -3543,12 +3155,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except PermissionError:
             with self._conn_lock:  # см. update_xray: замена файлов, которые держит ядро, — по очереди с подключением
                 server = self.current if self.connected else None
-                self.disconnect(quiet=True, keep_filter=False)
+                self.disconnect(quiet=True)
                 xray.download_geo(self.paths)
                 if server:
                     self.connect(server)
-                elif self._filter_wanted():
-                    self.start_filter()
         self.settings["last_geo_check"] = time.time()
         self.save()
         self.resolve("geo_old")
@@ -4993,15 +4603,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self._tun_failed(engine, "движок остановился: " + note.splitlines()[-1][:200])
                 if self.current and not self.is_busy():
                     self.run_task("Переподключение", self._tun_reconnect, self.current)
-        elif self.filter_on:
-            if tick % (self.LOG_TAIL_UI if ui else self.LOG_TAIL_BG) == 0:
-                self._tail_access_log()
-            if tick % 30 == 0:
-                self._check_system_proxy()
-            if not self.proc.alive() and not self.is_busy():
-                self.filter_on = False
-                self.log("Ядро Xray неожиданно остановилось — снова включаю блокировку рекламы.")
-                self.notify("status")
         if self.awg_active and tick % 5 == 2:
             self.awg_watch()
         if self.awg_active and tick % self.WARP_HEALTH_EVERY == 33:
@@ -5011,7 +4612,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.collect_tick(tick)
         if tick == protect.SAFE_OK_AFTER:
             self.safe_start_ok()
-        self._ads_watch()
+        self._kill_watch()
         self._warp_revive_tick()
         self._vpn_timer()
         if self._net_due(tick):
@@ -5073,33 +4674,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         every = self.NET_POLL_EVERY if netwatch.active() else 15
         return tick % every == 3
 
-    def _ads_watch(self) -> None:
-        """Реклама без VPN должна работать, когда VPN выключен; пауза заканчивается сама."""
-        paused = self._ads_paused()
-        if self._ads_paused_state is None:
-            self._ads_paused_state = paused
-        elif paused != self._ads_paused_state and not self.is_busy():
-            self._ads_paused_state = paused
-            if not paused:
-                self.log("Пауза закончилась — блокировка рекламы снова работает.")
-            self.run_task("Применяю блокировку рекламы", self.apply_ads)
-            return
+    def _kill_watch(self) -> None:
+        """Kill switch: каждые 20 секунд пробуем подключиться снова."""
         if self.kill_on and time.time() - self._kill_at > 20 and not self.conn_busy():
             self._kill_at = time.time()
             self.run_task("Переподключение", self._kill_retry, lane="conn")
-            return
-        if not self.connected and not self.filter_on and not self.kill_on and self._filter_wanted() and not self.is_busy() \
-                and time.time() - self._filter_fail_at > 120:
-            self.run_task("Включаю блокировку рекламы", self._filter_auto)
-
-    def _filter_auto(self) -> None:
-        try:
-            self.start_filter()
-        except Cancelled:
-            raise
-        except Exception as exc:
-            self._filter_fail_at = time.time()
-            self.log(f"Блокировка рекламы без VPN не включилась: {exc}")
 
     def _check_system_proxy(self) -> None:
         """Другая программа могла забрать системный прокси — тогда браузеры пойдут мимо программы."""
@@ -5160,7 +4739,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if not prev:
             return
         dt = max(now - prev[0], 0.1)
-        not_vpn = ("direct", "block", "adblock", "api", "dns-out", "byedpi")
+        not_vpn = ("direct", "block", "api", "dns-out", "byedpi")
 
         def delta(tags, way):
             return sum(max(stats.get(t, {}).get(way, 0) - prev[1].get(t, {}).get(way, 0), 0) for t in tags)
@@ -5647,10 +5226,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if self._due("geo_update_hours", geo_last):
             self.run_task("Автообновление списков сайтов", self.update_geo, False)
             return
-        if s.get("block_ads") and self._due("ads_update_hours", s.get("ads_updated_at")):
-            # без VPN фильтр перезапускается за секунду; с VPN новые списки начнут работать при переподключении
-            self.run_task("Автообновление списков рекламы", self.update_adblock, self.filter_on and not self.connected)
-            return
         if s.get("app_update", True) and update.configured() and self._due("app_update_hours", s.get("app_update_checked")):
             self.run_task("Автообновление программы", self._app_update_auto)
             return
@@ -5732,9 +5307,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             entry["count"] += 1
             entry["route"] = item["outbound"]
             self._host_log.append((time.time(), host, item["outbound"]))
-            if item["outbound"] == adblock.OUTBOUND:
-                self._count_ad(host)
-                self._ads_site_hit(host)
             entry["last"] = item["time"]
             changed = True
         if len(self.connections) > 2000:
@@ -5771,7 +5343,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Что именно сейчас выполняется — чтобы интерфейс показал «Остановить» на нужной кнопке."""
         t = self.busy_text
         for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
-                           ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("списки рекламы", "ads"), ("блокировку рекламы", "ads"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
+                           ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
                            ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"),
                            ("Ставлю", "vps"), ("Создаю ключи", "vps"), ("Записываю настройки сервера", "vps"),
                            ("Включаю ускорение", "vps"), ("Запускаю Xray на сервере", "vps"),
@@ -5874,7 +5446,6 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         return {
             "version": APP_VERSION,
             "connected": self.connected,
-            "filter_on": self.filter_on,
             "kill_on": self.kill_on,
             "vpn_until": self.vpn_until,
             "traffic_totals": self.traffic_totals(),
@@ -5888,9 +5459,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "errors_count": len(self.errors.entries),
             "net": {"kind": self.net_profile.get("kind", ""), "ssid": self.net_profile.get("ssid", ""),
                     "open": bool(self.net_profile.get("open")), "profile": self.net_profile.get("profile", ""),
-                    "enabled": bool(s.get("net_profiles", True)),
+                    "enabled": bool(s.get("net_profiles", True)), "kill": bool(self.net_profile.get("kill")),
                     "trusted": list(s.get("net_trusted") or []), "untrusted": list(s.get("net_untrusted") or [])},
-            "ads": self.ads_state(),
             "current": self.server_info(self.current, best_key, game_key) if self.current and self.connected else None,
             "busy": i18n.tr(self.busy_text) if self.bg_busy() else "",
             "busy_kind": self._busy_kind() if self.bg_busy() else "",
@@ -5913,7 +5483,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                                                "system_proxy", "autopilot", "allow_lan", "auto_connect_on_start",
                                                "auto_update_hours", "proxy_list", "direct_list", "block_list",
                                                "game_mode", "autostart", "geo_update_hours", "core_update_hours",
-                                               "dpi_update_hours", "leak_protection", "dns_encrypted", "block_ads",
+                                               "dpi_update_hours", "leak_protection", "dns_encrypted",
                                                "lan_socks_port", "lan_http_port", "lan_auth", "lan_user", "lan_pass",
                                                "mask_auto", "multi_enabled", "whitelist_auto", "background", "block_quic",
                                                "auto_scope", *self.AUTO_FLAGS)},

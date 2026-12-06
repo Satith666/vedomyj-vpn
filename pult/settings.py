@@ -46,12 +46,9 @@ DEFAULTS: dict = {
     "geo_update_hours": 24,
     "core_update_hours": 168,
     "dpi_update_hours": 24,
-    # режим TUN, защита от утечек, шифрование DNS, блокировка рекламы
+    # режим TUN, защита от утечек, шифрование DNS (блокировки рекламы с 1.31 нет — её настройки не читаются)
     "tun_enabled": False, "tun_engine": "auto", "tun_engine_auto": "", "leak_protection": True,
-    "dns_encrypted": False, "block_ads": False,
-    # блокировка рекламы: сила основного списка, дополнительные списки, свои сайты, исключения, работа без VPN
-    "ads_level": "normal", "ads_rev": 0, "ads_site_ignore": [], "ads_ask_sites": True, "ads_lists": {"popups": True, "threats": True, "ru": True, "telemetry": False}, "ads_custom": "", "ads_allow": "",
-    "ads_without_vpn": True, "ads_pause_until": 0, "ads_update_hours": 24, "ads_updated_at": 0, "ads_info": {},
+    "dns_encrypted": False,
     "mask_auto": True,
     "fp_auto": True,      # лестница: подбор отпечатка TLS (firefox, safari…), если сервер не отвечает
     "data_watch": True,   # сторож данных: «уходит, но не приходит» — проверить, идут ли данные
@@ -71,8 +68,6 @@ DEFAULTS: dict = {
     "exp_proto": False,       # эксперимент: свой протокол VEDOMYJ (шифрование VLESS + свой диалект) — кнопка у своего сервера и «Авто»
     "exp_xdns": False,        # эксперимент: DNS-туннель через свой домен (Xray XDNS) — кнопка у своего сервера и место в «Авто»
     "warp_fallback": True,    # «Авто»: серверы не работают — временно свой бесплатный WARP во встроенном ядре (warpauto.py)
-    "ads_dns_system": False,  # реклама «через DNS» во всех программах (DNS компьютера → наш фильтр)
-    "ads_dns_home": False,    # фильтр DNS и для домашней сети (телевизор, приставка, роутер)
     "auto_scope": "",        # «Автонастройка ▾»: id подписки, где искать лучший сервер ("" — во всех; «Авто» держится её)
     "wl_priority": False,    # галочка «Белые списки» на главном: сначала серверы для их обхода
     "wl_muted": "",          # галочку сняли, когда списки замечены сами: в этой сети (хеш) сама не включается

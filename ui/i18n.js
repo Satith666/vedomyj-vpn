@@ -113,7 +113,7 @@ const STRINGS = {
     st_connected: "Подключено", st_disconnected: "Отключено", st_connecting: "Подключаюсь…", st_switching: "Переключаюсь…",
     connect: "Подключить", disconnect: "Отключить",
     best_server: "Лучший:", press_check: "Проверь серверы, чтобы найти лучший", add_sub_hint: "Добавь подписку, чтобы появились серверы",
-    stat_ping: "Пинг", stat_speed: "Скорость", stat_exit: "Страна выхода", ms: "мс",
+    stat_ping: "Пинг", stat_speed: "Скорость", stat_down: "Загрузка", stat_up: "Отдача", stat_exit: "Страна выхода", ms: "мс",
     auto: "Автонастройка", check_all: "Проверить пинг всех серверов", measure: "Замерить скорость лучших",
     sel_route: "Маршрутизация", sel_conn: "Подключение",
     rt_smart_sub: "только заблокированное", rt_global_sub: "российское напрямую", rt_global_all: "весь трафик",
@@ -173,7 +173,11 @@ const STRINGS = {
     empty_more: "Это та же ссылка, что ты добавлял в Happ. Её можно взять у провайдера: в боте или личном кабинете. Подходят ссылки https://… и ссылки-приглашения вроде happ://add/…. Ссылки happ://crypt… не подходят: их может прочитать только Happ.",
     single_server_link: "У меня ссылка на отдельный сервер", link: "Ссылка",
     srv_menu: "Действия с сервером", sub_menu: "Действия с подпиской", toggle_sub: "Свернуть или развернуть", sub_fold: "Свернуть", sub_unfold: "Развернуть",
-    quick_btn: "Настройки", quick_title: "Настройки подключения: маршрутизация, подключение, движок, ускорение, белые списки и др.",
+    quick_btn: "Настройки",
+    kill_tile: "Защита при обрыве VPN", kill_tile_on: "VPN упал — зарубежное не пойдёт напрямую", kill_tile_active: "Сейчас работает: зарубежное закрыто, жду VPN",
+    kill_tile_net: "выкл (в чужом Wi-Fi включится сама)",
+    kill_tile_toast_on: "Защита включена: если VPN упадёт, зарубежные сайты и сервисы не пойдут напрямую и не увидят твой настоящий IP. Российские сайты продолжат работать. Для программ, которые не слушают системный прокси (игры, Discord), включи режим TUN.",
+    kill_tile_toast_off: "Защита при обрыве выключена: если VPN упадёт, программа отключится и всё пойдёт напрямую.", quick_title: "Переключатели: ускорение YouTube и Discord, белые списки, шифрование DNS, автопереход, мультисервер, защита при обрыве VPN",
     m_connect: "Подключить", m_reconnect: "Переподключить", m_ping: "Проверить пинг", m_copy_link: "Скопировать ссылку",
     m_remove_server: "Удалить сервер", m_update: "Обновить серверы", m_rename: "Переименовать",
     m_copy_sub: "Скопировать ссылку подписки", m_remove_sub: "Удалить подписку",
@@ -227,8 +231,6 @@ const STRINGS = {
     tun_on_admin: "Включаю режим TUN. Windows спросит разрешение администратора — нажми «Да».",
     tun_on_later: "Режим TUN включится при подключении. Windows спросит разрешение администратора — нажми «Да».",
     tun_off: "Режим TUN выключен — работает системный прокси.",
-    ads_need_lists: "нужны списки сайтов",
-    block_ads_on: "Реклама блокируется во всех браузерах и программах.", block_ads_off: "Блокировка рекламы выключена.",
     dns_encrypted_on: "DNS-запросы шифруются.", dns_encrypted_off: "Шифрование DNS выключено.",
     multi_enabled_on: "Мультисервер включён: каждый сервис — через лучший для него сервер.", multi_enabled_off: "Мультисервер выключен: всё через один сервер.",
     pult_features: "Функции", accel_short: "Ускорение", auto_scope_dd: "Где искать лучший сервер",
@@ -392,7 +394,7 @@ const STRINGS = {
     program: "Программа", program_text: "Закрытие окна отключает VPN и завершает программу.",
     open_folder: "Открыть папку", quit: "Выйти", quit_q: "Выйти из программы?", quit_text: "VPN отключится, системный прокси вернётся как был.",
     closed_title: "Программа закрыта", closed_text: "Это окно можно закрыть.", settings_saved: "Настройки сохранены.",
-    selfcheck: "Проверка программы", selfcheck_short: "Проверит ядро, списки, порты, подписки, серверы, сервисы, блокировку рекламы и свои прокси на этом компьютере и соберёт файл-отчёт.",
+    selfcheck: "Проверка программы", selfcheck_short: "Проверит ядро, списки, порты, подписки, серверы, сервисы и свои прокси на этом компьютере и соберёт файл-отчёт.",
     selfcheck_run: "Запустить проверку", selfcheck_copy: "Скопировать отчёт", selfcheck_show: "Показать файл отчёта",
     selfcheck_send: "Отчёт без ссылок, ключей и адресов. Нажми «Показать файл отчёта» и перетащи файл в Telegram.",
     selfcheck_done: "Проверка завершена: ошибок {e}, предупреждений {w}.",
@@ -529,7 +531,7 @@ const STRINGS = {
     i_eng_awg_name: "AmneziaWG", i_eng_awg_desc: "Отдельный VPN: WireGuard с маскировкой.",
     i_eng_awg_what: "AmneziaWG — это WireGuard, который провайдер не узнаёт: перед подключением он шлёт мусорные пакеты и меняет заголовки. Программа включает его официальным движком AmneziaWG — сама скачивает и распаковывает его, отдельную программу ставить не нужно.",
     i_eng_awg_when: "Если у тебя есть конфиг AmneziaWG (из приложения Amnezia, от своего сервера или от провайдера VPN).",
-    i_eng_awg_note: "Через AmneziaWG идёт весь трафик компьютера: правила программы (российское напрямую, реклама, свои маршруты) в это время не действуют. Windows один раз спросит разрешение (туннель — это служба Windows).",
+    i_eng_awg_note: "Через AmneziaWG идёт весь трафик компьютера: правила программы (российское напрямую, свои маршруты) в это время не действуют. Windows один раз спросит разрешение (туннель — это служба Windows).",
     awg_all: "весь трафик", awg_all_tip: "Пока работает AmneziaWG, через него идёт весь трафик компьютера. Правила программы в это время не действуют.",
     awg_need_client: "Нет движка AmneziaWG: включи «Свой движок AmneziaWG» в настройках или скачай программу AmneziaWG.", awg_download: "Скачать клиент",
     awg_after_install: "Установи AmneziaWG и нажми большую кнопку — программа найдёт клиент сама.",
@@ -622,9 +624,7 @@ const STRINGS = {
     i_ask_direct_desc: "Если сайт не открывается ни через один сервер, программа спросит, не открывать ли его напрямую.",
     i_ask_direct_what: "Так бывает, когда сайт закрыт для адресов VPN или для страны всех серверов подписки. Сама программа такие сайты напрямую не пускает и не проверяет: провайдер не должен видеть, куда ты заходишь через VPN.",
     i_ask_direct_when: "В режиме «Всё через VPN», вместе с автоподбором. Не чаще трёх вопросов за 10 минут, про один сайт — один раз.",
-    i_ads_ask_name: "Вопрос «сайт закрыт блокировщиком»",
-    i_ads_ask_desc: "Если списки рекламы закрыли сам сайт, который ты открываешь, программа спросит, разрешить ли его.",
-    i_ads_ask_what: "Нужные сайты и так защищены встроенным списком. Вопрос появляется для остальных — не чаще трёх раз за 10 минут, и про один сайт — один раз.",
+    
     lock_title: "Введи пин-код", lock_hint: "Окно программы защищено пин-кодом. VPN при этом работает как обычно.",
     lock_open: "Открыть", lock_wait: "Слишком много попыток — подожди {n} с.",
     privacy_title: "Защита данных", pin_title: "Пин-код на окно программы",
@@ -688,7 +688,7 @@ const STRINGS = {
     i_safe_name: "Безопасный запуск", i_safe_desc: "Программа дважды подряд закрылась с ошибкой при запуске — следующий запуск без необязательной автоматики.",
     fuses_none: "Сейчас все способы пробуются.", fuses_clear: "Сбросить", fuses_cleared: "Предохранители сброшены",
     left_h: "ещё {n} ч", left_m: "ещё {n} мин", left_hm: "{h} ч {m} мин", dur_m: "{n} мин",
-    collect_desc: "Программа работает как обычно и складывает в отчёт всё, что пошло не так: ошибки программы и ядра, обрывы, ускорение, рекламу, смену сети. Адресов, ссылок и ключей в отчёте нет.",
+    collect_desc: "Программа работает как обычно и складывает в отчёт всё, что пошло не так: ошибки программы и ядра, обрывы, ускорение, смену сети. Адресов, ссылок и ключей в отчёте нет.",
     collect_for: "{h} ч", collect_running: "Идёт сбор: осталось {left}, записано событий: {n}.", collect_stop: "Остановить и сохранить отчёт",
     collect_last: "Последний отчёт: {f}", collect_open: "Показать файл", collect_copy: "Скопировать текст", collect_copied: "Отчёт скопирован",
     collect_started: "Сбор ошибок включён. Отчёт появится сам, когда время выйдет.", collect_on_short: "идёт сбор ошибок",
@@ -739,74 +739,37 @@ const STRINGS = {
     i_dns_what: "Чтобы открыть сайт, компьютер сначала узнаёт его адрес — как номер в телефонной книге. Обычно этот вопрос идёт открыто через провайдера. С шифрованием провайдер не сможет подсунуть неправильный адрес или заглушку.",
     i_dns_when: "Если сайты открываются с ошибкой или ведут на страницу-заглушку провайдера.",
     i_dns_note: "Первое открытие сайта может стать чуть медленнее. По умолчанию выключено.",
-    i_ads_name: "Без рекламы", i_ads_desc: "Убирает рекламу и слежку на всех сайтах сразу.",
-    i_ads_what: "Программа не пускает запросы к рекламным сетям, всплывающим окнам, счётчикам слежки и опасным сайтам — во всех браузерах и программах сразу, без расширений. Работает и без VPN.",
-    i_ads_when: "Если реклама мешает, всплывают окна при клике на видео или хочется, чтобы страницы грузились быстрее.",
-    i_ads_note: "Списки (HaGeZi и AdGuard) скачиваются сами и обновляются раз в сутки. Если сайт сломался — нажми «Разрешить» в журнале, добавь его в исключения или поставь паузу.",
-    nav_ads: "Блокировка рекламы", more_ads: "Реклама, всплывающие окна и слежка — с VPN и без",
-    ads_intro: "Блокирует рекламу, всплывающие окна, слежку и опасные сайты во всех браузерах и программах — вместе с VPN или без него.",
-    ads_chip: "Реклама блокируется без VPN", r_adblock: "реклама",
-    ads_paused_until: "пауза до {time}", ads_loading: "скачиваю списки…", ads_basic: "базовый список", ads_today_n: "сегодня: {n}",
-    ads_st_off: "Выключена", ads_st_vpn: "Работает вместе с VPN",
-    ads_st_novpn: "Работает без VPN: реклама не загружается, остальное идёт напрямую",
-    ads_st_starting: "Включается…", ads_st_waiting: "Заработает, когда включишь VPN",
-    ads_total: "В списках {n} адресов", ads_basic_long: "Пока работает базовый список — свои списки скачиваются",
-    ads_updated: "обновлены {when}", ads_never: "ещё не скачаны", ads_lists_upd: "Списки", ads_count: "({n} адресов)",
-    ads_site_ask: "Похоже, блокировщик закрыл сам сайт {h} (список «{list}»). Разрешить его?",
-    ads_site_ask_threat: "Сайт {h} закрыт как опасный (список «{list}»: мошенничество, вирусы). Разрешай, только если доверяешь ему.",
-    ads_site_allow: "Разрешить", ads_site_keep: "Не надо",
-    ads_site_allowed: "{h}: разрешён, блокировка рекламы перезапускается",
-    ads_site_kept: "{h}: остаётся закрытым, больше не спрошу",
-    ads_sus_title: "Похоже, закрыты нужные сайты",
-    ads_sus_hint: "К этим сайтам несколько раз пытались зайти, а списки рекламы их закрыли.",
-    ads_sus_list: "В списке «{list}»", ads_sus_threat: "В списке «{list}»: мошенничество или вирусы",
-    ads_lk_protected: "{h} есть в списке ({why}), но встроенная защита его не закрывает: это нужный сайт. Его рекламные поддомены блокируются как обычно.",
-    ads_level: "Сила блокировки", ads_lv_light: "Лёгкая", ads_lv_normal: "Обычная", ads_lv_pro: "Сильная", ads_lv_pro_plus: "Максимальная",
-    ads_lv_light_d: "Только явная реклама и трекеры — почти ничего не ломается.",
-    ads_lv_normal_d: "Советуем: реклама, трекеры и мошеннические сайты, а нужные сайты не ломаются.",
-    ads_lv_pro_d: "Больше рекламы и слежки. Иногда закрывает нужный сайт — тогда программа спросит, разрешить ли его.",
-    ads_lv_pro_plus_d: "Самая строгая. Иногда мешает отдельным сайтам — тогда добавь их в исключения.",
-    ads_l_popups: "Всплывающие окна", ads_l_popups_d: "Рекламные окна и вкладки, которые открываются при клике на плеер или кнопку.",
-    ads_l_threats: "Опасные сайты", ads_l_threats_d: "Мошенничество, фишинг, вирусы и скрытый майнинг.",
-    ads_l_ru: "Российская реклама", ads_l_ru_d: "Рекламные сети Рунета (по списку AdGuard Russian).",
-    ads_l_telemetry: "Слежка Windows и Office", ads_l_telemetry_d: "Телеметрия Microsoft: что делаешь на компьютере, не уходит в Microsoft. Обновления Windows работают.",
-    ads_novpn: "Работать без VPN",
-    ads_novpn_d: "Когда VPN выключен, реклама всё равно блокируется: программа работает без сервера, IP не меняется.",
-    ads_pause_hint: "Сайт сломался? Поставь паузу:", ads_pause_m: "{n} мин", ads_resume: "Снять паузу",
-    ads_journal: "Что заблокировано",
-    ads_journal_hint: "Последние заблокированные адреса. Если из-за блокировки что-то перестало работать, нажми «Разрешить».",
-    ads_journal_empty: "Пока ничего — открой какой-нибудь сайт.",
-    ads_journal_off: "Включи блокировку рекламы, и здесь появятся заблокированные адреса.",
-    ads_allow_btn: "Разрешить", ads_allowed: "{host} больше не блокируется",
-    ads_l_m_ads: "Реклама: EasyList, uBlock, RU AdList", ads_l_m_ads_d: "Те же списки, что в «Монстре»: рекламные сети со всего мира и российские.",
-    ads_l_m_privacy: "Трекеры и счётчики", ads_l_m_privacy_d: "EasyPrivacy, uBlock Privacy, Peter Lowe и счётчики RU AdList: слежка и статистика.",
-    ads_l_m_malware: "Опасные сайты: URLhaus и uBlock", ads_l_m_malware_d: "Вирусы, мошенничество и подделки сайтов — свежие списки, как в «Монстре».",
-    ads_monster_head: "Списки как в «Монстре»", ads_monster_head_d: "Из них берутся только правила на целый адрес — остальное делает само расширение.",
-    ads_dns_sys: "Во всех программах (через DNS)", ads_dns_sys_d: "Компьютер спрашивает адреса сайтов у программы: реклама закрыта и в играх, и в приложениях — без VPN и TUN. Windows один раз спросит права администратора; при выключении DNS вернётся как был.",
-    ads_dns_home: "Для всего дома", ads_dns_home_d: "Телевизор, приставка, телефоны гостей: укажи у них (или в роутере) DNS — адрес этого компьютера. Раздача Wi-Fi с компьютера — без рекламы сама.",
-    ads_dns_home_ip: "DNS для устройств: {ip}", ads_dns_copied: "Адрес скопирован",
-    ads_chk_title: "Почему реклама проходит?", ads_chk_hint: "Программа проверит списки, путь браузера и известные рекламные адреса.",
-    ads_chk_btn: "Проверить блокировку", ads_chk_ok: "Всё в порядке: блокировка работает.", ads_chk_sum: "Ошибок: {e}, предупреждений: {w}.",
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     fix_turn_on: "Включить", fix_download: "Скачать", fix_apply: "Применить", fix_where: "Где это",
     system_proxy_on: "Системный прокси включён", block_quic_on: "QUIC закрыт",
-    monster_card: "Реклама внутри страниц и в YouTube", monster_card_d: "Её убирает расширение «Монстр» в браузере — программа по адресам её не видит.",
-    monster_how: "Как установить", monster_title: "Расширение «Монстр»",
-    monster_text: "Программа закрывает рекламу по адресам. Реклама в YouTube, Twitch, VK Видео и блоки на страницах приходят с адреса самого сайта — их убирает расширение в браузере (Chrome, Edge, Яндекс Браузер).",
-    monster_s1: "Открой в браузере страницу расширений: chrome://extensions (в Edge — edge://extensions).", monster_copy: "Скопировать адрес",
-    monster_s2: "Включи «Режим разработчика» (переключатель справа вверху).",
-    monster_s3: "Нажми «Загрузить распакованное расширение» и выбери папку monster-adblock.", monster_show: "Показать папку",
-    monster_s4: "Закрепи значок «Монстра» и выключи другие блокировщики (uBlock, AdBlock) — они мешают друг другу.",
-    monster_missing: "«Монстра» нет рядом с программой. Если у тебя есть его архив — распакуй его в папку extras\\monster-adblock рядом с программой и нажми «Как установить» ещё раз.",
-    monster_copied: "Адрес скопирован — вставь его в адресную строку браузера",
-    ads_check: "Проверить сайт", ads_check_hint: "Впиши адрес — программа покажет, какой список его блокирует.", ads_check_btn: "Проверить",
-    ads_l_main: "Основной список", ads_lk_blocked: "{h} блокируется: {why}.", ads_lk_free: "{h} не блокируется списками рекламы.",
-    ads_lk_allowed: "{h} в исключениях — не блокируется.", ads_lk_own: "свои сайты",
-    ads_lk_rule: "Но он есть в твоём списке «Блокировать» (Свои правила).",
-    ads_lk_off: "Блокировка рекламы сейчас выключена.", ads_lk_geo: "Свои списки ещё не скачаны — работает запасной список, его не проверить.",
-    ads_custom: "Свои сайты для блокировки", ads_custom_hint: "По одному адресу в строке. Поддомены тоже блокируются.",
-    ads_allow: "Исключения", ads_allow_hint: "Эти сайты никогда не блокируются — например, банки и магазины.",
-    ads_limits: "Чего блокировка по адресам не умеет",
-    ads_limits_text: "Реклама в YouTube и VK Видео приходит с тех же адресов, что и само видео, — так её не убрать. От рекламы, всплывшей по клику, может остаться пустая вкладка. Полностью это убирает расширение uBlock Origin в браузере (на телефоне — Firefox с uBlock Origin).",
+    
+    
+    
+    
+    
+    
+    
+    
+    
     i_leak_name: "Защита от утечек", i_leak_desc: "В режиме TUN ни один запрос не уйдёт мимо программы.",
     i_leak_what: "В режиме TUN программа средствами Windows запрещает отправлять что-либо мимо виртуального адаптера: DNS-запросы, IPv6 и трафик через другие сетевые карты. Так провайдер не увидит, на какие сайты ты заходишь, даже если какая-то программа попробует пойти в обход. А если VPN-сервер перестанет отвечать, заблокированные сайты подождут рабочий сервер, а не пойдут через обычный интернет.",
     i_leak_when: "Почти всегда. Выключай, только если в режиме TUN перестали работать виртуальная машина, свой DNS-сервер или другой VPN.",
@@ -940,7 +903,7 @@ const STRINGS = {
     st_connected: "Connected", st_disconnected: "Disconnected", st_connecting: "Connecting…", st_switching: "Switching…",
     connect: "Connect", disconnect: "Disconnect",
     best_server: "Best:", press_check: "Check the servers to find the best one", add_sub_hint: "Add a subscription to see servers",
-    stat_ping: "Ping", stat_speed: "Speed", stat_exit: "Exit country", ms: "ms",
+    stat_ping: "Ping", stat_speed: "Speed", stat_down: "Download", stat_up: "Upload", stat_exit: "Exit country", ms: "ms",
     auto: "Auto setup", check_all: "Check ping of all servers", measure: "Measure speed of the best",
     sel_route: "Routing", sel_conn: "Connection",
     rt_smart_sub: "blocked sites only", rt_global_sub: "Russian sites direct", rt_global_all: "all traffic",
@@ -1000,7 +963,11 @@ const STRINGS = {
     empty_more: "It's the same link you added to Happ. Get it from your provider: in their bot or account page. https://… links and invite links like happ://add/… work. happ://crypt… links don't: only Happ can read them.",
     single_server_link: "I have a link to a single server", link: "Link",
     srv_menu: "Server actions", sub_menu: "Subscription actions", toggle_sub: "Collapse or expand", sub_fold: "Collapse", sub_unfold: "Expand",
-    quick_btn: "Settings", quick_title: "Connection settings: routing, connection, engine, acceleration, whitelists and more",
+    quick_btn: "Settings",
+    kill_tile: "Protection when VPN drops", kill_tile_on: "VPN drops — foreign sites won't go direct", kill_tile_active: "Active now: foreign traffic blocked, waiting for VPN",
+    kill_tile_net: "off (turns on by itself in someone else's Wi-Fi)",
+    kill_tile_toast_on: "Protection on: if the VPN drops, foreign sites and services won't go direct and won't see your real IP. Russian sites keep working. For apps that ignore the system proxy (games, Discord), turn on TUN mode.",
+    kill_tile_toast_off: "Protection off: if the VPN drops, the app disconnects and everything goes direct.", quick_title: "Switches: YouTube and Discord acceleration, whitelists, DNS encryption, auto switch, multi-server, protection when VPN drops",
     m_connect: "Connect", m_reconnect: "Reconnect", m_ping: "Check ping", m_copy_link: "Copy link",
     m_remove_server: "Remove server", m_update: "Update servers", m_rename: "Rename",
     m_copy_sub: "Copy subscription link", m_remove_sub: "Remove subscription",
@@ -1050,8 +1017,6 @@ const STRINGS = {
     tun_on_admin: "Turning on TUN mode. Windows will ask for admin permission — click “Yes”.",
     tun_on_later: "TUN mode turns on when you connect. Windows will ask for admin permission — click “Yes”.",
     tun_off: "TUN mode is off — the system proxy is working.",
-    ads_need_lists: "needs site lists",
-    block_ads_on: "Ads are blocked in all browsers and programs.", block_ads_off: "Ad blocking is off.",
     dns_encrypted_on: "DNS queries are encrypted.", dns_encrypted_off: "DNS encryption is off.",
     multi_enabled_on: "Multi-server is on: each service via the server that suits it best.", multi_enabled_off: "Multi-server is off: everything via one server.",
     pult_features: "Features", accel_short: "Acceleration", auto_scope_dd: "Where to look for the best server",
@@ -1209,7 +1174,7 @@ const STRINGS = {
     program: "Program", program_text: "Closing the window disconnects VPN and exits the program.",
     open_folder: "Open folder", quit: "Quit", quit_q: "Quit the program?", quit_text: "VPN will disconnect and the system proxy will be restored.",
     closed_title: "The program is closed", closed_text: "You can close this window.", settings_saved: "Settings saved.",
-    selfcheck: "Program check", selfcheck_short: "Checks the core, lists, ports, subscriptions, servers, services, ad blocking and own proxies on this computer and builds a report file.",
+    selfcheck: "Program check", selfcheck_short: "Checks the core, lists, ports, subscriptions, servers, services and own proxies on this computer and builds a report file.",
     selfcheck_run: "Run check", selfcheck_copy: "Copy report", selfcheck_show: "Show the report file",
     selfcheck_send: "The report has no links, keys or addresses. Click “Show the report file” and drag the file into Telegram.",
     selfcheck_done: "Check finished: {e} errors, {w} warnings.",
@@ -1340,7 +1305,7 @@ const STRINGS = {
     i_eng_awg_name: "AmneziaWG", i_eng_awg_desc: "A separate VPN: WireGuard with masking.",
     i_eng_awg_what: "AmneziaWG is WireGuard your provider cannot recognise: it sends junk packets before connecting and changes headers. The app turns it on with the official AmneziaWG engine — it downloads and unpacks it by itself, no separate app needed.",
     i_eng_awg_when: "If you have an AmneziaWG config (from the Amnezia app, your own server or a VPN provider).",
-    i_eng_awg_note: "All of the computer's traffic goes through AmneziaWG: the app's rules (Russian sites direct, ads, own routes) do not apply meanwhile. Windows asks for permission once (the tunnel is a Windows service).",
+    i_eng_awg_note: "All of the computer's traffic goes through AmneziaWG: the app's rules (Russian sites direct, own routes) do not apply meanwhile. Windows asks for permission once (the tunnel is a Windows service).",
     awg_all: "all traffic", awg_all_tip: "While AmneziaWG is on, all of the computer's traffic goes through it. The app's rules do not apply meanwhile.",
     awg_need_client: "No AmneziaWG engine: turn on «Built-in AmneziaWG engine» in settings or download the AmneziaWG app.", awg_download: "Download client",
     awg_after_install: "Install AmneziaWG and press the big button — the app will find the client itself.",
@@ -1431,9 +1396,7 @@ const STRINGS = {
     i_auto_stall_desc: "Catches pages that open while pictures and videos don't, and sends those addresses through the VPN.",
     i_auto_stall_what: "Some ISPs let only the first ~16 KB through for some addresses, then the connection freezes. The app checks not only “does it open” but also “does it download”.",
     i_auto_stall_when: "Together with auto-routing: for new addresses that go direct.",
-    i_ads_ask_name: "“Site blocked by ad blocker” question",
-    i_ads_ask_desc: "If ad lists closed the very site you're opening, the app asks whether to allow it.",
-    i_ads_ask_what: "Sites people need are protected by a built-in list anyway. The question shows for the rest — at most three times in 10 minutes, and once per site.",
+    
     lock_title: "Enter PIN", lock_hint: "The app window is protected with a PIN. The VPN keeps working as usual.",
     lock_open: "Open", lock_wait: "Too many attempts — wait {n} s.",
     privacy_title: "Data protection", pin_title: "PIN for the app window",
@@ -1497,7 +1460,7 @@ const STRINGS = {
     i_safe_name: "Safe start", i_safe_desc: "The app crashed twice in a row while starting — the next start runs without optional automation.",
     fuses_none: "All methods are tried right now.", fuses_clear: "Reset", fuses_cleared: "Fuses reset",
     left_h: "{n} h left", left_m: "{n} min left", left_hm: "{h} h {m} min", dur_m: "{n} min",
-    collect_desc: "The app works as usual and puts everything that went wrong into a report: app and core errors, drops, acceleration, ads, network changes. No addresses, links or keys in the report.",
+    collect_desc: "The app works as usual and puts everything that went wrong into a report: app and core errors, drops, acceleration, network changes. No addresses, links or keys in the report.",
     collect_for: "{h} h", collect_running: "Collecting: {left} left, events recorded: {n}.", collect_stop: "Stop and save the report",
     collect_last: "Last report: {f}", collect_open: "Show file", collect_copy: "Copy text", collect_copied: "Report copied",
     collect_started: "Error collection is on. The report appears by itself when the time is up.", collect_on_short: "collecting errors",
@@ -1548,74 +1511,37 @@ const STRINGS = {
     i_dns_what: "To open a site, the computer first looks up its address — like a number in a phone book. Normally this question goes openly through the ISP. With encryption the ISP can't slip in a wrong address or a stub page.",
     i_dns_when: "If sites open with an error or lead to the ISP's stub page.",
     i_dns_note: "Opening a site for the first time may get a bit slower. Off by default.",
-    i_ads_name: "No ads", i_ads_desc: "Removes ads and tracking on all sites at once.",
-    i_ads_what: "The program blocks requests to ad networks, pop-ups, trackers and dangerous sites — in all browsers and programs at once, without extensions. Works without VPN too.",
-    i_ads_when: "If ads get in the way, windows pop up when you click a video, or you want pages to load faster.",
-    i_ads_note: "The lists (HaGeZi and AdGuard) download by themselves and update daily. If a site breaks, press “Allow” in the log, add it to exceptions or pause blocking.",
-    nav_ads: "Ad blocking", more_ads: "Ads, pop-ups and tracking — with or without VPN",
-    ads_intro: "Blocks ads, pop-ups, tracking and dangerous sites in all browsers and programs — with VPN or without it.",
-    ads_chip: "Ads are blocked without VPN", r_adblock: "ad",
-    ads_paused_until: "paused until {time}", ads_loading: "downloading lists…", ads_basic: "basic list", ads_today_n: "today: {n}",
-    ads_st_off: "Off", ads_st_vpn: "Works together with VPN",
-    ads_st_novpn: "Works without VPN: ads don't load, everything else goes direct",
-    ads_st_starting: "Turning on…", ads_st_waiting: "Will work once you turn VPN on",
-    ads_total: "{n} addresses in the lists", ads_basic_long: "The basic list works for now — your lists are downloading",
-    ads_updated: "updated {when}", ads_never: "not downloaded yet", ads_lists_upd: "Lists", ads_count: "({n} addresses)",
-    ads_site_ask: "Looks like the blocker closed the site {h} itself (list “{list}”). Allow it?",
-    ads_site_ask_threat: "{h} is blocked as dangerous (list “{list}”: scams, malware). Allow it only if you trust it.",
-    ads_site_allow: "Allow", ads_site_keep: "No",
-    ads_site_allowed: "{h}: allowed, ad blocking restarts",
-    ads_site_kept: "{h}: stays blocked, won't ask again",
-    ads_sus_title: "Sites you need may be blocked",
-    ads_sus_hint: "Someone tried to open these sites several times, and the ad lists closed them.",
-    ads_sus_list: "On the list “{list}”", ads_sus_threat: "On the list “{list}”: scams or malware",
-    ads_lk_protected: "{h} is on a list ({why}), but built-in protection keeps it open: it's a site people need. Its ad subdomains are blocked as usual.",
-    ads_level: "Blocking strength", ads_lv_light: "Light", ads_lv_normal: "Normal", ads_lv_pro: "Strong", ads_lv_pro_plus: "Maximum",
-    ads_lv_light_d: "Only obvious ads and trackers — almost nothing breaks.",
-    ads_lv_normal_d: "Recommended: ads, trackers and scam sites, and the sites you need keep working.",
-    ads_lv_pro_d: "More ads and tracking blocked. Sometimes closes a site you need — then the app asks whether to allow it.",
-    ads_lv_pro_plus_d: "The strictest. Sometimes gets in the way of some sites — add them to exceptions then.",
-    ads_l_popups: "Pop-ups", ads_l_popups_d: "Ad windows and tabs that open when you click a player or a button.",
-    ads_l_threats: "Dangerous sites", ads_l_threats_d: "Scams, phishing, malware and hidden mining.",
-    ads_l_ru: "Russian ads", ads_l_ru_d: "Russian ad networks (AdGuard Russian list).",
-    ads_l_telemetry: "Windows and Office telemetry", ads_l_telemetry_d: "Microsoft telemetry: what you do on the computer isn't sent to Microsoft. Windows Update keeps working.",
-    ads_novpn: "Work without VPN",
-    ads_novpn_d: "When VPN is off, ads are still blocked: the program works without a server, your IP stays the same.",
-    ads_pause_hint: "A site broke? Pause blocking:", ads_pause_m: "{n} min", ads_resume: "Resume",
-    ads_journal: "What was blocked",
-    ads_journal_hint: "The latest blocked addresses. If something stopped working because of blocking, press “Allow”.",
-    ads_journal_empty: "Nothing yet — open any site.",
-    ads_journal_off: "Turn ad blocking on and blocked addresses will show up here.",
-    ads_allow_btn: "Allow", ads_allowed: "{host} is no longer blocked",
-    ads_l_m_ads: "Ads: EasyList, uBlock, RU AdList", ads_l_m_ads_d: "The same lists as in “Monster”: ad networks worldwide and Russian ones.",
-    ads_l_m_privacy: "Trackers and counters", ads_l_m_privacy_d: "EasyPrivacy, uBlock Privacy, Peter Lowe and RU AdList counters: tracking and statistics.",
-    ads_l_m_malware: "Dangerous sites: URLhaus and uBlock", ads_l_m_malware_d: "Malware, scams and fake sites — fresh lists, as in “Monster”.",
-    ads_monster_head: "Lists as in “Monster”", ads_monster_head_d: "Only whole-address rules are taken from them — the extension does the rest.",
-    ads_dns_sys: "In all programs (via DNS)", ads_dns_sys_d: "The computer asks the app for site addresses: ads are blocked in games and apps too — without VPN or TUN. Windows asks for admin rights once; turning it off restores DNS as it was.",
-    ads_dns_home: "For the whole home", ads_dns_home_d: "TV, set-top box, guests' phones: set their (or the router's) DNS to this computer's address. Wi-Fi sharing from the computer is ad-free by itself.",
-    ads_dns_home_ip: "DNS for devices: {ip}", ads_dns_copied: "Address copied",
-    ads_chk_title: "Why do ads get through?", ads_chk_hint: "The app checks the lists, the browser's path and known ad addresses.",
-    ads_chk_btn: "Check blocking", ads_chk_ok: "All good: blocking works.", ads_chk_sum: "Errors: {e}, warnings: {w}.",
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     fix_turn_on: "Turn on", fix_download: "Download", fix_apply: "Apply", fix_where: "Where",
     system_proxy_on: "System proxy is on", block_quic_on: "QUIC is blocked",
-    monster_card: "Ads inside pages and in YouTube", monster_card_d: "The “Monster” browser extension removes them — the app can't see them by address.",
-    monster_how: "How to install", monster_title: "“Monster” extension",
-    monster_text: "The app blocks ads by address. Ads in YouTube, Twitch, VK Video and blocks on pages come from the site's own address — a browser extension removes them (Chrome, Edge, Yandex Browser).",
-    monster_s1: "Open the extensions page in the browser: chrome://extensions (in Edge — edge://extensions).", monster_copy: "Copy the address",
-    monster_s2: "Turn on “Developer mode” (the switch at the top right).",
-    monster_s3: "Press “Load unpacked” and choose the monster-adblock folder.", monster_show: "Show the folder",
-    monster_s4: "Pin the “Monster” icon and turn off other blockers (uBlock, AdBlock) — they get in each other's way.",
-    monster_missing: "“Monster” isn't next to the app. If you have its archive, unpack it into the extras\\monster-adblock folder next to the app and press “How to install” again.",
-    monster_copied: "Address copied — paste it into the browser's address bar",
-    ads_check: "Check a site", ads_check_hint: "Enter an address — the app shows which list blocks it.", ads_check_btn: "Check",
-    ads_l_main: "Main list", ads_lk_blocked: "{h} is blocked: {why}.", ads_lk_free: "{h} is not blocked by ad lists.",
-    ads_lk_allowed: "{h} is in exceptions — not blocked.", ads_lk_own: "own sites",
-    ads_lk_rule: "But it is in your Block list (Own rules).",
-    ads_lk_off: "Ad blocking is off now.", ads_lk_geo: "Own lists aren't downloaded yet — the fallback list works, it can't be checked.",
-    ads_custom: "Your sites to block", ads_custom_hint: "One address per line. Subdomains are blocked too.",
-    ads_allow: "Exceptions", ads_allow_hint: "These sites are never blocked — for example, banks and shops.",
-    ads_limits: "What address blocking can't do",
-    ads_limits_text: "Ads in YouTube and VK Video come from the same addresses as the video itself — they can't be removed this way. An ad that pops up on click may leave an empty tab. Fully this is solved by the uBlock Origin browser extension (on a phone — Firefox with uBlock Origin).",
+    
+    
+    
+    
+    
+    
+    
+    
+    
     i_leak_name: "Leak protection", i_leak_desc: "In TUN mode no request goes around the program.",
     i_leak_what: "In TUN mode the program uses Windows itself to forbid sending anything around the virtual adapter: DNS queries, IPv6 and traffic through other network cards. So your ISP can't see which sites you visit, even if some program tries to go around. And if the VPN server stops responding, blocked sites wait for a working server instead of going through the plain internet.",
     i_leak_when: "Almost always. Turn it off only if a virtual machine, your own DNS server or another VPN stops working in TUN mode.",
