@@ -63,6 +63,25 @@ jobs:
           done
           echo "ByeDPI $TAG собран для arm64, arm32, x86_64"
 
+      # 1.30 «Своя Амнезия» (проба): официальная библиотека туннеля AmneziaWG для Android — из исходников
+      - name: AmneziaWG для телефона из исходников (проба)
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh api repos/amnezia-vpn/amneziawg-android/releases/latest --jq .tag_name)
+          echo "amneziawg-android $TAG"
+          git clone -q --depth 1 --branch "$TAG" --recurse-submodules https://github.com/amnezia-vpn/amneziawg-android /tmp/awga
+          cd /tmp/awga
+          ls; ls tunnel || true
+          find tunnel/src/main/java -name "*.java" | sed 's|.*/java/||' | head -60
+          grep -n "public GoBackend\|public Tunnel.State setState\|public static native\|private static native" tunnel/src/main/java/*/*/*/backend/GoBackend.java || true
+          grep -rn "<service\|android:name" tunnel/src/main/AndroidManifest.xml || true
+          grep -n "implementation\|api " tunnel/build.gradle* || true
+          chmod +x gradlew
+          ./gradlew --no-daemon -q :tunnel:assembleRelease && ls -la tunnel/build/outputs/aar/ || echo "сборка библиотеки не удалась"
+
       - name: Сборка APK
         working-directory: android
         run: |
