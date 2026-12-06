@@ -23,7 +23,10 @@ win = [f for f in files if f.replace("\\", "/").lower().endswith("bin/winws.exe"
 bats = [f for f in files if f.lower().endswith(".bat")]
 print(f"В архиве {len(files)} файлов; winws.exe: {win or 'НЕТ'}; стратегий .bat: {len(bats)}", flush=True)
 if not win:
-    print("Что лежит в архиве (первые 40):", *files[:40], sep="\n  ")
+    print("Что лежит в архиве:", *files[:90], sep="\n  ")
+    bat = next((f for f in bats if "general" in f.lower()), bats[0] if bats else "")
+    if bat:
+        print(f"--- {bat} ---\n" + zf.read(bat).decode("utf-8", "replace")[:3000])
 ok = bool(win) and len(bats) >= 3
 print(("[OK]   " if ok else "[FAIL] ") + "Сборка zapret такая, какой её ждёт программа", flush=True)
 sys.exit(0 if ok else 1)
