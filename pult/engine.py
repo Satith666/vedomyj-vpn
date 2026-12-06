@@ -65,6 +65,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.connected = False
         self.kill_on = False  # kill switch: VPN сломался, «через VPN» закрыто, пока он не заработает
         self._kill_at = 0.0
+        self.accel_core = False  # 1.32: «Без VPN» — ядро без сервера ведёт YouTube и Discord через ByeDPI или WARP
+        self._accel_fail = 0
+        self._warp_accel_ob: dict | None = None  # outbound WARP для ускорения (тег warpaccel)
+        self._dpi_pause: dict[str, float] = {}  # способ ускорения → до какого времени его не пробовать (перестал работать)
         self.net_profile: dict = {}  # профиль текущей сети (см. «Профили сетей»)
         self._net_sig = None
         self._fm_warned: set[str] = set()  # кому уже подсказали обновить ядро ради fm / перебора портов
@@ -134,7 +138,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "xray": self.paths.xray, "xray_legacy": self.paths.legacy_xray})
         self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin)
         self.byedpi = dpi.ByeDpiRunner(self.dpi_paths)
-        self.dpi_mode = ""  # кто сейчас ведёт YouTube и Discord: "zapret", "byedpi" или "" (VPN)
+        self.dpi_mode = ""  # кто сейчас ведёт YouTube и Discord: "zapret", "byedpi", "warp" или "" (как всё остальное)
         self.dpi_errors: dict[str, str] = {}
         self.dpi_last: dict = {}
         self.dpi_supported = dpi.IS_WINDOWS  # winws работает только в Windows (в самопроверке подменяется)
@@ -1151,31 +1155,35 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             s["engine_pick"] = "awg"
         self.save()
         self.log(f"Способ: {self.METHODS[method]}.")
+        if method != "off" and self.accel_core:
+            self._accel_core_sync()  # ушли из «Без VPN» — ядро без сервера больше не нужно
         self.notify("status")
 
     def method_off(self) -> None:
         """«Без VPN»: VPN выключается, ускорение YouTube и Discord включается (если ещё не работает)."""
         if self.awg_active:
             self.disconnect_awg()
-        if self.connected:
+        if self.connected or self.kill_on:
             self.disconnect()
         self.accel_on()
+        self._accel_core_sync()  # ByeDPI и WARP без VPN — через ядро без сервера
         self._after_path_change()  # был VPN — стал обход без VPN: ответы DNS, полученные через VPN, не годятся
 
     def accel_on(self) -> None:
-        """Ускорение YouTube и Discord: zapret, запасной ByeDPI (на Windows); подбор стратегий — сам."""
+        """Ускорение YouTube и Discord: главный способ (zapret, ByeDPI или WARP), при неудаче — остальные."""
         if not self.dpi_supported:
             raise RuntimeError("Ускорение YouTube и Discord работает только в Windows.")
-        s = self.settings
-        if s.get("zapret_enabled") or s.get("byedpi_role", "off") != "off":
-            changed = False  # уже выбрано, кто главный (Zapret или ByeDPI в списке «Способ») — не перебиваем
-        else:
-            changed = self.set_dpi({"zapret_enabled": True, "byedpi_role": "backup"})
+        changed = False
+        if self.dpi_main() == "off":
+            self._set_dpi_main("zapret", bool(self.settings.get("dpi_fallback", True)))  # «выключено» → снова по умолчанию
+            self.save()
+            self.notify("dpi")
+            changed = True
         if changed or not self.dpi_mode:
             self.setup_dpi()
 
     def accel_off(self) -> None:
-        self.set_dpi({"zapret_enabled": False, "byedpi_role": "off"})
+        self.set_dpi({"dpi_main": "off"})
         self.stop_dpi()
 
     def set_engine_pick(self, pick: str) -> None:
@@ -1258,6 +1266,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                              fix="Выбери другой сервер или нажми «Автонастройка».", level="error")
                 raise RuntimeError(f"Не удалось подключиться: {last_exc}") from last_exc
             self.kill_on = False
+            self.accel_core = False
             self.connected = True
             self.current = server
             self._tun_up_at = time.time() if self.tun_active else 0.0
@@ -1283,7 +1292,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _bring_up(self, server: Server, exe: str) -> None:
         """Запуск ядра (и TUN) с этим сервером, системный прокси. Общее для VPN и kill switch."""
         s = self.settings
-        running = self.connected or self.kill_on  # порты уже наши
+        running = self.core_running  # порты уже наши
         self.ensure_lan_credentials()
         names = ("socks_port", "http_port") + (("lan_socks_port", "lan_http_port") if s.get("allow_lan") else ())
         for name in names:
@@ -1536,15 +1545,19 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             for geo, geo_ru_ip in attempts:
                 retry_geo = False
                 s_cfg = dict(s, mode=self.net_profile["mode"]) if self.net_profile.get("mode") else s
+                bare = server is self.ACCEL  # без VPN: ни своих серверов, ни мультисервера — только обход
+                if bare:
+                    s_cfg = dict(s_cfg, mode="smart")
                 for _ in range(4):  # каждая неудача может выключить одну необязательную возможность ядра
                     cfg = xray.build_run_config(server, s_cfg, self.ports, self.paths.access_log, geo, geo_ru_ip,
                                                 dpi=self._dpi_route(), tun=variant, mask=self._use_mask(server),
                                                 core_version=self._version_for(exe),
-                                                multi=[m for m in self._multi_routes(server, exe) if m["server"].key not in skip],
-                                                routes=[r for r in self._route_plan(server, exe)
-                                                        if not (r.get("server") and r["server"].key in skip)],
-                                                failover=[f for f in self._failover_for(server, exe)
-                                                          if f["server"].key not in skip])
+                                                multi=[] if bare else [m for m in self._multi_routes(server, exe)
+                                                                       if m["server"].key not in skip],
+                                                routes=[] if bare else [r for r in self._route_plan(server, exe)
+                                                                        if not (r.get("server") and r["server"].key in skip)],
+                                                failover=[] if bare else [f for f in self._failover_for(server, exe)
+                                                                          if f["server"].key not in skip])
                     try:
                         self.proc.start(cfg, self.paths.run_config, wait_for=wait, exe=exe)
                         self.geo_in_use = geo
@@ -1719,8 +1732,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     @property
     def core_running(self) -> bool:
-        """Ядро работает: VPN или kill switch."""
-        return self.connected or self.kill_on
+        """Ядро работает: VPN, kill switch или ускорение без VPN."""
+        return self.connected or self.kill_on or self.accel_core
 
     def kill_switch_active(self) -> bool:
         """Включён ли kill switch сейчас: сам по себе или потому что это чужая сеть (профиль сети)."""
@@ -1740,6 +1753,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.connected = False
             self._vpn_wanted = False
             self.kill_on = True
+            self.accel_core = False
             self.current = server
         self._kill_at = time.time()
         self.problem("kill_switch", "VPN не работает — интернет мимо VPN закрыт", reason, where="Подключение",
@@ -1795,6 +1809,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _take_down(self) -> None:
         with self._conn_lock:
             self.kill_on = False
+            self.accel_core = False
             self.resolve("kill_switch")
             self.tun_proc.stop()
             self.proc.stop()
@@ -2752,6 +2767,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if via == "dpi":
             if dpi_route and dpi_route.get("mode") == "byedpi":
                 return "byedpi", ""
+            if dpi_route and dpi_route.get("mode") == "warp":
+                return "warpaccel", ""
             if dpi_route:
                 return "direct", ""
             return "direct", "Обход замедления сейчас выключен — пока напрямую."
@@ -2825,7 +2842,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 p = self._proxy_by_id(spec["proxy"])
                 entry.update(tag=customs.setdefault(p["id"], f"custom{len(customs)}"), proxy=p,
                              block_udp="" if p.get("type") == "http" else "443")  # HTTP-прокси UDP не умеет вовсе
-            elif kind in ("proxy", "direct", "byedpi", "block"):
+            elif kind in ("proxy", "direct", "byedpi", "warpaccel", "block"):
                 entry["tag"] = kind
             else:
                 continue
@@ -3125,6 +3142,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     # kill switch: VPN сломался — всё, что должно идти через VPN, никуда не идёт (а не напрямую), пока он не заработает
     KILL = Server(name="Защита: VPN не работает", protocol="blackhole", outbound={"protocol": "blackhole", "settings": {}})
+    # «Без VPN» с ByeDPI или WARP: ядро без сервера — всё напрямую, YouTube и Discord — через ByeDPI или WARP
+    ACCEL = Server(name="Без VPN: ускорение YouTube и Discord", protocol="direct",
+                   outbound={"protocol": "freedom", "settings": {}})
 
     # «Автоматика»: выключатели, которые не требуют переподключения
     AUTO_FLAGS = ("auto_routes", "auto_stall", "auto_ask_direct", "cert_watch", "failover", "sub_alerts", "hotkey_enabled", "kill_switch",
@@ -3373,7 +3393,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         s = self.settings
         need = (s.get("zapret_enabled") and not s.get("zapret_strategy")) or \
             (s.get("byedpi_role") != "off" and not s.get("byedpi_strategy")) or \
-            (not self.dpi_mode and (s.get("zapret_strategy") or s.get("byedpi_strategy")))
+            (not self.dpi_mode and (s.get("zapret_strategy") or s.get("byedpi_strategy")
+                                    or self.dpi_main() == "warp"))
         if not need:
             return
 
@@ -3420,21 +3441,131 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         return t or ("youtube",)
 
     def _dpi_route(self) -> dict | None:
-        """Как ядру вести сайты обхода: напрямую (их чинит zapret) или через локальный прокси ByeDPI."""
+        """Как ядру вести сайты обхода: напрямую (их чинит zapret), через локальный прокси ByeDPI или через WARP."""
         if self.dpi_mode == "zapret":
             return {"mode": "direct", "domains": self.dpi_domains()}
         if self.dpi_mode == "byedpi" and self.byedpi.port:
             return {"mode": "byedpi", "port": self.byedpi.port, "domains": self.dpi_domains()}
+        if self.dpi_mode == "warp" and self._warp_accel_ob:
+            return {"mode": "warp", "outbound": self._warp_accel_ob, "domains": self.dpi_domains()}
         return None
 
-    def _set_dpi_mode(self, mode: str) -> None:
+    def _set_dpi_mode(self, mode: str, force: bool = False) -> None:
+        """force — способ тот же, но путь другой (например, WARP с другими обманками): ядро перезапустить."""
         changed = mode != self.dpi_mode
         self.dpi_mode = mode
         if changed:
             self.dpi_last = {}
             self.notify("status")
+        if changed or force:
             if self.connected:
                 self.reconnect(urgent=True)  # YouTube и Discord идут по-новому — иначе они сломаны
+            else:
+                self._accel_core_sync()
+
+    # ---------- 1.32: главный способ ускорения и «переключаться при неудаче» ----------
+
+    DPI_MAINS = ("zapret", "byedpi", "warp", "off")
+    DPI_TITLES = {"zapret": "Zapret", "byedpi": "ByeDPI", "warp": "WARP"}
+
+    def dpi_main(self) -> str:
+        """Главный способ ускорения YouTube и Discord. Старые настройки (до 1.32) — по zapret_enabled и byedpi_role."""
+        s = self.settings
+        m = s.get("dpi_main")
+        if m in self.DPI_MAINS:
+            return m
+        role = s.get("byedpi_role", "backup")
+        if role == "main":
+            return "byedpi"
+        if s.get("zapret_enabled"):
+            return "zapret"
+        return "byedpi" if role == "backup" else "off"
+
+    def dpi_fallback(self) -> bool:
+        """«Переключаться при неудаче». Старые настройки: включены оба способа (zapret и запасной ByeDPI)."""
+        s = self.settings
+        if s.get("dpi_main") in self.DPI_MAINS:
+            return bool(s.get("dpi_fallback", True))
+        return bool(s.get("zapret_enabled") and s.get("byedpi_role", "backup") != "off")
+
+    def _dpi_order(self) -> list[str]:
+        """Главный способ, а при «переключаться при неудаче» — остальные: zapret → ByeDPI → WARP."""
+        main = self.dpi_main()
+        if main == "off":
+            return []
+        rest = [x for x in ("zapret", "byedpi", "warp") if x != main]
+        return [main] + (rest if self.dpi_fallback() else [])
+
+    def _set_dpi_main(self, main: str, fallback: bool) -> None:
+        """Новые настройки → старые ключи (их читают подбор стратегий, обновления, файл настроек, Семья)."""
+        s = self.settings
+        s["dpi_main"] = main
+        s["dpi_fallback"] = bool(fallback)
+        on = main != "off"
+        s["zapret_enabled"] = main == "zapret" or (on and fallback and self.dpi_supported)
+        s["byedpi_role"] = "main" if main == "byedpi" else ("backup" if on and fallback else "off")
+
+    def warp_accel_ready(self) -> bool:
+        """WARP для ускорения: есть свой WARP и ядро умеет шум (без него WireGuard в России обычно блокируют)."""
+        return bool(self.own_warp() and self.paths.xray_exists() and warpauto.core_ok(self.xray_ver or ""))
+
+    def _start_warp_accel(self, verify: bool) -> bool:
+        """WARP для YouTube и Discord: verify — подобрать обманки временным ядром; иначе — запомненные для сети."""
+        if not self.own_warp():
+            # создать сам: если ты выбрал WARP главным или разрешил программе запасной WARP («Автоматика»)
+            if not verify or not (self.dpi_main() == "warp" or self.settings.get("warp_fallback", True)):
+                return False
+            self.progress("Создаю бесплатный WARP для ускорения")
+            self.create_warp()
+        if not self.warp_accel_ready():
+            self.dpi_errors["warp"] = "ядро Xray старое — обнови его на странице «Обновления»"
+            return False
+        if verify:
+            srv = self.warp_pick()
+            if not srv:
+                self.dpi_errors["warp"] = "WARP в этой сети не отвечает ни с одним набором обманок"
+                return False
+            ob = srv.outbound
+        else:
+            net = self._warp_net()
+            saved = (self.settings.get("warp_nets") or {}).get(net) if net else None
+            ob = self.warp_xray(saved).outbound
+        ob = dict(ob, tag="warpaccel")
+        self._warp_accel_ob = ob
+        self.dpi_errors.pop("warp", None)
+        return True
+
+    # ---------- 1.32: ускорение без VPN (ByeDPI и WARP нужен работающий движок) ----------
+
+    def _accel_core_wanted(self) -> bool:
+        return (self.method() == "off" and self.dpi_mode in ("byedpi", "warp") and not self.connected
+                and not self.kill_on and not self.awg_active and bool(self.settings.get("accel_core", True))
+                and self.paths.xray_exists())
+
+    def _accel_core_sync(self) -> None:
+        """«Без VPN»: zapret работает сам, а ByeDPI и WARP — только через ядро. Поднять, перезапустить или убрать его."""
+        want = self._accel_core_wanted()
+        if not want:
+            if self.accel_core:
+                self._take_down()
+                self.log("Ускорение без VPN: движок остановлен.")
+                self.notify("status")
+            return
+        try:
+            with self._conn_lock:
+                self._bring_up(self.ACCEL, self.paths.xray)
+                self.accel_core = True
+            self._accel_fail = 0
+            self.resolve("accel_core")
+            self.log(f"Ускорение без VPN: YouTube и Discord идут через {self.DPI_TITLES[self.dpi_mode]}, "
+                     "остальное — напрямую.")
+        except Exception as exc:
+            self._take_down()  # системный прокси не должен смотреть на неработающий порт
+            self._accel_fail += 1
+            self.problem("accel_core", "Ускорение без VPN не запустилось", str(exc), where="Ускорение",
+                         fix="Выбери Zapret главным способом ускорения — ему движок не нужен.", level="warn")
+            self.log(f"Ускорение без VPN: движок не запустился ({exc}).")
+        self.notify("status")
 
     def _network_key(self) -> str:
         """Сеть, для которой запоминается стратегия (у разных провайдеров работают разные).
@@ -3485,16 +3616,19 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.dpi_errors.pop("byedpi", None)
         return True
 
-    def start_dpi(self, verify: bool = False) -> str:
-        """Включает обход замедлений по настройкам: основной способ, при неудаче — запасной.
-        verify=True — сразу проверить YouTube и Discord и, если основной способ не помогает, включить запасной."""
+    def start_dpi(self, verify: bool = False, skip: tuple = ()) -> str:
+        """Включает ускорение по настройкам: главный способ, при неудаче (если разрешено) — следующий.
+        verify=True — сразу проверить YouTube и Discord и, если способ не помогает, перейти к следующему."""
         s = self.settings
-        role = s.get("byedpi_role", "backup")
-        order = ["byedpi", "zapret"] if role == "main" else ["zapret", "byedpi"]
+        now = time.time()
+        order = [n for n in self._dpi_order() if n not in skip and self._dpi_pause.get(n, 0) <= now]
         ready = {
             "zapret": bool(s.get("zapret_enabled") and self.dpi_supported and self.dpi_paths.zapret_installed()
                            and s.get("zapret_strategy")),
-            "byedpi": bool(role != "off" and self.dpi_paths.byedpi_installed() and s.get("byedpi_strategy")),
+            "byedpi": bool(s.get("byedpi_role", "backup") != "off" and self.dpi_paths.byedpi_installed()
+                           and s.get("byedpi_strategy")),
+            # WARP без проверки — только если он уже есть; с проверкой программа создаст его сама
+            "warp": bool(self.paths.xray_exists() and (verify or self.own_warp())),
         }
         mode, fallback, checked = "", "", None
         for name in [n for n in order if ready[n]]:
@@ -3503,12 +3637,23 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     self.byedpi.stop()
                     if not self._start_zapret(s["zapret_strategy"]):
                         continue
-                else:
+                elif name == "byedpi":
                     self.zapret.stop()
                     self._start_byedpi(s["byedpi_strategy"])
-            except dpi.DpiError as exc:
+                else:
+                    self.zapret.stop()
+                    self.byedpi.stop()
+                    if not self._start_warp_accel(verify):
+                        if self.dpi_errors.get("warp"):
+                            self.log(f"WARP для ускорения: {self.dpi_errors['warp']}.")
+                        continue
+                    mode = "warp"  # обманки уже проверены временным ядром (warp_pick)
+                    break
+            except Cancelled:
+                raise
+            except (dpi.DpiError, RuntimeError, OSError) as exc:
                 self.dpi_errors[name] = str(exc)
-                self.log(f"{'Zapret' if name == 'zapret' else 'ByeDPI'}: {exc}")
+                self.log(f"{self.DPI_TITLES[name]}: {exc}")
                 continue
             if not verify:
                 mode = name
@@ -3520,9 +3665,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 mode, checked = name, res
                 break
             fallback = fallback or name
-            self.log(f"{'Zapret' if name == 'zapret' else 'ByeDPI'} включился, но YouTube и Discord с ним не открываются.")
+            self.log(f"{self.DPI_TITLES[name]} включился, но YouTube и Discord с ним не открываются.")
         if not mode and fallback:
-            # ничего не помогло — возможно, просто нет интернета; оставляем основной способ, дальше разберётся Автопереход
+            # ничего не помогло — возможно, просто нет интернета; оставляем главный способ, дальше разберётся Автопереход
             try:
                 if fallback == "zapret":
                     self.byedpi.stop()
@@ -3537,11 +3682,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.zapret.stop()
         if mode != "byedpi":
             self.byedpi.stop()
+        if mode != "warp":
+            self._warp_accel_ob = None
         if mode:
-            self.log(f"Обход замедлений: работает {'zapret' if mode == 'zapret' else 'ByeDPI'}.")
+            self.log(f"Ускорение YouTube и Discord: работает {self.DPI_TITLES[mode]}.")
             self.resolve("dpi")
         self._dpi_fail = 0
-        self._set_dpi_mode(mode)
+        self._set_dpi_mode(mode, force=mode == "warp")
         if checked:
             self.dpi_last = {"at": time.time(), "mode": mode, **checked}
         return mode
@@ -3549,6 +3696,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def stop_dpi(self) -> None:
         self.zapret.stop()
         self.byedpi.stop()
+        self._warp_accel_ob = None
         self._set_dpi_mode("")
 
     def _ensure_dpi_tool(self, which: str) -> None:
@@ -3725,11 +3873,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.start_dpi()
         return item
 
+    def dpi_check_port(self) -> int | None:
+        """Через какой вход проверять YouTube и Discord: ByeDPI — его порт, WARP — вход ядра, zapret — напрямую."""
+        if self.dpi_mode == "byedpi":
+            return self.byedpi.port
+        if self.dpi_mode == "warp" and self.core_running:
+            return self.ports.get("socks")
+        return None
+
     def check_dpi(self) -> dict:
         """Проверяет YouTube и Discord тем путём, которым они идут сейчас."""
         self.progress("Проверяю YouTube и Discord")
-        port = self.byedpi.port if self.dpi_mode == "byedpi" else None
-        res = self._check_dpi_path(port)
+        res = self._check_dpi_path(self.dpi_check_port())
         self.dpi_last = {"at": time.time(), "mode": self.dpi_mode, **res}
         self.notify("dpi")
         ok = self._dpi_ok(res)
@@ -3744,8 +3899,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             if key in values:
                 s[key] = bool(values[key])
                 restart = True
+                if key == "zapret_enabled":
+                    s["dpi_main"] = ""  # старый выключатель — главный способ снова по старым ключам
         if values.get("byedpi_role") in ("main", "backup", "off"):
             s["byedpi_role"] = values["byedpi_role"]
+            s["dpi_main"] = ""
+            restart = True
+        if values.get("dpi_main") in self.DPI_MAINS or "dpi_fallback" in values:
+            main = values.get("dpi_main") if values.get("dpi_main") in self.DPI_MAINS else self.dpi_main()
+            fb = bool(values["dpi_fallback"]) if "dpi_fallback" in values else self.dpi_fallback()
+            if main == "zapret" and not self.dpi_supported:
+                raise RuntimeError("Zapret работает только в Windows.")
+            self._set_dpi_main(main, fb)
             restart = True
         if "dpi_custom" in values:
             lines = []
@@ -3806,8 +3971,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     def setup_dpi(self) -> str:
         """Подбирает стратегии для включённых способов, у которых их ещё нет, и включает обход."""
+        if self.dpi_main() == "warp" and self.dpi_mode != "warp":
+            self.start_dpi(verify=True)  # WARP не ждёт подбора стратегий zapret и ByeDPI
         text = self._auto_setup_dpi()
-        if not self.dpi_mode and (self.settings.get("zapret_enabled") or self.settings.get("byedpi_role") != "off"):
+        if not self.dpi_mode and self._dpi_order():
             self.start_dpi(verify=True)
         return text
 
@@ -3817,6 +3984,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         done = []
         if not self.dpi_supported:
             return ""
+        if self.dpi_main() == "warp" and self.dpi_mode == "warp":
+            return ""  # главный — WARP, и он работает: стратегии запасных подберутся, когда понадобятся
         try:
             if s.get("zapret_enabled"):
                 if s.get("zapret_strategy") and not self.dpi_paths.zapret_installed():
@@ -3837,7 +4006,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except Exception as exc:
             self.log(f"Обход замедлений не настроился: {exc}")
             done.append("обход замедлений не настроился")
-        if not done and not self.dpi_mode and (s.get("zapret_strategy") or s.get("byedpi_strategy")):
+        if not done and not self.dpi_mode and (s.get("zapret_strategy") or s.get("byedpi_strategy")
+                                                or (self.dpi_main() == "warp" and self.own_warp())):
             self.start_dpi()
         return ", ".join(done)
 
@@ -3849,8 +4019,15 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         try:
             if not self.dpi_mode:
                 return
-            alive = self.zapret.alive() if self.dpi_mode == "zapret" else self.byedpi.alive()
-            port = self.byedpi.port if self.dpi_mode == "byedpi" else None
+            if self.dpi_mode == "warp":
+                # WARP идёт внутри ядра: проверяем YouTube и Discord через вход ядра (они уходят в WARP по правилу)
+                alive = self.core_running and self.proc.alive()
+                port = self.ports.get("socks")
+                if not alive:
+                    return  # VPN выключен и ядро не нужно — проверять нечего
+            else:
+                alive = self.zapret.alive() if self.dpi_mode == "zapret" else self.byedpi.alive()
+                port = self.byedpi.port if self.dpi_mode == "byedpi" else None
             res = self._check_dpi_path(port, light=True) if alive else {}
             ok = alive and self._dpi_ok(res)
             if res:
@@ -3867,7 +4044,26 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def dpi_failover(self) -> str:
         """Обход перестал работать: другая стратегия → ByeDPI → через VPN."""
         mode = self.dpi_mode
-        self.log(f"Автопереход: {'zapret' if mode == 'zapret' else 'ByeDPI'} перестал справляться, ищу замену.")
+        self.log(f"Автопереход: {self.DPI_TITLES.get(mode, mode)} перестал справляться, ищу замену.")
+        fallback = self.dpi_fallback()
+        if mode == "warp":
+            if self._start_warp_accel(verify=True):  # другие обманки
+                self._set_dpi_mode("warp", force=True)
+                self.log("Автопереход: WARP снова работает (другие обманки).")
+                self.notify("dpi")
+                return "warp"
+            self._warp_accel_ob = None
+            if fallback:
+                self._dpi_pause["warp"] = time.time() + 1800  # полчаса не возвращаемся к WARP
+                self._set_dpi_mode("")
+                self._auto_setup_dpi()  # стратегии запасных способов (если их ещё нет) — и включение
+                got = self.dpi_mode or self.start_dpi(verify=True, skip=("warp",))
+                if got:
+                    return got
+            self._set_dpi_mode("")
+            self.problem("dpi", "WARP для ускорения перестал работать", "YouTube и Discord идут как всё остальное.",
+                         where="Ускорение", fix="Выбери другой способ ускорения или нажми «Автонастройка».")
+            return ""
         if mode == "zapret":
             current = self.settings.get("zapret_strategy")
             for item in self.settings.get("zapret_results", []):
@@ -3905,6 +4101,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     pass
             self.byedpi.stop()
         self.zapret.stop()
+        if fallback and self.paths.xray_exists():
+            self.check_stop()
+            try:
+                if self._start_warp_accel(verify=True):
+                    self._set_dpi_mode("warp", force=True)
+                    self.log("Автопереход: YouTube и Discord идут через WARP.")
+                    self.notify("dpi")
+                    return "warp"
+            except Cancelled:
+                raise
+            except Exception as exc:
+                self.log(f"Автопереход: WARP для ускорения не включился ({exc}).")
         self._set_dpi_mode("")
         self.problem("dpi", "Zapret и ByeDPI перестали работать", "YouTube и Discord идут через VPN.",
                      where="Обход замедлений", fix="Нажми «Подобрать лучшую стратегию» на странице Zapret.")
@@ -3923,6 +4131,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                                for x in lst]
         return {
             "mode": self.dpi_mode, "supported": self.dpi_supported,
+            "main": self.dpi_main(), "fallback": self.dpi_fallback(),
+            "core": self.accel_core,
+            "warp": {"own": bool(self.own_warp()), "ready": self.warp_accel_ready(),
+                     "running": self.dpi_mode == "warp", "error": i18n.tr(self.dpi_errors.get("warp", ""))},
             "zapret": {"enabled": bool(s.get("zapret_enabled")), "installed": self.dpi_paths.zapret_installed(),
                        "version": self.dpi_paths.version("zapret"), "strategy": s.get("zapret_strategy", ""),
                        "tested_at": s.get("zapret_tested_at", 0), "results": tr_res(zres),
@@ -4702,6 +4914,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             if self.settings.get("autopilot") and time.time() - self._standby_at > 600:
                 self._standby_at = time.time()
                 threading.Thread(target=self._standby_check, daemon=True).start()
+            if self.accel_core and not self.proc.alive() and not self._connecting():
+                self.log("Ускорение без VPN: движок остановился — запускаю снова.")
+                self.accel_core = False
+                if self._accel_fail < 3 and not self.conn_busy():
+                    self.run_task("Ускорение без VPN", self._accel_core_sync, lane="conn")
             if not self.proc.alive() and self.connected and not self._connecting():
                 note = self._death_note(self.proc)
                 self.log("Ядро Xray неожиданно остановилось: " + note.replace("\n", " | "))
@@ -5564,6 +5781,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "version": APP_VERSION,
             "connected": self.connected,
             "kill_on": self.kill_on,
+            "accel_core": self.accel_core,
             "vpn_until": self.vpn_until,
             "traffic_totals": self.traffic_totals(),
             "app_update": {"configured": update.configured(), "auto": bool(s.get("app_update", True)),

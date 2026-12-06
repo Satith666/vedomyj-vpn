@@ -2677,6 +2677,137 @@ def t_zapret2():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Ускорение 1.32: главный способ (Zapret / ByeDPI / WARP), «переключаться при неудаче», WARP для YouTube, без VPN")
+def t_accel_warp():
+    from pult import links, warp
+    if sys.platform == "win32":
+        return  # настоящий zapret требует прав администратора — проверяется на имитации в Linux
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    orig_check, old_probe = engmod.dpi.check_targets, tester.probe_data
+    works = {"zapret": {"general (ALT2)"}, "byedpi": {"--split 1+s --tlsrec 1+s"}, "warp": True}
+
+    def fake_check(socks_port=None, targets=("youtube", "discord"), timeout=8.0, checks=None):
+        if socks_port and socks_port == e.byedpi.port:
+            ok = " ".join(e.byedpi.args) in works["byedpi"] and e.byedpi.alive()
+        elif socks_port:
+            ok = works["warp"]  # вход ядра: YouTube уходит в WARP
+        else:
+            ok = e.zapret.running_name in works["zapret"] and e.zapret.alive()
+        return {t: {"ok": ok, "kbps": 900 if ok else 3, "detail": ""} for t in targets}
+
+    def fake_probe(paths, servers, stop_event=None, exe=None, mask=None):
+        return [{"ok": works["warp"], "bytes": 0, "ms": 1, "error": ""} for _ in servers]
+
+    def cfg():
+        with open(e.paths.run_config, encoding="utf-8") as f:
+            return json.load(f)
+
+    def yt_tag(c):
+        r = [x for x in c["routing"]["rules"] if "domain:youtube.com" in x.get("domain", [])]
+        return _ot(r[0]) if r else ""
+
+    try:
+        e = make_engine(tmp)
+        e.dpi_supported = True
+        _fake_dpi_install(e)
+        engmod.dpi.check_targets = fake_check
+        tester.probe_data = fake_probe
+        e.startup()
+        e.xray_ver = "26.10.31"
+        # старые настройки (до 1.32) читаются как раньше
+        e.settings.update(dpi_main="", zapret_enabled=True, byedpi_role="backup")
+        check(e.dpi_main() == "zapret" and e.dpi_fallback() and e._dpi_order() == ["zapret", "byedpi", "warp"],
+              f"старые настройки: zapret, запасной ByeDPI → {e._dpi_order()}")
+        e.settings.update(byedpi_role="main")
+        check(e.dpi_main() == "byedpi", "старое «ByeDPI главный»")
+        e.settings.update(zapret_enabled=True, byedpi_role="off")
+        check(e._dpi_order() == ["zapret"], f"старое «только zapret» — без переключения: {e._dpi_order()}")
+        # новый выбор → старые ключи (их читают подбор стратегий и обновления)
+        e.set_dpi({"dpi_main": "byedpi", "dpi_fallback": False})
+        check(e.settings["byedpi_role"] == "main" and not e.settings["zapret_enabled"] and e._dpi_order() == ["byedpi"],
+              "ByeDPI без переключения")
+        e.set_dpi({"dpi_main": "warp", "dpi_fallback": True})
+        check(e.settings["zapret_enabled"] and e.settings["byedpi_role"] == "backup"
+              and e._dpi_order() == ["warp", "zapret", "byedpi"], f"WARP главный: {e._dpi_order()}")
+        st = e.dpi_state()
+        check(st["main"] == "warp" and st["fallback"] and not st["warp"]["own"], f"состояние для окна: {st['main']}")
+        # своего WARP нет и создавать сам программа не может (в проверках) — WARP пропускается, дальше zapret
+        e.settings["zapret_strategy"] = "general (ALT2)"
+        e.settings["byedpi_strategy"] = "--split 1+s --tlsrec 1+s"
+        got = e.start_dpi(verify=True)
+        check(got == "zapret", f"WARP не создать — переключение на zapret: {got!r}")
+        # свой WARP есть → YouTube и Discord через WARP
+        priv, _ = warp.keypair()
+        acct = {"private_key": priv, "peer": warp.PEER_KEY, "v4": "172.16.0.2", "v6": "2606:4700:110:8a36::1"}
+        e.add_servers(links.awg_link(warp.build_conf(acct, warp.preset(0)), warp.NAME))
+        wait_idle(e)
+        check(e.own_warp() is not None and e.warp_accel_ready(), "свой WARP для ускорения готов")
+        got = e.start_dpi(verify=True)
+        check(got == "warp" and not e.zapret.running_name and not e.byedpi.alive(), f"WARP главный: {got!r}")
+        route = e._dpi_route()
+        check(route and route["mode"] == "warp" and route["outbound"]["tag"] == "warpaccel"
+              and route["outbound"]["protocol"] == "wireguard", "путь YouTube — WARP")
+        # с VPN: YouTube — через WARP даже во «Всё через VPN», остальное — через VPN
+        e.add_subscription(f"http://127.0.0.1:{WEB}/sub")
+        e.settings["mode"] = "vpn"
+        srv = next(x for x in e.servers if x.sub_id != "manual")
+        e.connect(srv)
+        c = cfg()
+        ob = [o for o in c["outbounds"] if o["tag"] == "warpaccel"]
+        check(ob and ob[0]["protocol"] == "wireguard" and "dialerProxy" not in json.dumps(ob[0]),
+              "WARP для ускорения — напрямую к Cloudflare, не через VPN-сервер")
+        check(yt_tag(c) == "warpaccel" and c["outbounds"][0]["tag"] == "proxy", f"YouTube → WARP, остальное → VPN: {yt_tag(c)}")
+        check(c.get("dns"), "с WARP ядро само ищет адреса (встроенный DNS)")
+        rules = routing.build_rules("vpn", "", "", "", dpi={"mode": "direct", "domains": ["youtube.com"]})
+        check(not any("domain:youtube.com" in r.get("domain", []) and _ot(r) == "direct" for r in rules),
+              "zapret во «Всё через VPN» по-прежнему не уводит YouTube мимо VPN")
+        # «Без VPN»: ядро без сервера — YouTube через WARP, остальное напрямую
+        e.disconnect()
+        e.set_method("off")
+        e.method_off()
+        check(e.accel_core and not e.connected and e.core_running and e.state()["accel_core"], "ускорение без VPN поднялось")
+        c = cfg()
+        main = [o for o in c["outbounds"] if o["tag"] == "proxy"]
+        check(main and main[0]["protocol"] == "freedom" and yt_tag(c) == "warpaccel",
+              f"без VPN: «через VPN» — напрямую, YouTube — WARP: {main[:1]}, {yt_tag(c)}")
+        check(not any(o["tag"].startswith(("pin", "m", "bk")) for o in c["outbounds"] if o["tag"] not in ("metrics",)),
+              "без VPN — никаких других серверов")
+        # WARP перестал работать → переключение при неудаче: zapret; ядро без сервера больше не нужно
+        works["warp"] = False
+        e.settings["autopilot"] = True
+        e._dpi_watch()
+        e._dpi_watch()
+        wait_idle(e)
+        check(e.dpi_mode == "zapret" and not e.accel_core, f"WARP → zapret, ядро остановлено: {e.dpi_mode!r}, {e.accel_core}")
+        check(e._dpi_pause.get("warp", 0) > time.time(), "к нерабочему WARP полчаса не возвращаемся")
+        # ByeDPI главный без VPN — тоже через ядро
+        e._dpi_pause.clear()
+        e.set_dpi({"dpi_main": "byedpi", "dpi_fallback": True})
+        e.start_dpi(verify=True)
+        c = cfg()
+        check(e.dpi_mode == "byedpi" and e.accel_core and yt_tag(c) == "byedpi", f"ByeDPI без VPN: {e.dpi_mode!r}")
+        # выключили ускорение → ядро остановлено
+        e.accel_off()
+        check(not e.dpi_mode and not e.accel_core and e.dpi_main() == "off" and not e._dpi_order(), "ускорение выключено")
+        # без переключения: WARP главный и не работает → ничего не включается
+        works["warp"] = False
+        e.set_dpi({"dpi_main": "warp", "dpi_fallback": False})
+        check(e.start_dpi(verify=True) == "" and not e.zapret.running_name, "без «переключаться» другие способы не трогаем")
+        # можно отключить ядро для «Без VPN» (тогда ByeDPI без VPN не работает, как раньше)
+        works["warp"] = True
+        e.settings["accel_core"] = False
+        e.start_dpi(verify=True)
+        check(e.dpi_mode == "warp" and not e.accel_core, "accel_core=False — ядро без сервера не запускается")
+        e.set_method("auto")
+        check(not e.accel_core, "ушли из «Без VPN» — ядра нет")
+    finally:
+        engmod.dpi.check_targets, tester.probe_data = orig_check, old_probe
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Zapret и ByeDPI: стратегии, подбор, маршрут, Автопереход и обновление")
 def t_dpi():
     root = "C:\\zapret" if sys.platform == "win32" else "/opt/zapret"
@@ -5087,13 +5218,13 @@ def t_methods():
         e.dpi_supported = True
         e.set_dpi = lambda vals: calls.append(("set", dict(vals))) or True
         e.setup_dpi = lambda: calls.append(("setup",)) or ""
-        e.settings.update(zapret_enabled=False, byedpi_role="off")
+        e.settings.update(zapret_enabled=False, byedpi_role="off", dpi_main="")
         e.method_off()
-        check(not e.connected and ("setup",) in calls and calls[0][1] == {"zapret_enabled": True, "byedpi_role": "backup"},
-              f"Без VPN: {calls}")
+        check(not e.connected and ("setup",) in calls and e.dpi_main() == "zapret" and e.dpi_fallback()
+              and e.settings["byedpi_role"] == "backup", f"Без VPN: {calls}, {e.dpi_main()}")
         # 1.26.1: в списке «Способ» выбран ByeDPI (главный ByeDPI, запасной Zapret) — «Без VPN» это не перебивает
         calls.clear()
-        e.settings.update(zapret_enabled=True, byedpi_role="main")
+        e.settings.update(zapret_enabled=True, byedpi_role="main", dpi_main="")
         e.method_off()
         check(not any(c[0] == "set" for c in calls) and ("setup",) in calls, f"ByeDPI главный остаётся: {calls}")
         check(e.method() == "auto", "способ меняет только кнопка (method_off сам его не трогает)")

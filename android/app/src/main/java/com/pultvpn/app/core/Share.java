@@ -27,13 +27,13 @@ public final class Share {
     /** Настройки, которые понимает телефон. */
     static final List<String> BOOLS = Arrays.asList("ru_direct", "autopilot", "dns_encrypted",
             "mask_auto", "whitelist_auto", "dpi_youtube", "dpi_discord", "sub_alerts",
-            "block_quic");
+            "block_quic", "dpi_fallback");
     static final List<String> TEXTS = Arrays.asList("proxy_list", "direct_list", "block_list",
             "dpi_custom");
     /** Настройки программы для Windows, которые на телефоне не нужны: пропускаются без предупреждения. */
     static final Set<String> WINDOWS_ONLY = new HashSet<String>(Arrays.asList("system_proxy", "game_mode",
             "auto_connect_on_start", "auto_update_hours", "geo_update_hours", "core_update_hours", "dpi_update_hours",
-            "zapret_enabled", "zapret_strategy", "byedpi_role", "byedpi_strategy", "byedpi_custom", "tun_enabled", "tun_engine", "leak_protection", "multi_enabled",
+            "dpi_main", "zapret_enabled", "zapret_strategy", "byedpi_role", "byedpi_strategy", "byedpi_custom", "tun_enabled", "tun_engine", "leak_protection", "multi_enabled",
             "background", "lan_auth", "ping_host", "ping_path", "auto_routes", "auto_stall", "torrent_route", "failover", "hotkey_enabled"));
 
     public static Map<String, Object> export(Map<String, Object> settings, boolean withSubs, boolean withServers,

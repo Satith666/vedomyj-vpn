@@ -1302,13 +1302,20 @@
       const D = S.dpi || {};
       const busy = taskOf("dpi");
       const cur = (D.strategies || []).find((s) => s.id === D.strategy);
+      const warpMain = D.main === "warp";
       let status;
       if (!D.enabled) status = t("dpi_off");
+      else if (D.warp_on) status = t("dpi_works_warp");
       else if (D.active) status = t("dpi_works", { m: cur ? cur.title : "", ago: ago(D.tested_at) });
       else if (D.tested_at) status = t("dpi_none");
       else status = t("dpi_not_yet");
-      safeHtml("#dpiTop", `<section class="card">
+      safeHtml("#dpiTop", `<div class="seg" role="radiogroup" aria-label="${esc(t("dpi_how"))}">
+          <button data-act="dpi-main" data-v="byedpi" aria-pressed="${!warpMain}">${esc(t("dpi_how_byedpi"))}</button>
+          <button data-act="dpi-main" data-v="warp" aria-pressed="${warpMain}">${esc(t("dpi_how_warp"))}</button></div>
+        <p class="hint seg-note">${esc(t(warpMain ? "dpi_how_warp_note" : "dpi_how_byedpi_note"))}</p>
+        <section class="card">
           ${swRow("dpi-flip", D.enabled, t("dpi_main"), status, 'data-k="dpi_enabled"')}
+          ${warpMain ? swRow("dpi-flip", D.fallback !== false, t("dpi_fb"), t("dpi_fb_text"), 'data-k="dpi_fallback"') : ""}
           ${swRow("dpi-flip", D.youtube, "YouTube", "", 'data-k="dpi_youtube"')}
           ${swRow("dpi-flip", D.discord, "Discord", "", 'data-k="dpi_discord"')}
           ${swRow("dpi-flip", D.without_vpn, t("dpi_novpn"), t("dpi_novpn_text"), 'data-k="dpi_without_vpn"')}</section>
@@ -1932,13 +1939,18 @@
     // обход замедлений
     "dpi-flip"(el) {
       const k = el.dataset.k;
-      const cur = { dpi_enabled: "enabled", dpi_youtube: "youtube", dpi_discord: "discord", dpi_without_vpn: "without_vpn" }[k];
+      const cur = { dpi_enabled: "enabled", dpi_youtube: "youtube", dpi_discord: "discord", dpi_without_vpn: "without_vpn", dpi_fallback: "fallback" }[k];
       const v = !(S.dpi || {})[cur];
       act("dpi_set", { values: { [k]: v } });
       if (k === "dpi_without_vpn" && v && S.status !== "on") act("filter_start");
       poll();
     },
     "dpi-pick"() { act("dpi_pick"); poll(); },
+    "dpi-main"(el) {
+      if (((S.dpi || {}).main || "byedpi") === el.dataset.v) return;
+      act("dpi_set", { values: { dpi_main: el.dataset.v } });
+      poll();
+    },
     "speed-test"() { act("speed_test"); poll(); },
     "dpi-choose"(el) { act("dpi_set", { values: { dpi_strategy: el.dataset.id } }); poll(); },
     "dpi-save"() { if (act("dpi_set", { values: { dpi_custom: $("#dpiCustom").value } }) !== undefined) toast(t("saved_ok"), "ok"); },

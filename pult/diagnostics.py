@@ -273,10 +273,9 @@ def run(e, include_selftest: bool = True, stop=None, progress=None, app_running:
                 r.ok(T(f"{name}: стратегия {strategy}", f"{name}: strategy {strategy}"))
         mode = e.dpi_mode
         if mode:
-            port = e.byedpi.port if mode == "byedpi" else None
-            res = e._check_dpi_path(port, light=True)
+            res = e._check_dpi_path(e.dpi_check_port(), light=True)
             okk = e._dpi_ok(res)
-            title = "Zapret" if mode == "zapret" else "ByeDPI"
+            title = e.DPI_TITLES.get(mode, mode)
             (r.ok if okk else r.warn)(
                 T(f"YouTube и Discord открываются через {title}", f"YouTube and Discord open via {title}") if okk
                 else T(f"С {title} YouTube или Discord не открываются", f"YouTube or Discord doesn't open with {title}"),

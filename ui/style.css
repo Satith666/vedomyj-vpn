@@ -1244,3 +1244,10 @@ textarea.input { height: auto; }
   .page:has(> .console) > #srvSection { grid-column: 1; grid-row: 1 / span 6; }
   .page:has(> .console) > :not(.console):not(#srvSection) { grid-column: 1; }
 }
+
+/* 1.32: галочка в выпадающем списке («Переключаться при неудаче») */
+.dd-item.dd-checkrow { gap: 10px; }
+.dd-check { flex: none; width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--faint);
+  display: inline-grid; place-items: center; }
+.dd-check.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.dd-check svg { width: 13px; height: 13px; stroke-width: 2.6; }

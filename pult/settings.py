@@ -101,6 +101,9 @@ DEFAULTS: dict = {
     "multi_enabled": True, "multi_map": {}, "multi_checked_at": 0,  # Мультисервер: сервис → ключ сервера  # маскировка включается сама для серверов, которым она помогает
     # обход замедлений YouTube и Discord
     "dpi_bg_pick": True,  # 1.32: стратегии zapret и ByeDPI подбираются в фоне, автонастройка их не ждёт
+    # 1.32: главный способ ускорения ("" — по старым ключам ниже: zapret) и «переключаться при неудаче»;
+    # accel_core — «Без VPN» с ByeDPI или WARP: ядро без сервера ведёт YouTube и Discord
+    "dpi_main": "", "dpi_fallback": True, "accel_core": True,
     "zapret_enabled": True, "zapret_strategy": "", "zapret_results": [], "zapret_tested_at": 0,
     "byedpi_role": "backup", "byedpi_strategy": "", "byedpi_custom": "", "byedpi_results": [], "byedpi_tested_at": 0,
     "dpi_youtube": True, "dpi_discord": True, "dpi_custom": "", "dpi_networks": {}, "last_dpi_check": 0,

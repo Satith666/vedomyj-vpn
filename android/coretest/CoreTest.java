@@ -2882,6 +2882,51 @@ public class CoreTest {
             }
         });
 
+        test("Ускорение 1.30: WARP для YouTube и Discord (и во «Всё через VPN»), при неудаче — обычный способ", () -> {
+            String priv = Warp.keypair(null)[0];
+            Map<String, Object> acct = Json.obj("private_key", priv, "peer", Warp.PEER_KEY, "v4", "172.16.0.2", "v6", "2606:4700:110:8a36::1");
+            String conf = Warp.buildConf(acct, Warp.preset(0));
+            Fake fw = new Fake(tmpDir());
+            Engine ew = engine(fw);
+            ew.addServers(link("accel1.example.com", "Раз") + "\n" + Links.awgLink(conf, Warp.NAME));
+            waitIdle(ew);
+            final boolean[] works = {true};
+            Engine.WARP_PROBE = s -> works[0];
+            try {
+                check("byedpi".equals(Json.str(ew.dpiState(), "main")) && Json.bool(ew.dpiState(), "fallback", false),
+                        "по умолчанию — обычный способ, «переключаться» включено");
+                ew.settings.put("mode", "vpn");
+                ew.connect();
+                waitIdle(ew);
+                ew.setDpi(Json.obj("dpi_main", "warp"));
+                waitIdle(ew);
+                check(ew.dpiWarpOn() && Json.bool(ew.dpiState(), "warp_on", false), "WARP для ускорения включился");
+                Map<String, Object> cfg = Json.parseObject(fw.lastConfig);
+                Map<String, Object> dob = null;
+                for (Object o : Json.list(cfg, "outbounds")) if (Dpi.OUTBOUND.equals(Json.str(Json.map(o), "tag"))) dob = Json.map(o);
+                check(dob != null && "wireguard".equals(Json.str(dob, "protocol")) && !Json.write(dob).contains("dialerProxy"),
+                        "выход «dpi» — WARP напрямую к Cloudflare, не через VPN-сервер");
+                check(Json.write(Json.map(cfg, "routing")).contains("\"outboundTag\":\"" + Dpi.OUTBOUND + "\""),
+                        "во «Всё через VPN» YouTube всё равно идёт через WARP");
+                // WARP не заработал: «переключаться» включено — обычный способ; выключено — без ускорения
+                works[0] = false;
+                ew.settings.put("dpi_main", "byedpi");
+                ew.setDpi(Json.obj("dpi_main", "warp"));
+                waitIdle(ew);
+                check(!ew.dpiWarpOn(), "WARP не заработал");
+                ew.settings.put("dpi_ok", true);
+                ew.settings.put("dpi_strategy", Dpi.STRATEGIES.get(0).id);
+                check(ew.dpiActive(), "при неудаче — обычный способ");
+                ew.setDpi(Json.obj("dpi_fallback", false));
+                check(!ew.dpiActive() && !Json.bool(ew.dpiState(), "fallback", true), "без «переключаться» — без ускорения");
+                String logs = String.join("\n", ew.logLines());
+                check(!logs.contains(priv), "ключ WARP не попадает в журнал");
+                ew.shutdown();
+            } finally {
+                Engine.WARP_PROBE = null;
+            }
+        });
+
         test("Семья, шаг 2: сеть торрентов — bencode, ed25519 (RFC 8032, BEP 44), ящики, части, «доставлена»", () -> {
             check(Dht.decode(Dht.encode(Json.obj("a", Arrays.asList((Object) 1L, "x"), "z", ""))) instanceof Map, "bencode туда и обратно");
             for (String bad : new String[]{"i01e", "i-0e", "5:abc", "d1:ai1e", "i1ex", "di1ei2ee"}) {

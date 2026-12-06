@@ -58,6 +58,8 @@ public final class XrayConfig {
         public Dpi.Strategy dpi;
         /** Порт локального ByeDPI, если способ обхода — ByeDPI. */
         public int dpiPort;
+        /** 1.30: выход "dpi" — свой WARP (YouTube и Discord через Cloudflare, мимо VPN-сервера); null — как раньше. */
+        public Map<String, Object> dpiWarp;
         /** Журнал соединений ядра ("" — не вести): по нему считается заблокированная реклама. */
         public String accessLog = "";
     }
@@ -424,7 +426,9 @@ public final class XrayConfig {
             outbounds.addAll(proxyObs);
         }
         outbounds.addAll(routeOutbounds(o.routes, o.coreVersion));
-        if (o.dpi != null) {
+        if (o.dpiWarp != null) {
+            outbounds.add(o.dpiWarp);
+        } else if (o.dpi != null) {
             outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion, o.dpiPort));
         }
         outbounds.add(Json.obj("tag", "block", "protocol", "blackhole"));
@@ -445,7 +449,7 @@ public final class XrayConfig {
         rules.add(Json.obj("type", "field", "inboundTag", Json.arr("dns-internal"), "outboundTag", "proxy"));
         rules.add(Json.obj("type", "field", "ip", new ArrayList<Object>(DNS_REMOTE), "port", "53,443",
                 "outboundTag", "proxy"));
-        rules.addAll(Routing.buildRules(settings, o.useGeo, o.dpi != null ? o.dpiDomains : null, o.routes));
+        rules.addAll(Routing.buildRules(settings, o.useGeo, o.dpi != null ? o.dpiDomains : null, o.routes, o.dpiWarp != null));
 
         Map<String, Object> cfg = new LinkedHashMap<String, Object>();
         cfg.put("log", logConfig(o));
@@ -473,7 +477,9 @@ public final class XrayConfig {
         }
         List<Object> outbounds = new ArrayList<Object>();
         outbounds.add(direct);
-        if (o.dpi != null) {
+        if (o.dpiWarp != null) {
+            outbounds.add(o.dpiWarp);
+        } else if (o.dpi != null) {
             outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion, o.dpiPort));
         }
         outbounds.add(Json.obj("tag", "block", "protocol", "blackhole"));

@@ -348,9 +348,9 @@ function closeMenu() {
 function openDropdown(anchor, groups, onPick) {
   const pop = $("#popover");
   pop.className = "popover dd-pop";
-  const row = it => `<div class="dd-item ${it.sel ? "is-sel" : ""} ${it.off ? "is-off" : ""} ${it.sub ? "dd-sub" : ""}" role="option"
-      aria-selected="${!!it.sel}" ${it.off ? 'aria-disabled="true"' : `data-pick="${it.id}" tabindex="0"`}>
-      <span class="dd-label">${esc(it.label)}${it.off && !it.quietOff ? " " + soonBadge() : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</span>
+  const row = it => `<div class="dd-item ${it.sel ? "is-sel" : ""} ${it.off ? "is-off" : ""} ${it.sub ? "dd-sub" : ""} ${it.check !== undefined ? "dd-checkrow" : ""}" role="${it.check !== undefined ? "menuitemcheckbox" : "option"}"
+      ${it.check !== undefined ? `aria-checked="${!!it.check}"` : `aria-selected="${!!it.sel}"`} ${it.off ? 'aria-disabled="true"' : `data-pick="${it.id}" tabindex="0"`}>
+      ${it.check !== undefined ? `<span class="dd-check ${it.check ? "on" : ""}" aria-hidden="true">${it.check ? icon("check") : ""}</span>` : ""}<span class="dd-label">${esc(it.label)}${it.off && !it.quietOff ? " " + soonBadge() : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</span>
       ${it.info ? `<button type="button" class="dd-more" data-info="${it.info}">${t("more")}</button>` : ""}</div>`;
   pop.innerHTML = `<div class="dd" role="listbox">${groups.map(g => g.head
     ? `${g.first ? "" : '<div class="dd-sep"></div>'}<div class="dd-head"><span class="dd-label">${esc(g.head)}${g.off ? " " + soonBadge() : ""}</span>
@@ -652,7 +652,7 @@ function routeHtml(on, connecting, awgOn, accelRun) {
   const line = `<span class="rt-line ${flow}" aria-hidden="true"></span>`;
   const live = S.live || {};
   const parts = [node("monitor", t("rt_pc"), t("rt_pc_sub"), true)];
-  if (accelRun && !awgOn) parts.push(node("bolt", t("rt_accel"), S.dpi.mode === "byedpi" ? "ByeDPI" : "zapret", true));
+  if (accelRun && !awgOn) parts.push(node("bolt", t("rt_accel"), DPI_TITLES[S.dpi.mode] || S.dpi.mode, true));
   if (awgOn) parts.push(node("layers", "AmneziaWG", S.awg.name || "", true));
   else if (S.connected && S.current) parts.push(node("server", `${S.current.cc || ""} ${t("rt_server")}`.trim(), S.current.name, true));
   else if (connecting) parts.push(node("server", t("rt_server"), "…", false));
@@ -662,16 +662,16 @@ function routeHtml(on, connecting, awgOn, accelRun) {
     <div class="rt-row">${parts.join(line)}</div></div>`;
 }
 
-/* «Способ» — ровный список сверху вниз. Zapret и ByeDPI — это способ «Без VPN» (только ускорение YouTube и
-   Discord) с тем или другим главным: zapret с запасным ByeDPI или наоборот. */
-const METHODS = ["auto", "server", "awg", "zapret", "byedpi"];
-const DPI_METHOD = { zapret: "zb", byedpi: "bz" };
+/* «Способ» — ровный список сверху вниз. Zapret, ByeDPI и WARP — это способ «Без VPN» (только ускорение YouTube и
+   Discord) с этим главным способом; остальное идёт напрямую. */
+const METHODS = ["auto", "server", "awg", "zapret", "byedpi", "warp"];
+const DPI_METHOD = { zapret: "zapret", byedpi: "byedpi", warp: "warp" };
 
 /* Какая строка списка выбрана: «Без VPN» показывается строкой того, кто сейчас главный в ускорении. */
 function methodRow(method) {
   if (method !== "off") return method;
-  const c = S.dpi ? dpiCombo() : "off";
-  return c === "bz" || c === "b" ? "byedpi" : "zapret";
+  const m = S.dpi ? dpiMain() : "off";
+  return DPI_METHOD[m] ? m : "zapret";
 }
 
 function methodRows(method) {
@@ -684,11 +684,12 @@ function methodRows(method) {
     awg: S.awg && S.awg.count ? (S.awg.name || t("m_awg_ready")) : t("m_awg_warp"),
     zapret: dpiOk ? t("m_zapret_sub") : t("dpi_st_win"),
     byedpi: dpiOk ? t("m_byedpi_sub") : t("dpi_st_win"),
+    warp: dpiOk ? t("m_warp_sub") : t("dpi_st_win"),
   };
   const pick = (S.engine && S.engine.pick) || "auto";
   if (pick !== "auto" && pick !== "awg") subs.server += ` · ${t(`i_eng_${pick}_name`)}`;
   const row = methodRow(method);
-  const empty = { server: !S.servers.some(s => s.supported && s.kind !== "awg"), zapret: !dpiOk, byedpi: !dpiOk };
+  const empty = { server: !S.servers.some(s => s.supported && s.kind !== "awg"), zapret: !dpiOk, byedpi: !dpiOk, warp: !dpiOk };
   return METHODS.map(id => {
     const sel = id === row;
     const btn = `<button type="button" class="m-opt ${sel ? "sel" : ""} ${empty[id] && !sel ? "m-empty" : ""}" role="radio" aria-checked="${sel}" data-act="method" data-method="${id}" title="${esc(subs[id])}">
@@ -712,6 +713,7 @@ function methodSubs(method) {
     awg: S.awg && S.awg.count ? (S.awg.name || t("m_awg_ready")) : t("m_awg_warp"),
     zapret: dpiOk ? t("m_zapret_sub") : t("dpi_st_win"),
     byedpi: dpiOk ? t("m_byedpi_sub") : t("dpi_st_win"),
+    warp: dpiOk ? t("m_warp_sub") : t("dpi_st_win"),
   };
   const pick = (S.engine && S.engine.pick) || "auto";
   if (pick !== "auto" && pick !== "awg") subs.server += ` · ${t(`i_eng_${pick}_name`)}`;
@@ -734,7 +736,7 @@ function methodListDropdown(anchor) {
   const subs = methodSubs(method);
   const dpiOk = !!(S.dpi && S.dpi.supported);
   const items = METHODS.map(id => ({ id: "m:" + id, label: t(`m_${id}`), note: subs[id], sel: id === row,
-    off: (id === "zapret" || id === "byedpi") && !dpiOk, quietOff: true }));
+    off: !!DPI_METHOD[id] && !dpiOk, quietOff: true }));
   const groups = [{ items }];
   const awgs = S.servers.filter(x => x.kind === "awg");
   if (awgs.length) {
@@ -772,15 +774,15 @@ function pickEngine(id) {
   });
 }
 
-function pickDpiCombo(id, thenOff) {
-  const v = DPI_COMBOS[id];
-  if (!v || !S.dpi) return;
-  const same = id === dpiCombo();
-  S.dpi.zapret.enabled = v.zapret_enabled;
-  S.dpi.byedpi.role = v.byedpi_role;
+/* Выбрать главный способ ускорения (thenOff — и сразу «Без VPN» с ним). */
+function pickDpiMain(main, thenOff) {
+  if (!S.dpi || !DPI_MAINS.includes(main)) return;
+  const same = main === dpiMain();
+  S.dpi.main = main;
   if (thenOff) S.method = "off";
   renderHero();
-  const set = same ? Promise.resolve({ ok: true }) : act("set_dpi", v);
+  if (page !== "home") renderPage(true);
+  const set = same ? Promise.resolve({ ok: true }) : act("set_dpi", { dpi_main: main });
   set.then(r => {
     if (r.ok && thenOff) return act("method", { method: "off" });
   }).then(() => scheduleRefresh(50));
@@ -807,7 +809,7 @@ function methodDropdown(anchor, id) {
     const [kind, arg] = v.split(/:(.*)/s);
     if (kind === "eng") return pickEngine(arg);
     if (kind === "pick") return ACTIONS.pick_server();
-    if (kind === "dpi") return pickDpiCombo(arg, true);
+    if (kind === "dpi") return pickDpiMain(arg, true);
     if (kind === "awg") {
       if (arg === "new") return modalAwgStart();
       S.method = "awg";
@@ -823,7 +825,7 @@ function methodDropdown(anchor, id) {
 function quickOnCount() {
   const st = S.settings || {};
   const d = S.dpi || {};
-  return [!!d.supported && (dpiOn("zapret") || dpiOn("byedpi")), !!(S.wl || {}).on, !!st.dns_encrypted, !!st.kill_switch,
+  return [!!d.supported && dpiMain() !== "off", !!(S.wl || {}).on, !!st.dns_encrypted, !!st.kill_switch,
     st.auto_routes !== false,
     (S.method || "auto") === "auto", !!st.multi_enabled].filter(Boolean).length;
 }
@@ -831,10 +833,10 @@ function quickOnCount() {
 function toggleRows() {
   const st = S.settings;
   const d = S.dpi || {};
-  const accelOn = !!d.supported && (dpiOn("zapret") || dpiOn("byedpi"));
+  const accelOn = !!d.supported && dpiMain() !== "off";
   const accelSub = !d.supported ? t("dpi_st_win") : !accelOn ? t("off")
     : S.busy && /zapret|byedpi|ускорен|стратег|accelerat|strateg/i.test(S.busy) ? S.busy + "…"
-    : d.mode ? t("accel_running", { e: d.mode === "byedpi" ? "ByeDPI" : "zapret" }) + (S.connected && st.discord_via_vpn !== false ? t("accel_discord_vpn") : "")
+    : d.mode ? t("accel_running", { e: DPI_TITLES[d.mode] || d.mode }) + (S.connected && st.discord_via_vpn !== false && d.mode !== "warp" ? t("accel_discord_vpn") : "")
     : t("dpi_st_setup");
   const row = (name, sub, control, wide = false) => `<div class="tg-row ${wide ? "tg-wide" : ""}"><span class="tg-text"><b>${esc(name)}</b>
       <small title="${esc(sub)}">${esc(sub)}</small></span>${control}</div>`;
@@ -912,35 +914,41 @@ function dpiStatus(which) {
 
 const dpiOn = which => which === "zapret" ? S.dpi.zapret.enabled : S.dpi.byedpi.role !== "off";
 
-/* Способ обхода целиком: zb — Zapret, запасной ByeDPI; bz — наоборот; z, b — только один; off — выключено. */
-function dpiCombo() {
-  const z = dpiOn("zapret"), b = dpiOn("byedpi");
-  if (z && b) return S.dpi.byedpi.role === "main" ? "bz" : "zb";
-  return z ? "z" : b ? "b" : "off";
+/* 1.32: ускорение — один главный способ (Zapret, ByeDPI или WARP) и галочка «Переключаться при неудаче»
+   (не помог главный — программа сама пробует следующий). Старый сервер без main — по zapret и ByeDPI. */
+const DPI_MAINS = ["zapret", "byedpi", "warp", "off"];
+const DPI_TITLES = { zapret: "Zapret", byedpi: "ByeDPI", warp: "WARP" };
+function dpiMain() {
+  const d = S.dpi || {};
+  if (DPI_MAINS.includes(d.main)) return d.main;
+  if (!d.zapret) return "off";
+  return d.byedpi.role === "main" ? "byedpi" : d.zapret.enabled ? "zapret" : d.byedpi.role !== "off" ? "byedpi" : "off";
 }
-const DPI_COMBOS = {
-  zb: { zapret_enabled: true, byedpi_role: "backup" }, bz: { zapret_enabled: true, byedpi_role: "main" },
-  z: { zapret_enabled: true, byedpi_role: "off" }, b: { zapret_enabled: false, byedpi_role: "main" },
-  off: { zapret_enabled: false, byedpi_role: "off" },
-};
+const dpiFb = () => !!(S.dpi && S.dpi.fallback);
 
 function dpiComboBtn(compact = false) {
-  const c = dpiCombo();
+  const m = dpiMain();
+  const sub = m === "off" ? t("accel_m_off_sub") : dpiFb() ? t("accel_fb_on_sub") : t("accel_fb_off_sub");
   return `<button type="button" class="dd-btn ${compact ? "dd-compact" : ""}" data-dd="dpi" aria-haspopup="listbox" aria-expanded="false"
-      aria-label="${esc(t("sel_dpi"))}" ${S.dpi.supported ? "" : "disabled"}><b>${esc(t(`i_dpi_${c}_name`))}</b>${compact ? "" : `<span>— ${esc(t(`dpi_${c}_sub`))}</span>`}${icon("down")}</button>`;
+      aria-label="${esc(t("sel_dpi"))}" title="${esc(sub)}" ${S.dpi.supported ? "" : "disabled"}><b>${esc(t(`i_accel_${m}_name`))}</b>${compact ? "" : `<span>— ${esc(sub)}</span>`}${icon("down")}</button>`;
 }
 
 function dpiDropdown(anchor) {
-  const c = dpiCombo();
+  const m = dpiMain();
+  const fb = dpiFb();
   openDropdown(anchor, [
-    { items: ["zb", "bz", "z", "b", "off"].map(id => ({ id, label: t(`i_dpi_${id}_name`), info: `dpi_${id}`, sel: c === id })) },
+    { head: t("accel_main_head"), first: true,
+      items: DPI_MAINS.map(id => ({ id, label: t(`i_accel_${id}_name`), note: t(`accel_m_${id}_sub`), info: `accel_${id}`, sel: m === id })) },
+    { items: [{ id: "fb", label: t("accel_fb"), note: t("accel_fb_note"), check: fb, off: m === "off", quietOff: true }] },
   ], id => {
-    if (id === c) return;
-    const v = DPI_COMBOS[id];
-    S.dpi.zapret.enabled = v.zapret_enabled;
-    S.dpi.byedpi.role = v.byedpi_role;
-    renderPage(true);
-    act("set_dpi", v).then(() => scheduleRefresh(50));
+    if (id === "fb") {
+      S.dpi.fallback = !fb;
+      renderHero();
+      if (page !== "home") renderPage(true);
+      return act("set_dpi", { dpi_fallback: !fb }).then(() => scheduleRefresh(50));
+    }
+    if (id === m) return;
+    pickDpiMain(id, false);
   });
 }
 
@@ -1454,9 +1462,9 @@ function dpiStatusCard(which) {
   ].filter(Boolean);
   const last = d.last && d.last.mode === which ? d.last : null;
   const control = sw(on, `data-act="dpi_toggle" data-which="${which}" aria-label="${esc(t(`i_${which}_name`))}"`, !d.supported);
-  const combo = dpiCombo();
-  const roleHint = !on ? "" : combo === "zb" ? t(which === "zapret" ? "role_main_z" : "role_backup_b")
-    : combo === "bz" ? t(which === "zapret" ? "role_backup_z" : "role_main_b") : t("role_only");
+  const main = dpiMain();
+  const roleHint = !on ? "" : main === which ? t(dpiFb() ? "role_main" : "role_only")
+    : t("role_backup", { m: DPI_TITLES[main] || main });
   return `<section class="card card-pad dpi-status">
     <div class="dpi-status-top">
       <span class="dpi-ico">${icon(which === "zapret" ? "key" : "split")}</span>
@@ -3574,7 +3582,7 @@ const ACTIONS = {
     if (DPI_METHOD[m]) {  // Zapret или ByeDPI — «Без VPN» с этим главным
       if (!(S.dpi && S.dpi.supported)) return toast(t("dpi_st_win"), "info", 4000);
       if (S.method === "off" && methodRow("off") === m) return;
-      return pickDpiCombo(DPI_METHOD[m], true);
+      return pickDpiMain(DPI_METHOD[m], true);
     }
     if (!m || m === S.method) return;
     if (m === "awg" && !(S.awg && S.awg.count)) return modalAwgStart();
@@ -3649,9 +3657,13 @@ const ACTIONS = {
     const which = el.dataset.which;
     const v = el.getAttribute("aria-checked") !== "true";
     el.setAttribute("aria-checked", String(v));
-    const z = which === "zapret" ? v : dpiOn("zapret");
-    const b = which === "byedpi" ? v : dpiOn("byedpi");
-    const args = DPI_COMBOS[z && b ? (S.dpi.byedpi.role === "main" ? "bz" : "zb") : z ? "z" : b ? "b" : "off"];
+    // включили — станет главным, если ускорение было выключено, иначе — запасным; выключили главный —
+    // главным станет следующий (при «переключаться») или ускорение выключится
+    const main = dpiMain();
+    let args;
+    if (v) args = main === "off" ? { dpi_main: which } : { dpi_fallback: true };
+    else if (which === main) args = { dpi_main: dpiFb() ? (["zapret", "byedpi", "warp"].find(x => x !== which) || "off") : "off" };
+    else args = { dpi_fallback: false };
     act("set_dpi", args).then(() => scheduleRefresh(50));
   },
   dpi_site: el => {

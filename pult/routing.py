@@ -280,9 +280,11 @@ def build_rules(mode: str, user_proxy: str, user_direct: str, user_block: str, r
     # Ниже своих правил, выше встроенных списков
     add_routes([r for r in routes or [] if r.get("auto")])
     # обход замедлений: YouTube и Discord идут напрямую (их чинит zapret) или через ByeDPI, а не через VPN.
-    # В «Глобальной» маршрутизации всё идёт через VPN — там обход не используется.
-    if dpi and mode != "vpn" and dpi.get("domains"):
-        add([f"domain:{d}" for d in dpi["domains"]], [], "byedpi" if dpi.get("mode") == "byedpi" else "direct")
+    # В «Всё через VPN» zapret и ByeDPI не используются (VPN и так справляется), а WARP — да:
+    # он и нужен, чтобы видео не шло через VPN-сервер (быстрее, не тратит трафик подписки).
+    if dpi and dpi.get("domains") and (mode != "vpn" or dpi.get("mode") == "warp"):
+        tag = {"byedpi": "byedpi", "warp": "warpaccel"}.get(dpi.get("mode"), "direct")
+        add([f"domain:{d}" for d in dpi["domains"]], [], tag)
     # Мультисервер: сервисы, которые не открываются через основной сервер, — через свой сервер
     for m in multi or []:
         add([f"domain:{d}" for d in m["domains"]], [], m["tag"])

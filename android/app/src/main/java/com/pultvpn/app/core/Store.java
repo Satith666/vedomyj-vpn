@@ -73,6 +73,7 @@ public final class Store {
                 "dpi_tested_at", 0L,
                 "dpi_results", new ArrayList<Object>(),
                 "dpi_without_vpn", false,
+                "dpi_main", "", "dpi_fallback", true, "dpi_warp_ok", false,
                 // блокировка рекламы
                 "encrypt_data", true,
                 "app_lock", false,

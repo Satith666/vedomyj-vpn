@@ -197,7 +197,7 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   await page.waitForTimeout(150);
-  ok(mPop.names === "Авто,VPN-сервер,AmneziaWG,Zapret,ByeDPI" && mPop.notes === 5 && mPop.gap >= 0 && mPop.gap <= 12
+  ok(mPop.names === "Авто,VPN-сервер,AmneziaWG,Zapret,ByeDPI,WARP" && mPop.notes === 6 && mPop.gap >= 0 && mPop.gap <= 12
     && Math.abs(mPop.left) <= 2,
     "«Способ»: список Авто / VPN-сервер / AmneziaWG / Zapret / ByeDPI с пояснениями, всплывает прямо у кнопки", JSON.stringify(mPop));
   await page.click('#hero [data-dd="engine"]');
@@ -415,6 +415,36 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
     }
   }
   ok(tight.length === 0, "Отступы: текст и кнопки не прилипают к краям и друг к другу", tight.slice(0, 6).join(" | "));
+
+  // 1.32: ускорение — главный способ (Zapret / ByeDPI / WARP / выкл.) и галочка «Переключаться при неудаче»
+  await page.evaluate(() => go("home"));
+  const accel = await page.evaluate(() => {
+    const keep = JSON.stringify(S.dpi);
+    S.dpi = Object.assign({}, S.dpi, { supported: true, main: "warp", fallback: true });
+    const holder = document.createElement("div");
+    holder.innerHTML = dpiComboBtn();
+    document.body.appendChild(holder);
+    const btn = holder.querySelector("[data-dd=dpi]");
+    const label = btn.querySelector("b").textContent;
+    dpiDropdown(btn);
+    const pop = document.querySelector("#popover");
+    const res = {
+      label,
+      head: (pop.querySelector(".dd-head") || {}).textContent || "",
+      items: [...pop.querySelectorAll(".dd-item[role=option]")].map(x => x.dataset.pick).join(","),
+      sel: (pop.querySelector(".dd-item.is-sel") || { dataset: {} }).dataset.pick,
+      check: (pop.querySelector(".dd-checkrow") || { getAttribute: () => "" }).getAttribute("aria-checked"),
+      mark: !!pop.querySelector(".dd-check.on svg"),
+      oldWords: /запасн/i.test(pop.textContent),
+    };
+    closeMenu();
+    holder.remove();
+    S.dpi = JSON.parse(keep);
+    return res;
+  });
+  ok(accel.label === "WARP" && accel.items === "zapret,byedpi,warp,off" && accel.sel === "warp" && accel.check === "true"
+    && accel.mark && !accel.oldWords && /Главный/.test(accel.head),
+    "Ускорение: главный способ (Zapret / ByeDPI / WARP / выкл.) и галочка «Переключаться при неудаче»", JSON.stringify(accel));
 
   ok(errors.length === 0, "В консоли нет ошибок", errors.slice(0, 3).join(" | "));
   await browser.close();

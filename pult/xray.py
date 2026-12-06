@@ -559,11 +559,15 @@ def build_run_config(server: Server, settings: dict, ports: dict, access_log: st
     if dpi and dpi.get("mode") == "byedpi" and dpi.get("port"):
         outbounds.append({"tag": "byedpi", "protocol": "socks",
                           "settings": {"servers": [{"address": "127.0.0.1", "port": int(dpi["port"])}]}})
+    if dpi and dpi.get("mode") == "warp" and dpi.get("outbound"):
+        # 1.32: YouTube и Discord — через свой WARP напрямую к Cloudflare (с шумом), мимо VPN-сервера
+        outbounds += [bind_outbound(o, bind) for o in fm_for_core([dict(dpi["outbound"], tag="warpaccel")], core_version)]
     rules = [{"type": "field", "inboundTag": ["health-in"], "outboundTag": "proxy"}]
     if ports.get("direct") or ports.get("direct_http"):
         rules.append({"type": "field", "inboundTag": ["direct-in", "direct-http-in"], "outboundTag": "direct"})
     # WARP (WireGuard) сам ищет адреса сайтов встроенным DNS ядра — без него спросил бы DNS провайдера
-    use_dns = bool(tun) or encrypted or server.protocol == "wireguard" or any(r.get("warp") for r in routes or [])
+    use_dns = bool(tun) or encrypted or server.protocol == "wireguard" or any(r.get("warp") for r in routes or []) \
+        or bool(dpi and dpi.get("mode") == "warp" and dpi.get("outbound"))
     if tun and tun.get("engine") == "xray":
         outbounds.append({"tag": "dns-out", "protocol": "dns"})
         rules.append({"type": "field", "inboundTag": ["tun-in"], "port": 53, "outboundTag": "dns-out"})

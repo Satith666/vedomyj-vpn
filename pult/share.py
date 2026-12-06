@@ -87,6 +87,8 @@ FIELDS = {
     "geo_update_hours": _hours,
     "core_update_hours": _hours,
     "dpi_update_hours": _hours,
+    "dpi_main": _choice("", "zapret", "byedpi", "warp", "off"),
+    "dpi_fallback": _bool,
     "zapret_enabled": _bool,
     "zapret_strategy": _strategy_name,
     "byedpi_role": _choice("main", "backup", "off"),

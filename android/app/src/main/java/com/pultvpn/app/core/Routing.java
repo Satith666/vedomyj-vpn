@@ -291,6 +291,12 @@ public final class Routing {
      */
     public static List<Object> buildRules(Map<String, Object> settings, boolean useGeo, List<String> dpiDomains,
                                           List<Map<String, Object>> routes) {
+        return buildRules(settings, useGeo, dpiDomains, routes, false);
+    }
+
+    /** dpiAllModes — обход через WARP: работает и во «Всё через VPN» (видео не идёт через VPN-сервер). */
+    public static List<Object> buildRules(Map<String, Object> settings, boolean useGeo, List<String> dpiDomains,
+                                          List<Map<String, Object>> routes, boolean dpiAllModes) {
         List<Object> rules = new ArrayList<Object>();
         add(rules, LAN_DOMAINS, PRIVATE_IPS, "direct");
         // QUIC (UDP 443) мимо российских сайтов — блок: браузер и YouTube сразу переходят на обычное соединение.
@@ -314,7 +320,7 @@ public final class Routing {
         // свои маршруты сервисов: другой сервер, свой прокси, обход замедления
         addRoutes(rules, routes, false);
         // обход замедлений: YouTube и Discord напрямую с дроблением, а не через VPN («Глобальный» — всё через VPN)
-        if (dpiDomains != null && !dpiDomains.isEmpty() && !"vpn".equals(Json.str(settings, "mode", "vpn"))) {
+        if (dpiDomains != null && !dpiDomains.isEmpty() && (dpiAllModes || !"vpn".equals(Json.str(settings, "mode", "vpn")))) {
             List<String> d = new ArrayList<String>();
             for (String x : dpiDomains) {
                 d.add("domain:" + x);

@@ -681,10 +681,12 @@ class UIServer:
         if action == "stop_dpi":
             return task("Выключаю обход замедлений", e.stop_dpi)
         if action == "set_dpi":
-            vals = {k: a[k] for k in ("zapret_enabled", "dpi_youtube", "dpi_discord", "byedpi_role", "dpi_custom")
-                    if k in a}
+            vals = {k: a[k] for k in ("zapret_enabled", "dpi_youtube", "dpi_discord", "byedpi_role", "dpi_custom",
+                                      "dpi_main", "dpi_fallback") if k in a}
             if e.set_dpi(vals):
                 st = e.settings
+                if vals.get("dpi_main") == "warp" and e.dpi_mode != "warp":
+                    return task("Включаю WARP для YouTube и Discord", e.setup_dpi)
                 # включили способ, для которого ещё не подобрана стратегия — сразу подбираем
                 need = (st.get("zapret_enabled") and not st.get("zapret_strategy")) or \
                     (st.get("byedpi_role") != "off" and not st.get("byedpi_strategy"))

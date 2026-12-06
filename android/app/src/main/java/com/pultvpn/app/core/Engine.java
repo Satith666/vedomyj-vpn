@@ -8077,13 +8077,68 @@ public final class Engine {
     private int dpiFails;
 
     /** Обход проверен и работает. */
-    boolean dpiActive() {
-        return Json.bool(settings, "dpi_enabled", true) && Json.bool(settings, "dpi_ok", false)
-                && Dpi.find(Json.str(settings, "dpi_strategy")) != null;
+    public boolean dpiActive() {
+        if (!Json.bool(settings, "dpi_enabled", true)) {
+            return false;
+        }
+        if (dpiWarpOn()) {
+            return true;
+        }
+        if ("warp".equals(Json.str(settings, "dpi_main")) && !Json.bool(settings, "dpi_fallback", true)) {
+            return false;  // главный — WARP, он не работает, а переключаться при неудаче не разрешено
+        }
+        return Json.bool(settings, "dpi_ok", false) && Dpi.find(Json.str(settings, "dpi_strategy")) != null;
+    }
+
+    /** 1.30: главный способ ускорения — WARP, и он работает в этой сети (обманки подобраны). */
+    public boolean dpiWarpOn() {
+        return Json.bool(settings, "dpi_enabled", true) && "warp".equals(Json.str(settings, "dpi_main"))
+                && Json.bool(settings, "dpi_warp_ok", false) && ownWarp() != null;
+    }
+
+    /** WARP для ускорения: создать (если нет), подобрать обманки для сети. Не вышло — при «переключаться» обычный способ. */
+    void dpiWarpSetup() {
+        boolean ok = false;
+        try {
+            if (ownWarp() == null) {
+                progress(Text.t("Создаю бесплатный WARP для ускорения", "Creating free WARP for the boost"));
+                createWarp();
+            }
+            ok = warpPick() != null;
+        } catch (Cancelled c) {
+            throw c;
+        } catch (RuntimeException e) {
+            log("WARP для ускорения: " + e.getMessage(), "WARP for the boost: " + e.getMessage());
+        }
+        synchronized (lock) {
+            settings.put("dpi_warp_ok", ok);
+        }
+        saveSettings();
+        if (ok) {
+            log("Ускорение YouTube и Discord: работает WARP.", "YouTube and Discord boost: WARP is working.");
+        } else if (Json.bool(settings, "dpi_fallback", true)) {
+            log("WARP для ускорения не заработал — ускоряю обычным способом.", "WARP for the boost didn't work — using the regular method.");
+            if (!Json.bool(settings, "dpi_ok", false)) {
+                dpiPickFlow(true);
+            }
+        } else {
+            log("WARP для ускорения не заработал.", "WARP for the boost didn't work.");
+        }
     }
 
     /** Способ обхода для ядра; ByeDPI — запустить (или оставить работающий). Не запустился — дробление ядра. */
     void dpiForCore(XrayConfig.Options o) {
+        if (dpiWarpOn()) {
+            try {
+                o.dpiWarp = warpXray(warpSaved(), null, Dpi.OUTBOUND, true).outbound;
+                o.dpi = Dpi.STRATEGIES.get(0);
+                o.dpiPort = 0;
+                byedpiStopAll();
+                return;
+            } catch (RuntimeException e) {
+                log("WARP для ускорения: " + e.getMessage(), "WARP for the boost: " + e.getMessage());
+            }
+        }
         Dpi.Strategy s = dpiStrategy();
         if (s.isByeDpi()) {
             try {
@@ -8253,17 +8308,25 @@ public final class Engine {
     public void setDpi(Map<String, Object> in) {
         boolean recheck = false;
         boolean apply = false;
+        boolean warpSetup = false;
         synchronized (lock) {
-            for (String k : new String[]{"dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_without_vpn"}) {
+            for (String k : new String[]{"dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_without_vpn", "dpi_fallback"}) {
                 if (in.get(k) instanceof Boolean && !in.get(k).equals(settings.get(k))) {
                     settings.put(k, in.get(k));
                     apply = true;
-                    recheck |= !"dpi_without_vpn".equals(k) && !"dpi_enabled".equals(k);
+                    recheck |= !"dpi_without_vpn".equals(k) && !"dpi_enabled".equals(k) && !"dpi_fallback".equals(k);
                 }
             }
             Object custom = in.get("dpi_custom");
             if (custom instanceof String && ((String) custom).length() <= 20000 && !custom.equals(settings.get("dpi_custom"))) {
                 settings.put("dpi_custom", custom);
+                apply = true;
+            }
+            Object main = in.get("dpi_main");
+            if (("byedpi".equals(main) || "warp".equals(main)) && !main.equals(Json.str(settings, "dpi_main"))) {
+                settings.put("dpi_main", main);
+                settings.put("dpi_enabled", true);
+                warpSetup = "warp".equals(main);
                 apply = true;
             }
             Object strat = in.get("dpi_strategy");
@@ -8277,7 +8340,15 @@ public final class Engine {
             }
         }
         saveSettings();
-        if (recheck && Json.bool(settings, "dpi_enabled", true)) {
+        if (warpSetup) {
+            runTask(Text.t("Включаю WARP для YouTube и Discord", "Turning on WARP for YouTube and Discord"), "dpi", new Runnable() {
+                @Override
+                public void run() {
+                    dpiWarpSetup();
+                    applyCore();
+                }
+            });
+        } else if (recheck && Json.bool(settings, "dpi_enabled", true)) {
             final Dpi.Strategy chosen = Dpi.find(Json.str(in, "dpi_strategy"));
             runTask(Text.t("Проверяю обход замедления", "Checking the throttling bypass"), "dpi", new Runnable() {
                 @Override
@@ -8315,6 +8386,9 @@ public final class Engine {
                     "discord", Json.bool(settings, "dpi_discord", true), "custom", Json.str(settings, "dpi_custom"),
                     "without_vpn", Json.bool(settings, "dpi_without_vpn", false), "strategy", Json.str(settings, "dpi_strategy"),
                     "ok", Json.bool(settings, "dpi_ok", false), "active", dpiActive(),
+                    "main", "warp".equals(Json.str(settings, "dpi_main")) ? "warp" : "byedpi",
+                    "fallback", Json.bool(settings, "dpi_fallback", true), "warp_on", dpiWarpOn(),
+                    "warp_own", ownWarp() != null,
                     "tested_at", Json.num(settings, "dpi_tested_at", 0), "results", Json.list(settings, "dpi_results"),
                     "strategies", strategies, "routes", dpiRoutesUsed());
         }
