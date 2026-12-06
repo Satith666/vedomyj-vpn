@@ -103,7 +103,11 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   const routeOk = await page.locator(".route .rt-node").count();
   ok(routeOk >= 2, "Путь трафика на главном экране", `звеньев: ${routeOk}`);
 
-  // 1.26.1: маршрутизация, подключение и движок — снова на главном (и в «Дополнительно»); Мультисервер и Автопереход
+  // 1.31: маршрутизация, подключение, движок и переключатели — в панели «Настройки» у «Автонастройки»;
+  // закрыта — их нет на экране, открыта — все на месте (и в «Дополнительно»)
+  const closedSel = await page.evaluate(() => document.querySelectorAll('#hero [data-dd="route"], #hero .tg-grid').length);
+  if (!(await page.evaluate(() => !!document.querySelector("#quickPanel")))) await page.click('[data-act="quick_toggle"]');
+  await page.waitForSelector("#quickPanel");
   const homeSel = await page.evaluate(() => ["route", "conn", "engine"].map(d => document.querySelectorAll(`#hero [data-dd="${d}"]`).length).join(""));
   const homeSw = await page.evaluate(() => [
     document.querySelectorAll('#hero [data-act="tile_set"][data-key="multi_enabled"]').length,
@@ -204,13 +208,14 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.waitForTimeout(400);
   ok(engPick === "xray", "Движок выбирается в списке «Движок» на главном", engPick);
 
-  // одна колонка: «Связь» и «Способ» одной ширины, переключатели — плитками по две в ряд; «Автонастройка ▾»
+  // одна карточка: «Способ» под кнопкой, панель «Настройки» внутри карточки, переключатели — плитками по две в ряд
   const col = await page.evaluate(() => {
     const a = document.querySelector(".con-main").getBoundingClientRect();
-    const b = document.querySelector(".con-opts").getBoundingClientRect();
+    const m = document.querySelector(".con-main .method-row").getBoundingClientRect();
+    const q = document.querySelector("#quickPanel").getBoundingClientRect();
     const tiles = [...document.querySelectorAll(".tg-grid .tg-row:not(.tg-wide)")].map((e) => Math.round(e.getBoundingClientRect().left));
-    return { edges: [Math.round(a.left - b.left), Math.round(a.right - b.right)], below: b.top > a.bottom,
-      cols: new Set(tiles).size, tiles: tiles.length };
+    return { inside: q.left >= a.left && q.right <= a.right && q.bottom <= a.bottom, below: q.top > m.bottom,
+      cols: new Set(tiles).size, tiles: tiles.length, cards: document.querySelectorAll("#hero .con-card").length };
   });
   await page.click('[data-dd="auto_scope"]');
   await page.waitForSelector("#popover:not([hidden]) .dd");
@@ -218,10 +223,10 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   await page.waitForTimeout(150);
-  ok(Math.abs(col.edges[0]) <= 1 && Math.abs(col.edges[1]) <= 1 && col.below && col.cols === 2 && col.tiles === 4
+  ok(closedSel === 0 && col.inside && col.below && col.cols === 2 && col.tiles === 4 && col.cards === 1
     && scopeItems.length >= 2 && /Во всех подписках/.test(scopeItems[0]),
-    "Главный экран в одну колонку: «Способ» под связью, переключатели по два в ряд; «Автонастройка ▾» — выбор подписки",
-    `${JSON.stringify(col)} | ${scopeItems.join(" / ")}`);
+    "Главный экран проще: настройки — в панели «Настройки» (закрыта — их не видно), плитки по две в ряд; «Автонастройка ▾» — выбор подписки",
+    `${closedSel} ${JSON.stringify(col)} | ${scopeItems.join(" / ")}`);
   // окно уже (масштаб Windows, размер окна): ничего не уменьшается целиком, текст того же размера, списки — у кнопок
   const font = () => page.evaluate(() => [getComputedStyle(document.querySelector(".con-main .hero-state")).fontSize,
     document.documentElement.style.zoom || "", document.documentElement.classList.contains("fit")].join("|"));
@@ -240,8 +245,10 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   ok(wide === narrow && wide.endsWith("|false") && rgap >= 0 && rgap <= 12,
     "Узкое окно: текст того же размера, окно не уменьшается целиком, список открывается у своей кнопки", `${wide} / ${narrow} / ${rgap}`);
 
-  // 5в. «Не работает» и «Белые списки» — ряд из двух одинаковых кнопок
-  const nwBox = await page.locator(".nw-row .nw-cell").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+  // 5в. «Не работает» — кнопка внизу карточки; «Белые списки» — переключатель в панели
+  if (!(await page.evaluate(() => !!document.querySelector("#quickPanel")))) await page.click('[data-act="quick_toggle"]');
+  const nwBox = await page.evaluate(() => [document.querySelectorAll('.con-foot [data-act="nw_open"]').length,
+    document.querySelectorAll('#quickPanel [data-act="wl_toggle"][role="switch"]').length]);
   await page.click('[data-act="wl_toggle"]');
   await page.waitForTimeout(900);
   const wlOn = await page.getAttribute('[data-act="wl_toggle"]', "aria-checked");
@@ -249,8 +256,8 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.click('[data-act="wl_toggle"]');
   await page.waitForTimeout(900);
   const wlOff = await page.getAttribute('[data-act="wl_toggle"]', "aria-checked");
-  ok(nwBox.length === 2 && Math.abs(nwBox[0] - nwBox[1]) <= 1 && wlOn === "true" && wlOff === "false" && wlSet !== false,
-    "«Не работает» и «Белые списки» в один ряд, галочка переключается", `${nwBox} ${wlOn} ${wlOff}`);
+  ok(nwBox.join("") === "11" && wlOn === "true" && wlOff === "false" && wlSet !== false,
+    "«Не работает» внизу карточки, «Белые списки» переключаются в панели", `${nwBox} ${wlOn} ${wlOff}`);
   await page.click('[data-act="nw_open"]');
   await page.waitForSelector("#nwBox [data-nwsel]");
   await page.click('#nwBox [data-nwsel="Telegram"]');

@@ -509,10 +509,9 @@ function heroLive() {
   if (connecting) cls = "is-busy";
   const ping = S.connected ? live.ping : null;
   const [down, downU] = rate(live.proxy_down);
-  const exit = S.connected ? (live.exit_loc ? countryName(live.exit_loc) : "…") : "—";
-  const stats = `<div class="${S.connected ? pingClass(ping) : ""}"><dt>${t("stat_ping")}</dt><dd>${S.connected && ping != null ? `${ping}<small>${t("ms")}</small>` : "—"}</dd></div>
-          <div><dt>${t("stat_speed")}</dt><dd>${S.connected ? `${down}<small>${downU}</small>` : "—"}</dd></div>
-          <div><dt>${t("stat_exit")}</dt><dd>${esc(exit)}</dd></div>`;
+  // 1.31: пинг и скорость — две маленькие цифры в строке «Пути трафика» (страна выхода уже там же)
+  const stats = S.connected ? `<span class="lv ${pingClass(ping)}" title="${esc(t("stat_ping"))}">${icon("signal")}${ping != null ? `${ping}<small>${t("ms")}</small>` : "—"}</span>
+          <span class="lv" title="${esc(t("stat_speed"))}">${icon("speed")}${down}<small>${downU}</small></span>` : "";
   return { cls: cls ? `power ${cls}` : "power", stats };
 }
 
@@ -563,6 +562,9 @@ function renderHero() {
       aria-expanded="false" aria-label="${esc(t("auto_scope_dd"))}" title="${esc(t("auto_scope_dd"))}">${icon("down")}</button></span>`;
   const hv = healthVerdict();
   const J = S.journal || {};
+  // 1.31 «Проще»: на виду — кнопка, сервер, способ, путь трафика. Маршрутизация, подключение, движок,
+  // белые списки и переключатели — в панели «Настройки подключения» (кнопка рядом с «Автонастройкой»).
+  const qn = quickOnCount();
   const html = `
     <div class="con-grid">
       <div class="con-card con-main">
@@ -575,25 +577,28 @@ function renderHero() {
             <div class="hero-state">${stateText}</div>
             <div class="hero-server ${pickAwg && S.awg && !S.awg.client ? "awg-need" : ""}">${line}</div>
           </div>
-          ${autoBtn}
+          <div class="hero-actions">
+            ${autoBtn}
+            <button type="button" class="btn btn-small quick-btn ${quickOpen ? "open" : ""}" data-act="quick_toggle" aria-expanded="${quickOpen}"
+              aria-controls="quickPanel" title="${esc(t("quick_title"))}">${icon("sliders")}<span>${t("quick_btn")}</span>${qn ? `<i class="quick-n">${qn}</i>` : ""}${icon("down")}</button>
+          </div>
         </div>
-        ${routeHtml(on, connecting, awgOn, accelRun)}
-        <dl class="stats" id="heroStats"></dl>
-        <div class="selects home-selects">${connSelects("h")}</div>
-        ${nwRowHtml()}
-        <div class="con-foot">
-          <button type="button" class="link-btn con-health" data-nav="status"><i class="dot ${hv.cls}"></i>${esc(hv.short)}</button>
-          <span class="hint">${esc(t("journal_auto_short", { h: J.auto_hour || 0 }))}</span>
-          <button type="button" class="link-btn con-more" data-nav="more">${t("all_settings")}</button>
-        </div>
-      </div>
-      <div class="con-card con-opts">
-        <div class="opt-head">
-          <h2 class="con-title" id="methodTitle">${t("method_title")}</h2>
+        <div class="method-row">
+          <span class="con-title" id="methodTitle">${t("method_title")}</span>
           ${methodPicker(method)}
           <button type="button" class="btn btn-small" data-act="pick_server">${t("m_change")}</button>
         </div>
-        <div class="tg-grid">${toggleRows()}</div>
+        ${routeHtml(on, connecting, awgOn, accelRun)}
+        ${quickOpen ? `<div class="quick" id="quickPanel" role="region" aria-label="${esc(t("quick_title"))}">
+          <div class="selects home-selects">${connSelects("h")}</div>
+          <div class="tg-grid">${toggleRows()}</div>
+        </div>` : ""}
+        <div class="con-foot">
+          <button type="button" class="link-btn con-health" data-nav="status"><i class="dot ${hv.cls}"></i>${esc(hv.short)}</button>
+          <span class="hint">${esc(t("journal_auto_short", { h: J.auto_hour || 0 }))}</span>
+          <button type="button" class="btn btn-small nw-btn" data-act="nw_open">${icon("alert")}${t("nw_btn")}</button>
+          <button type="button" class="link-btn con-more" data-nav="more">${t("all_settings")}</button>
+        </div>
       </div>
     </div>${whatWorksHtml()}`;
   // пересобираем только если что-то правда поменялось: иначе кнопка под курсором не пересоздаётся
@@ -615,8 +620,8 @@ function routeHtml(on, connecting, awgOn, accelRun) {
   else if (connecting) parts.push(node("server", t("rt_server"), "…", false));
   const exit = S.connected ? (live.exit_loc ? countryName(live.exit_loc) : "…") : awgOn ? t("rt_via_awg") : t("rt_direct");
   parts.push(node("globe", t("rt_net"), exit, on || accelRun));
-  return `<div class="route" aria-label="${esc(t("rt_title"))}"><span class="rt-title">${t("rt_title")}</span>
-    <div class="rt-row">${parts.join(line)}</div></div>`;
+  return `<div class="route" aria-label="${esc(t("rt_title"))}" title="${esc(t("rt_title"))}">
+    <div class="rt-row">${parts.join(line)}</div><span class="rt-live" id="heroStats"></span></div>`;
 }
 
 /* «Способ» — ровный список сверху вниз. Zapret и ByeDPI — это способ «Без VPN» (только ускорение YouTube и
@@ -774,17 +779,15 @@ function methodDropdown(anchor, id) {
   });
 }
 
-/* «Не работает» и «Белые списки» — ряд из двух одинаковых кнопок под переключателями. */
-function nwRowHtml() {
-  const w = S.wl || {};
-  const sub = !w.on ? t("wl_sub_off") : !w.servers ? t("wl_sub_noservers") : w.manual ? t("wl_sub_manual") : t("wl_sub_auto");
-  return `<div class="nw-row">
-    <button type="button" class="nw-cell" data-act="nw_open">${icon("alert")}
-      <span class="nw-text"><b>${t("nw_btn")}</b><small>${esc(t("nw_btn_sub"))}</small></span></button>
-    <button type="button" class="nw-cell wl-cell ${w.on ? "on" : ""}" role="checkbox" aria-checked="${!!w.on}" data-act="wl_toggle">
-      <span class="wl-box" aria-hidden="true">${w.on ? icon("check") : ""}</span>
-      <span class="nw-text"><b>${t("wl_name")}</b><small>${esc(sub)}</small></span></button>
-  </div>`;
+/* Панель «Настройки подключения»: открыта или нет — помнится между запусками окна. */
+let quickOpen = (() => { try { return localStorage.getItem("quickOpen") === "1"; } catch (e) { return false; } })();
+
+/* Сколько переключателей панели включено — цифра на закрытой кнопке. */
+function quickOnCount() {
+  const st = S.settings || {};
+  const d = S.dpi || {};
+  return [!!d.supported && (dpiOn("zapret") || dpiOn("byedpi")), !!(S.wl || {}).on, !!st.dns_encrypted,
+    (S.method || "auto") === "auto", !!st.multi_enabled].filter(Boolean).length;
 }
 
 function toggleRows() {
@@ -804,8 +807,10 @@ function toggleRows() {
   const autoSub = !autoOn ? t("off") : S.backup ? t("tile_backup", { name: S.backup.name }) : t("on");
   const multi = S.multi || { map: [] };
   const multiSub = !st.multi_enabled ? t("off") : (multi.map || []).length ? t("multi_n", { n: multi.map.length }) : t("multi_none");
+  const w = S.wl || {};
+  const wlSub = !w.on ? t("wl_sub_off") : !w.servers ? t("wl_sub_noservers") : w.manual ? t("wl_sub_manual") : t("wl_sub_auto");
   return row(t("accel_name"), accelSub, accelCtl, true)
-    + row(t("i_ads_name"), adsSide(), sw(st.block_ads, `data-act="tile_ads" aria-label="${esc(t("i_ads_name"))}"`))
+    + row(t("wl_name"), wlSub, sw(w.on, `data-act="wl_toggle" aria-label="${esc(t("wl_name"))}"`))
     + row(t("i_dns_name"), st.dns_encrypted ? t("dns_on_sub") : t("off"),
       sw(st.dns_encrypted, `data-act="tile_set" data-key="dns_encrypted" aria-label="${esc(t("i_dns_name"))}"`))
     + row(t("i_autopilot_name"), autoSub, sw(autoOn, `data-act="home_autopilot" aria-label="${esc(t("i_autopilot_name"))}"`))
@@ -992,8 +997,9 @@ function subSection(sub, servers) {
     `<b>${t("provider_msg")}</b> ${sub.notices.map(esc).join("; ")}`, sub.count ? "" : esc(t("provider_msg_hint")))}</div>` : "";
   return `<section class="sub ${collapsed ? "collapsed" : ""}" data-sub="${sub.id}">
     <header class="sub-head">
-      <button class="icon-btn plain sub-toggle" data-toggle="${sub.id}" aria-expanded="${!collapsed}" aria-label="${t("toggle_sub")}">${icon("down")}</button>
-      <div class="sub-title"><b>${esc(sub.name)}</b><span class="sub-meta">${esc(meta.join(" · "))}</span></div>
+      <button type="button" class="sub-toggle" data-toggle="${sub.id}" aria-expanded="${!collapsed}" title="${esc(t(collapsed ? "sub_unfold" : "sub_fold"))}">
+        <span class="sub-chev" aria-hidden="true">${icon("down")}</span>
+        <span class="sub-title"><b>${esc(sub.name)}</b><span class="sub-meta">${esc(meta.join(" · "))}</span></span></button>
       ${u.total ? `<span class="usage-bar" title="${pct}%"><i style="width:${pct}%"></i></span>` : ""}
       <button class="icon-btn plain" data-menu="sub" data-id="${sub.id}" aria-label="${t("sub_menu")}" aria-expanded="false">${icon("more")}</button>
     </header>
@@ -3759,6 +3765,11 @@ const ACTIONS = {
     });
   },
   nw_open: () => modalNotWorking(),
+  quick_toggle: () => {
+    quickOpen = !quickOpen;
+    try { localStorage.setItem("quickOpen", quickOpen ? "1" : "0"); } catch (e) { /* окно без хранилища */ }
+    renderHero();
+  },
   accel: el => {
     const v = el.getAttribute("aria-checked") !== "true";
     el.setAttribute("aria-checked", String(v));

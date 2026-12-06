@@ -1088,3 +1088,64 @@ textarea.input { height: auto; }
   .con-main .rt-row { flex-wrap: nowrap; }
   .con-main .rt-line { display: block; }
 }
+
+/* ---------- 1.31 «Проще»: одна карточка связи ----------
+   На виду — кнопка, сервер, «Способ» и путь трафика с пингом и скоростью. Маршрутизация, подключение, движок
+   и переключатели — в панели «Настройки» рядом с «Автонастройкой» (открыта или нет — помнится). */
+.hero-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; align-self: flex-start; flex-wrap: wrap; justify-content: flex-end; }
+.hero-actions .hero-auto, .hero-actions .auto-split { align-self: auto; }
+.quick-btn { gap: 6px; height: 30px; }
+.quick-btn > .i:last-of-type { width: 14px; height: 14px; transition: transform .15s; }
+.quick-btn.open { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
+.quick-btn.open > .i:last-of-type { transform: rotate(180deg); }
+.quick-n { font-style: normal; font: 600 11px var(--font-num); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  display: inline-grid; place-items: center; background: var(--panel-3); color: var(--soft); }
+.quick-btn.open .quick-n { background: var(--accent); color: var(--bg); }
+.method-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.method-row .con-title { margin: 0; flex: none; font-size: 14px; font-weight: 600; color: var(--soft); }
+.method-row .btn-small { flex: none; height: 36px; padding: 0 12px; font-size: 12.5px; }
+.method-row .m-pick { height: 36px; }
+.con-main .route { display: flex; align-items: center; gap: 14px; padding: 7px 12px; border-radius: 12px; }
+.con-main .route .rt-row { flex: 1 1 auto; min-width: 0; }
+.rt-live { display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.rt-live:empty { display: none; }
+.lv { display: inline-flex; align-items: baseline; gap: 3px; font: 600 14px var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lv .i { width: 13px; height: 13px; align-self: center; color: var(--faint); margin-right: 2px; }
+.lv small { font: 400 11.5px var(--font); color: var(--muted); }
+.lv.good { color: var(--good); } .lv.warn { color: var(--warn); } .lv.bad { color: var(--bad); }
+.quick { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 14px; background: var(--bg);
+  border: 1px solid var(--line); animation: quickIn .16s ease-out; }
+@keyframes quickIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .quick { animation: none; } }
+.quick .tg-grid .tg-row { background: var(--panel); }
+.con-main .con-foot { gap: 10px; }
+.con-foot .nw-btn { margin-left: auto; height: 28px; }
+.con-foot .nw-btn .i { width: 15px; height: 15px; color: var(--warn); }
+.con-foot .nw-btn + .con-more { margin-left: 4px; }
+@media (max-width: 560px) {
+  .method-row { flex-wrap: wrap; } .method-row .m-pick { flex: 1 1 100%; order: 3; }
+  .con-main .route { flex-wrap: wrap; } .hero-actions { width: 100%; justify-content: flex-start; }
+  .con-foot .nw-btn { margin-left: 0; }
+}
+
+/* Группы серверов: сворачивается нажатием на всю строку, стрелка — крупная кнопка */
+.sub-head { padding: 6px 8px; gap: 6px; }
+.sub-toggle { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 6px; border: 0;
+  border-radius: 10px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sub-toggle:hover { background: var(--panel-2); }
+.sub-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sub-chev { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px;
+  background: var(--panel-2); border: 1px solid var(--line-2); color: var(--soft); }
+.sub-toggle:hover .sub-chev { background: var(--panel-3); color: var(--text); }
+.sub-chev .i { width: 18px; height: 18px; transition: transform .15s; }
+.sub.collapsed .sub-chev .i { transform: rotate(-90deg); }
+.sub-toggle .sub-title { flex: 1 1 auto; }
+#srvSection .sub-head { padding-top: 4px; padding-bottom: 4px; }
+
+/* Переключатели вкладок («Сервис / Программа / Сайт» и др.): видно, что это переключатель и что выбрано */
+.seg { padding: 4px; gap: 2px; background: var(--bg); border: 1px solid var(--line-2); }
+.seg button { padding: 6px 15px; font-size: 13.5px; color: var(--soft); cursor: pointer; transition: background .12s, color .12s; }
+.seg button:hover:not([aria-checked="true"]) { background: var(--panel-2); color: var(--text); }
+.seg button[aria-checked="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent-line); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
