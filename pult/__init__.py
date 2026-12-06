@@ -1,4 +1,4 @@
 """VEDOMYJ VPN — ядро программы."""
 
 APP_NAME = "VEDOMYJ VPN"
-APP_VERSION = "1.31.1"
+APP_VERSION = "1.32.0"

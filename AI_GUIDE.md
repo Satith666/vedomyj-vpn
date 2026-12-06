@@ -136,9 +136,11 @@ VEDOMYJ VPN — клиент VPN для Windows (и приложение для 
 
 ## Zapret и ByeDPI: как устроено
 
-- Настройки: `zapret_enabled`, `zapret_strategy`, `byedpi_role` (`main` / `backup` / `off`), `byedpi_strategy`, `dpi_youtube`, `dpi_discord`, `dpi_custom`, `dpi_update_hours`. Способ обхода в интерфейсе (`DPI_COMBOS` в app.js) — это сочетание `zapret_enabled` и `byedpi_role`.
-- Работает **один способ за раз** (`engine.dpi_mode`): `zapret`, `byedpi` или пусто (YouTube и Discord через VPN). Одновременно на одних сайтах они мешают друг другу.
-- Маршрут: в «Умной» маршрутизации сайты обхода идут после своих правил пользователя — `direct` (их ускоряет zapret) или в outbound `byedpi` (SOCKS на `127.0.0.1`). В «Глобальной» обход не используется.
+- Настройки (1.32): `dpi_main` (`zapret` / `byedpi` / `warp` / `off`; `""` — старые настройки, главный считается по `zapret_enabled` и `byedpi_role`) и `dpi_fallback` («Переключаться при неудаче»). `engine.dpi_main()`, `dpi_fallback()`, `_dpi_order()` (главный + остальные: zapret → ByeDPI → WARP). `_set_dpi_main()` пишет и старые ключи `zapret_enabled`, `byedpi_role` — их читают подбор стратегий, обновления, файл настроек, «Семья». Ещё: `zapret_strategy`, `byedpi_strategy`, `dpi_youtube`, `dpi_discord`, `dpi_custom`, `dpi_update_hours`. В интерфейсе — `dpiMain()` / `dpiFb()` / `pickDpiMain()` (app.js), у списка — галочка (`check` у пункта `openDropdown`).
+- Работает **один способ за раз** (`engine.dpi_mode`): `zapret`, `byedpi`, `warp` или пусто (YouTube и Discord как всё остальное). Одновременно на одних сайтах они мешают друг другу.
+- Маршрут: в «Умной» маршрутизации сайты обхода идут после своих правил пользователя — `direct` (их ускоряет zapret), в outbound `byedpi` (SOCKS на `127.0.0.1`) или `warpaccel` (свой WARP с шумом, напрямую к Cloudflare, `_warp_accel_ob`; обманки — `warp_pick()` / `warp_nets`). В «Всё через VPN» zapret и ByeDPI не используются, WARP — да.
+- WARP для ускорения: `_start_warp_accel(verify)`; своего WARP нет — создаётся сам, если главный WARP или включён `warp_fallback`. Не помог — `_dpi_pause["warp"]` на 30 минут, дальше запасные способы.
+- Без VPN (`method == "off"`): zapret работает сам, а для ByeDPI и WARP поднимается ядро без сервера — `ACCEL` (freedom как «proxy», режим smart, без своих серверов и мультисервера), флаг `accel_core`, `_accel_core_sync()` (зовётся из `_set_dpi_mode`, `method_off`, `set_method`); упало — сторож перезапускает до 3 раз, не вышло — `_take_down()` (системный прокси возвращается). Настройка `accel_core` (по умолчанию да).
 - Подбор: `pick_zapret()` / `pick_byedpi()` перебирают стратегии и меряют YouTube/Discord; результат и стратегия для сети (`dpi_networks`) сохраняются.
 - Автопереход: `_dpi_watch()` раз в 5 минут; после двух неудач `dpi_failover()`: другая рабочая стратегия → ByeDPI → VPN и жёлтый «!».
 - Обновление: `update_dpi()` сверяет номер версии на GitHub и качает, только если вышла новая; работающий winws останавливается перед заменой файлов.
@@ -280,3 +282,10 @@ VEDOMYJ VPN — клиент VPN для Windows (и приложение для 
 - Группы серверов: вся строка заголовка — кнопка `.sub-toggle` (крупная стрелка `.sub-chev`). Вкладки `.seg` — с рамкой и подсветкой выбранной.
 - Телефон: kill switch — системный («Постоянный VPN» + «Блокировать подключения без VPN»), строка `kill_name` в переключателях ведёт в настройки Android (`always-on`).
 - Выбор человека во время автонастройки — счётчик `_user_conn_n` (часы Windows идут шагами ~16 мс, сравнение времени давало ничью).
+
+### 1.32 — как в Happ, автонастройка, WARP для ускорения (заметки для следующих правок)
+- Широкое окно (≥1120 px): `.app` — сетка 76 px + остальное, слева `<nav class="rail">` (`renderRail()`, `RAIL`), главная — две колонки, карточка `.console` справа (430 px, sticky). `#familyBtn` и `#moreBtn` в широком окне спрятаны — их заменяет панель. Карточка — container queries (`.con-main`, точки 680 и 520 px).
+- «Выгрузить процессы»: `engine.unload_processes()` → `unload.py` (функции из `admin_helper`: `list_processes`, `find_own`, `kill_pid`) — только по полному пути своих файлов; остатки с правами администратора — команда помощника `kill_own` (без аргументов).
+- Автонастройка: `_quick_start()` (лучший сервер, проверенный за `QUICK_START_HOURS` = 24 ч), после проверки сервисов `_bad_services()` → «Экономия» → `mode = vpn`; включает `auto_routes`; подбор обхода — `_dpi_pick_later()` (настройка `dpi_bg_pick`). На телефоне автонастройки этого вида нет.
+- Телефон: `dpi_main` (`byedpi` / `warp`), `dpi_fallback`, `dpi_warp_ok`; `dpiWarpOn()`, `dpiWarpSetup()`; WARP — выход `dpi` (`Options.dpiWarp`), правило — во всех режимах (`Routing.buildRules(..., dpiAllModes)`).
+- Тесты: `t_accel_warp` (ПК), «Ускорение 1.30» в CoreTest, проверка списка ускорения в `ui_check.js`.
