@@ -2715,6 +2715,10 @@ def t_accel_warp():
         tester.probe_data = fake_probe
         e.startup()
         e.xray_ver = "26.10.31"
+
+        def no_create():
+            raise RuntimeError("WARP в этой сети не отвечает ни с одним набором обманок")  # в проверке — без Cloudflare
+        e.create_warp = no_create  # без настоящей сети: на GitHub регистрация прошла бы по-настоящему
         # старые настройки (до 1.32) читаются как раньше
         e.settings.update(dpi_main="", zapret_enabled=True, byedpi_role="backup")
         check(e.dpi_main() == "zapret" and e.dpi_fallback() and e._dpi_order() == ["zapret", "byedpi", "warp"],
@@ -2732,7 +2736,7 @@ def t_accel_warp():
               and e._dpi_order() == ["warp", "zapret", "byedpi"], f"WARP главный: {e._dpi_order()}")
         st = e.dpi_state()
         check(st["main"] == "warp" and st["fallback"] and not st["warp"]["own"], f"состояние для окна: {st['main']}")
-        # своего WARP нет и создавать сам программа не может (в проверках) — WARP пропускается, дальше zapret
+        # своего WARP нет и создать не вышло (нет сети) — WARP пропускается, дальше zapret
         e.settings["zapret_strategy"] = "general (ALT2)"
         e.settings["byedpi_strategy"] = "--split 1+s --tlsrec 1+s"
         got = e.start_dpi(verify=True)
