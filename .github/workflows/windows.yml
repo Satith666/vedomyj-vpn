@@ -39,6 +39,27 @@ jobs:
         run: python -m pult.selftest
 
       # дальше — даже если самопроверка нашла ошибку: за один запуск видно всё
+      # 1.30 «Своя Амнезия»: официальный клиент AmneziaWG для Windows собирается здесь из исходников (его же
+      # build.bat) — программа будет поднимать туннель сама, без установки приложения Amnezia
+      - name: AmneziaWG из исходников (официальный код, сборка здесь)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = gh api repos/amnezia-vpn/amneziawg-windows-client/releases/latest --jq .tag_name
+          Write-Host "AmneziaWG для Windows, выпуск $tag"
+          git clone -q --depth 1 --branch $tag https://github.com/amnezia-vpn/amneziawg-windows-client awgsrc
+          Push-Location awgsrc
+          Get-ChildItem -Name | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
+          cmd /c "build.bat 2>&1"
+          Write-Host "Код выхода сборки: $LASTEXITCODE"
+          Pop-Location
+          Get-ChildItem awgsrc -Recurse -Include *.exe,*.dll -ErrorAction SilentlyContinue | Select-Object -First 40 |
+            ForEach-Object { Write-Host ("Собрано: {0} {1} байт" -f $_.FullName, $_.Length) }
+
       - name: Клиент AmneziaWG (официальный, из его выпусков на GitHub)
         if: success() || failure()
         timeout-minutes: 8
