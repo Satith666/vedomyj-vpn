@@ -112,6 +112,14 @@ public final class Api {
                 return true;
             case "awg_info":
                 return e.awgInfo(Json.str(a, "key"));
+            case "awg_connect":
+                if (!e.awgConnect(Json.str(a, "key"))) {
+                    throw new Engine.UserError(Text.t("Подожди: сейчас выполняется другая задача.", "Wait: another task is running."));
+                }
+                return true;
+            case "awg_disconnect":
+                e.awgDisconnect();
+                return true;
             case "warp_create":
                 if (!e.warpCreateTask()) {
                     throw new Engine.UserError(Text.t("Подожди: сейчас выполняется другая задача.", "Wait: another task is running."));

@@ -82,6 +82,80 @@ public final class Engine {
         Map<String, Object> netInfo();
     }
 
+    /** 1.30: свой клиент AmneziaWG — официальная библиотека туннеля Amnezia внутри приложения (без их приложения). */
+    public interface AwgTunnel {
+        boolean awgAvailable();
+
+        /** Поднять туннель с этим конфигом (.conf AmneziaWG); прежний — заменить. */
+        void awgStart(String conf) throws Exception;
+
+        void awgStop();
+
+        boolean awgRunning();
+    }
+
+    private volatile String awgOnKey = "";
+
+    public boolean awgInApp() {
+        return p instanceof AwgTunnel && ((AwgTunnel) p).awgAvailable();
+    }
+
+    /** Ключ сервера AmneziaWG, который сейчас работает внутри программы ("" — нет). */
+    public String awgOn() {
+        String k = awgOnKey;
+        if (!k.isEmpty() && !(p instanceof AwgTunnel && ((AwgTunnel) p).awgRunning())) {
+            awgOnKey = "";  // туннель закрылся сам (система забрала VPN, другой VPN)
+            return "";
+        }
+        return k;
+    }
+
+    /** Включить AmneziaWG внутри программы. key "" — последний или первый конфиг AmneziaWG. */
+    public boolean awgConnect(final String key) {
+        if (!awgInApp()) {
+            throw new UserError(Text.t("В этой сборке нет своего AmneziaWG — открой приложение AmneziaWG.",
+                    "This build has no built-in AmneziaWG — open the AmneziaWG app."));
+        }
+        return runTask(Text.t("Включаю AmneziaWG", "Turning on AmneziaWG"), "connect", new Runnable() {
+            @Override
+            public void run() {
+                Map<String, Object> info = awgInfo(key);
+                String k = Json.str(info, "key");
+                String conf = Json.str(info, "conf");
+                if (k.isEmpty() || conf.isEmpty()) {
+                    throw new UserError(Text.t("Нет конфига AmneziaWG.", "No AmneziaWG config."));
+                }
+                if (!"off".equals(status())) { // одновременно работает только один VPN
+                    disconnect();
+                }
+                try {
+                    ((AwgTunnel) p).awgStart(conf);
+                } catch (Exception e) {
+                    awgOnKey = "";
+                    log("AmneziaWG не включился: " + e.getMessage(), "AmneziaWG did not turn on: " + e.getMessage());
+                    throw new UserError(Text.t("AmneziaWG не включился: ", "AmneziaWG did not turn on: ") + e.getMessage());
+                }
+                awgOnKey = k;
+                synchronized (lock) {
+                    settings.put("last_awg_key", k);
+                }
+                saveSettings();
+                log("AmneziaWG «" + Json.str(info, "name") + "» включён внутри программы (весь трафик телефона — через него).",
+                        "AmneziaWG “" + Json.str(info, "name") + "” is on inside the app (all phone traffic goes through it).");
+                changed();
+            }
+        });
+    }
+
+    public void awgDisconnect() {
+        if (p instanceof AwgTunnel && !awgOnKey.isEmpty()) {
+            ((AwgTunnel) p).awgStop();
+            log("AmneziaWG выключен.", "AmneziaWG is off.");
+        }
+        awgOnKey = "";
+        changed();
+    }
+
     /** 1.29: настоящий ByeDPI на телефоне (локальный SOCKS5 на 127.0.0.1). */
     public interface ByeDpi {
         boolean byedpiAvailable();
@@ -2873,6 +2947,9 @@ public final class Engine {
     }
 
     void connectFlow() {
+        if (!awgOnKey.isEmpty()) { // одновременно работает только один VPN: свой AmneziaWG — выключить
+            awgDisconnect();
+        }
         synchronized (lock) {
             status = "connecting";
         }
@@ -2989,6 +3066,9 @@ public final class Engine {
     public void disconnect() {
         conn.stop = true; // прервать подключение, если оно идёт
         vpnUntil = 0;
+        if (!awgOnKey.isEmpty()) { // «Выключить» — и свой AmneziaWG тоже
+            awgDisconnect();
+        }
         boolean wasVpn;
         synchronized (lock) {
             wasVpn = !"off".equals(status);
@@ -6749,6 +6829,8 @@ public final class Engine {
                     "auto", Json.bool(settings, "app_update", true)));
             st.put("ads", adsState());
             st.put("dpi", dpiState());
+            st.put("awg_in_app", awgInApp());  // 1.30: свой AmneziaWG внутри программы
+            st.put("awg_on", awgOn());
             st.put("routes", routesState());
             st.put("share", Json.obj("on", shareOn, "ip", shareIp, "kind", hotspotKind,
                     "socks", Json.num(settings, "share_socks_port", 10810), "http", Json.num(settings, "share_http_port", 10811),

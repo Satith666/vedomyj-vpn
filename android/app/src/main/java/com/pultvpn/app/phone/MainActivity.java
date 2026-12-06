@@ -57,6 +57,8 @@ public final class MainActivity extends Activity {
     static final int REQ_NOTIFY = 5;
     static final int REQ_FILTER = 6;
     static final int REQ_UNLOCK = 7;
+    static final int REQ_AWG = 8;
+    private String awgPendingKey = "";
     static final long RELOCK_MS = 60000; // свернули больше чем на минуту — снова спросить
 
     // блокировка приложения экраном блокировки телефона (пин, графический ключ, отпечаток)
@@ -364,6 +366,18 @@ public final class MainActivity extends Activity {
                 emit(Json.obj("type", "error", "text", Text.t(
                         "Без разрешения на VPN подключиться нельзя. Нажми «Подключить» и выбери «ОК».",
                         "Without VPN permission the app can't connect. Tap Connect and choose OK.")));
+            }
+        } else if (requestCode == REQ_AWG) {
+            if (resultCode == RESULT_OK) {
+                try {
+                    Api.call(App.engine(), "awg_connect", Json.obj("key", awgPendingKey));
+                } catch (Exception ex) {
+                    emit(Json.obj("type", "error", "text", Text.shorten(String.valueOf(ex.getMessage()), 300)));
+                }
+            } else {
+                emit(Json.obj("type", "error", "text", Text.t(
+                        "Без разрешения на VPN AmneziaWG не включится. Нажми «Включить здесь» и выбери «ОК».",
+                        "Without VPN permission AmneziaWG can't start. Tap Turn on here and choose OK.")));
             }
         } else if (requestCode == REQ_FILTER) {
             if (resultCode == RESULT_OK) {
@@ -835,6 +849,27 @@ public final class MainActivity extends Activity {
                 });
                 return true;
             }
+            case "awg_connect":
+                // свой AmneziaWG — это тоже VPN телефона: без разрешения Android сначала спрашиваем его
+                if (VpnService.prepare(this) != null) {
+                    awgPendingKey = Json.str(a, "key", "");
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            Intent prep = VpnService.prepare(MainActivity.this);
+                            if (prep == null) {
+                                return;
+                            }
+                            try {
+                                startActivityForResult(prep, REQ_AWG);
+                            } catch (ActivityNotFoundException ex) {
+                                emit(Json.obj("type", "error", "text", Text.t("Android не дал включить VPN.", "Android did not allow VPN.")));
+                            }
+                        }
+                    });
+                    return true;
+                }
+                return Api.call(e, action, a);
             case "filter_start":
                 // защита без VPN тоже работает через туннель VPN — нужно то же разрешение Android
                 ui(new Runnable() {

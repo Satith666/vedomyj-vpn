@@ -34,6 +34,15 @@ if (!coreAar.exists() || !coreMark.exists() || coreMark.text.trim() != coreTag) 
     coreMark.text = coreTag
 }
 
+// ---------- AmneziaWG (1.30) ----------
+// Официальная библиотека туннеля AmneziaWG (amnezia-vpn/amneziawg-android) собирается из исходников
+// на GitHub (android.yml) и кладётся в app/libs/awg-tunnel.aar. Без неё «Включить здесь» не соберётся.
+if (!file('libs/awg-tunnel.aar').exists()) {
+    throw new GradleException('Нет библиотеки AmneziaWG (app/libs/awg-tunnel.aar). Её собирает GitHub (android.yml); ' +
+            'для сборки у себя: git clone --recurse-submodules https://github.com/amnezia-vpn/amneziawg-android, ' +
+            './gradlew :tunnel:assembleRelease и скопируй tunnel/build/outputs/aar/tunnel-release.aar в app/libs/awg-tunnel.aar')
+}
+
 // ---------- ключ подписи ----------
 // Обновить приложение поверх старой версии можно, только если ключ тот же. Ключ создаётся один раз
 // в папке keystore и потом всегда используется. Не теряй его и не публикуй.
@@ -125,6 +134,9 @@ android {
 
 dependencies {
     implementation files('libs/libv2ray.aar')
+    implementation files('libs/awg-tunnel.aar')
+    implementation 'androidx.annotation:annotation:1.9.1'
+    implementation 'androidx.collection:collection:1.4.5'
     implementation 'com.github.mwiede:jsch:0.2.22'
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
 }

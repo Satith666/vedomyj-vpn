@@ -25,7 +25,7 @@ import java.util.Map;
 import libv2ray.Libv2ray;
 
 /** То, что движку даёт Android: ядро Xray, VPN, точка доступа, SSH, сведения о телефоне для проверки. */
-final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.DeviceInfo, Engine.Traffic, Engine.Notices, Engine.Crypto,
+final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.AwgTunnel, Engine.DeviceInfo, Engine.Traffic, Engine.Notices, Engine.Crypto,
         Engine.NetInfo, Engine.CertStore {
     private static final String KEY_ALIAS = "vedomyj_secrets";
 
@@ -75,6 +75,61 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.De
     }
 
     /** Какая сеть под VPN: Wi-Fi (и открытый ли он — Android 12+), мобильная или другая. */
+    // ---------- 1.30: свой AmneziaWG — официальная библиотека туннеля Amnezia (собрана из исходников) ----------
+
+    private org.amnezia.awg.backend.GoBackend awgBackend;
+    private final org.amnezia.awg.backend.Tunnel awgTunnel = new org.amnezia.awg.backend.Tunnel() {
+        @Override
+        public String getName() {
+            return "vedomyj";
+        }
+
+        @Override
+        public void onStateChange(org.amnezia.awg.backend.Tunnel.State newState) {
+            // состояние программа спрашивает сама (awgRunning)
+        }
+    };
+
+    @Override
+    public boolean awgAvailable() {
+        try {
+            Class.forName("org.amnezia.awg.backend.GoBackend");
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
+    public synchronized void awgStart(String conf) throws Exception {
+        if (awgBackend == null) {
+            awgBackend = new org.amnezia.awg.backend.GoBackend(ctx);
+        }
+        org.amnezia.awg.config.Config c = org.amnezia.awg.config.Config.parse(
+                new java.io.ByteArrayInputStream(conf.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.UP, c);
+    }
+
+    @Override
+    public synchronized void awgStop() {
+        if (awgBackend != null) {
+            try {
+                awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.DOWN, null);
+            } catch (Exception ignored) {
+                // уже выключен
+            }
+        }
+    }
+
+    @Override
+    public synchronized boolean awgRunning() {
+        try {
+            return awgBackend != null && awgBackend.getState(awgTunnel) == org.amnezia.awg.backend.Tunnel.State.UP;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     // ---------- 1.29: настоящий ByeDPI (собран из исходников в libbyedpi.so — так Android разрешает его запускать) ----------
 
     private Process byedpi;

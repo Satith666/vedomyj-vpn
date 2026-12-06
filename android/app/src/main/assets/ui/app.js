@@ -157,14 +157,20 @@
 
   function heroHtml() {
     const busy = S.busy && S.busy.title;
-    const on = S.status === "on";
-    const weak = on && S.delay < 0;
+    const awgOn = !!S.awg_on;  // 1.30: свой AmneziaWG внутри программы
+    const on = S.status === "on" || awgOn;
+    const weak = S.status === "on" && S.delay < 0;
     const switching = S.conn && S.conn.title && S.conn.kind === "connect";
     const cls = S.status === "connecting" ? "busy" : weak ? "weak" : on ? "on" : switching ? "busy" : "";
     const srv = S.server;
     let line, sub;
     if (S.status === "connecting") { line = t("st_connecting"); sub = S.conn && S.conn.title ? S.conn.title : ""; }
     else if (weak) { line = t("st_weak"); sub = t("st_weak_sub"); }
+    else if (awgOn) {
+      line = t("st_on");
+      const a = (S.servers || []).find((x) => x.key === S.awg_on);
+      sub = "AmneziaWG" + (a ? " · " + a.name : "");
+    }
     else if (on) {
       line = t("st_on");
       sub = (srv ? srv.name : "") + (S.delay > 0 ? " · " + S.delay + " " + t("ms") : "");
@@ -348,9 +354,12 @@
   let awgCur = null;
   function awgSheet(key) {
     try { awgCur = call("awg_info", { key: key || "" }); } catch (e) { toast(e.message, "error"); return; }
-    openSheet(`<h2>${esc(awgCur.name)}</h2><p class="hint">${esc(t("awg_text"))}</p>
+    const inApp = !!S.awg_in_app, here = S.awg_on === awgCur.key;
+    openSheet(`<h2>${esc(awgCur.name)}</h2><p class="hint">${esc(t(inApp ? "awg_text_inapp" : "awg_text"))}</p>
       ${awgCur.note ? `<div class="problem"><p>${esc(awgCur.note)}</p></div>` : ""}
-      <ol class="steps"><li>${esc(t("awg_step1"))}</li><li>${esc(t("awg_step2"))}</li><li>${esc(t("awg_step3"))}</li></ol>
+      ${inApp ? `<button class="btn wide ${here ? "" : "primary"}" data-act="${here ? "awg-off" : "awg-here"}">${icon("power")}${esc(t(here ? "awg_off" : "awg_here"))}</button>
+        <p class="hint">${esc(t("awg_inapp_note"))}</p>`
+        : `<ol class="steps"><li>${esc(t("awg_step1"))}</li><li>${esc(t("awg_step2"))}</li><li>${esc(t("awg_step3"))}</li></ol>`}
       <div class="menu">
         <button class="row" data-act="awg-save">${icon("file")}<span class="main"><span class="title"><span>${esc(t("awg_save"))}</span></span></span></button>
         <button class="row" data-act="awg-open">${icon("send")}<span class="main"><span class="title"><span>${esc(t("awg_open"))}</span></span></span></button>
@@ -1509,9 +1518,12 @@
   const ACTIONS = {
     back() { back(); },
     toggle() {
-      if (S.status === "off" && S.method === "off") { // «Без VPN»: кнопка включает и выключает ускорение
+      if (S.awg_on) act("awg_disconnect"); // свой AmneziaWG работает — кнопка его выключает
+      else if (S.status === "off" && S.method === "off") { // «Без VPN»: кнопка включает и выключает ускорение
         if (S.filter_on) act("disconnect"); else act("filter_start");
-      } else if (S.status === "off" && (S.engine || {}).pick === "awg") awgSheet("");
+      } else if (S.status === "off" && (S.engine || {}).pick === "awg") {
+        if (S.awg_in_app) act("awg_connect", { key: "" }); else awgSheet("");
+      }
       else if (S.status === "off") act("connect");
       else act("disconnect");
       poll();
@@ -1666,6 +1678,11 @@
     "awg-save"() {
       if (awgCur) act("save_file", { text: awgCur.conf + "\n", name: awgCur.file, mime: "application/octet-stream" });
     },
+    "awg-here"() {
+      if (!awgCur) return;
+      if (act("awg_connect", { key: awgCur.key }) !== undefined) { closeSheet(); poll(); }
+    },
+    "awg-off"() { act("awg_disconnect"); closeSheet(); poll(); },
     "awg-open"() {
       if (act("awg_open") === "store") toast(t("awg_store"), "info");
     },

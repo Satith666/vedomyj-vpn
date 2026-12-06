@@ -196,6 +196,17 @@ public class CoreTest {
 
     static final java.util.concurrent.atomic.AtomicInteger LEAK_CALLS = new java.util.concurrent.atomic.AtomicInteger();
 
+    /** Телефон, в сборке которого есть свой AmneziaWG (туннель — понарошку: запоминается конфиг). */
+    static class AwgFake extends Fake implements Engine.AwgTunnel {
+        volatile String conf = "";
+        volatile boolean up;
+        AwgFake(File dir) { super(dir); }
+        public boolean awgAvailable() { return true; }
+        public void awgStart(String c) { conf = c; up = true; }
+        public void awgStop() { up = false; }
+        public boolean awgRunning() { return up; }
+    }
+
     /** Телефон, в сборке которого есть ByeDPI (запуск — понарошку: какие параметры «помогают», задаёт тест). */
     static class ByeFake extends Fake implements Engine.ByeDpi {
         int starts, stops, port;
@@ -1695,6 +1706,47 @@ public class CoreTest {
             check(!Json.bool(ed.settings, "dpi_ok", true) && !fd.lastConfig.contains("\"outboundTag\":\"dpi\""),
                     "перестал работать — YouTube и Discord снова через VPN");
             ed.shutdown();
+        });
+
+        test("Свой AmneziaWG на телефоне: включается внутри программы, один VPN за раз, «Выключить»", () -> {
+            AwgFake fa = new AwgFake(tmpDir());
+            Engine ea = engine(fa);
+            String awg = "# Дом\n[Interface]\nPrivateKey = cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MTI=\nAddress = 10.8.1.7/32\n"
+                    + "Jc = 4\nJmin = 40\nJmax = 70\nS3 = 20\nS4 = 8\nH1 = 100-200\nI1 = <r 8>\n\n[Peer]\nPublicKey = cHVibGlja2V5cHVibGlja2V5cHVibGlja2V5cHViMTI=\n"
+                    + "AllowedIPs = 0.0.0.0/0\nEndpoint = awg.example.com:51820\n";
+            ea.addServers(link("fast1.example.com", "Быстрый"));
+            waitIdle(ea);
+            ea.addServers(awg);
+            waitIdle(ea);
+            check(Json.bool(ea.state(), "awg_in_app", false), "в этой сборке есть свой AmneziaWG");
+            ea.connect();
+            waitIdle(ea);
+            check(ea.isOn(), "сначала работает обычный VPN");
+            check(Boolean.TRUE.equals(Api.call(ea, "awg_connect", Json.obj("key", ""))), "«Включить здесь»");
+            waitIdle(ea);
+            String key = Json.str(serverByName(ea, "Дом"), "key");
+            check(fa.up && fa.conf.contains("S3 = 20") && fa.conf.contains("H1 = 100-200") && fa.conf.contains("I1 = <r 8>")
+                    && key.equals(Json.str(ea.state(), "awg_on")) && !ea.isOn(),
+                    "AmneziaWG 2.0 включён в программе (параметры 2.0 переданы как есть), обычный VPN выключен");
+            ea.connect();
+            waitIdle(ea);
+            check(ea.isOn() && !fa.up && Json.str(ea.state(), "awg_on").isEmpty(), "обычный VPN — свой AmneziaWG выключается");
+            Api.call(ea, "awg_connect", Json.obj("key", key));
+            waitIdle(ea);
+            check(fa.up, "снова AmneziaWG");
+            ea.disconnect();
+            waitIdle(ea);
+            check(!fa.up && Json.str(ea.state(), "awg_on").isEmpty(), "«Выключить» выключает и AmneziaWG");
+            fa.up = true; // туннель «закрыла система» — программа это видит
+            Api.call(ea, "awg_connect", Json.obj("key", key));
+            waitIdle(ea);
+            fa.up = false;
+            check(Json.str(ea.state(), "awg_on").isEmpty(), "туннель закрылся сам — в окне он выключен");
+            ea.shutdown();
+            Fake fn = new Fake(tmpDir());
+            Engine en = engine(fn);
+            check(!Json.bool(en.state(), "awg_in_app", true), "без своего AmneziaWG в сборке — как раньше, через приложение AmneziaWG");
+            en.shutdown();
         });
 
         test("Настоящий ByeDPI на телефоне: подбор среди его способов, выход SOCKS на свой ByeDPI, остановка", () -> {

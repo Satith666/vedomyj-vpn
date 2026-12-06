@@ -63,24 +63,47 @@ jobs:
           done
           echo "ByeDPI $TAG собран для arm64, arm32, x86_64"
 
-      # 1.30 «Своя Амнезия» (проба): официальная библиотека туннеля AmneziaWG для Android — из исходников
-      - name: AmneziaWG для телефона из исходников (проба)
-        continue-on-error: true
-        timeout-minutes: 25
+      # 1.30 «Своя Амнезия»: официальная библиотека туннеля AmneziaWG (amnezia-vpn/amneziawg-android) — из исходников.
+      # Собранная библиотека хранится в кэше по номеру версии: пересборка (~10 минут) только при новой версии.
+      - name: Версия AmneziaWG
+        id: awgv
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG=$(gh api repos/amnezia-vpn/amneziawg-android/releases/latest --jq .tag_name)
+          echo "$TAG" | grep -qE '^v?[0-9][0-9A-Za-z.\-]*$' || { echo "::error::странная версия AmneziaWG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "amneziawg-android $TAG"
+
+      - uses: actions/cache@v4
+        id: awgcache
+        with:
+          path: android/app/libs/awg-tunnel.aar
+          key: awg-tunnel-${{ steps.awgv.outputs.tag }}
+
+      - name: AmneziaWG для телефона из исходников
+        if: steps.awgcache.outputs.cache-hit != 'true'
+        timeout-minutes: 30
+        env:
+          TAG: ${{ steps.awgv.outputs.tag }}
+        run: |
           git clone -q --depth 1 --branch "$TAG" --recurse-submodules https://github.com/amnezia-vpn/amneziawg-android /tmp/awga
           cd /tmp/awga
-          ls; ls tunnel || true
-          find tunnel/src/main/java -name "*.java" | sed 's|.*/java/||' | head -60
-          grep -n "public GoBackend\|public Tunnel.State setState\|public static native\|private static native" tunnel/src/main/java/*/*/*/backend/GoBackend.java || true
-          grep -rn "<service\|android:name" tunnel/src/main/AndroidManifest.xml || true
-          grep -n "implementation\|api " tunnel/build.gradle* || true
           chmod +x gradlew
-          ./gradlew --no-daemon -q :tunnel:assembleRelease && ls -la tunnel/build/outputs/aar/ || echo "сборка библиотеки не удалась"
+          ./gradlew --no-daemon -q :tunnel:assembleRelease
+          mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+          cp tunnel/build/outputs/aar/tunnel-release.aar "$GITHUB_WORKSPACE/android/app/libs/awg-tunnel.aar"
+
+      - name: Проверка библиотеки AmneziaWG
+        run: |
+          f=android/app/libs/awg-tunnel.aar
+          ls -la "$f"
+          unzip -Z1 "$f" | grep "^jni/" | head -20
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -Z1 "$f" | grep -q "^jni/$abi/.*\.so$" || { echo "::error::в библиотеке AmneziaWG нет $abi"; exit 1; }
+          done
+          unzip -Z1 "$f" | grep "^jni/arm64-v8a/.*\.so$" | xargs -n1 basename > /tmp/awg_libs.txt
+          cat /tmp/awg_libs.txt
 
       - name: Сборка APK
         working-directory: android
@@ -105,6 +128,14 @@ jobs:
           n=$(unzip -l out/*universal*.apk | grep -c "libbyedpi.so")
           echo "ByeDPI в общем APK: $n из 3"
           [ "$n" = 3 ] || { echo "::error::в APK нет ByeDPI"; exit 1; }
+          while read -r so; do
+            unzip -Z1 out/*universal*.apk | grep -q "^lib/arm64-v8a/$so$" || { echo "::error::в APK нет AmneziaWG ($so)"; exit 1; }
+            echo "AmneziaWG в APK: $so"
+          done < /tmp/awg_libs.txt
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT2" dump xmltree --file AndroidManifest.xml out/*universal*.apk | grep -q 'org.amnezia.awg.backend.GoBackend$VpnService' \
+            || { echo "::error::в манифесте APK нет службы AmneziaWG"; exit 1; }
+          echo "Служба AmneziaWG в манифесте есть"
 
       - uses: actions/upload-artifact@v4
         with:

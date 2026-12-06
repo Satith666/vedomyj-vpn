@@ -196,6 +196,13 @@ S["android.net.LinkProperties"] = """public final class LinkProperties { public 
   public String getDomains() { return null; } }"""
 S["android.net.RouteInfo"] = """public final class RouteInfo { public boolean isDefaultRoute() { return false; }
   public java.net.InetAddress getGateway() { return null; } }"""
+S["org.amnezia.awg.backend.Tunnel"] = """public interface Tunnel { enum State { DOWN, TOGGLE, UP }
+  String getName(); void onStateChange(State newState); }"""
+S["org.amnezia.awg.backend.GoBackend"] = """public final class GoBackend { public GoBackend(android.content.Context c) { }
+  public Tunnel.State getState(Tunnel t) { return Tunnel.State.DOWN; }
+  public Tunnel.State setState(Tunnel t, Tunnel.State s, org.amnezia.awg.config.Config c) throws Exception { return s; } }"""
+S["org.amnezia.awg.config.Config"] = """public final class Config {
+  public static Config parse(java.io.InputStream in) throws java.io.IOException { return null; } }"""
 S["android.telephony.TelephonyManager"] = "public class TelephonyManager { public String getNetworkOperator() { return null; } }"
 S["android.content.pm.ApplicationInfo"] = "public class ApplicationInfo { public String nativeLibraryDir; }"
 S["android.net.NetworkCapabilities"] = """public final class NetworkCapabilities {
