@@ -39,6 +39,7 @@ class DispatcherMixin:
     def _dispatcher_init(self) -> None:
         self._auto_switches: collections.deque = collections.deque(maxlen=20)  # monotonic-время автосмен
         self._user_conn_at = -1e9   # monotonic: когда человек последний раз что-то делал с VPN
+        self._user_conn_n = 0      # сколько раз (часы Windows идут шагами ~16 мс — «после» надёжнее считать счётчиком)
         self._deferred = ""         # отложенное «применить по-новому» (причина)
         self._deferred_at = 0.0
         self._denied_logged: dict[str, float] = {}
@@ -51,6 +52,7 @@ class DispatcherMixin:
 
     def note_user_conn(self) -> None:
         self._user_conn_at = self._mono()
+        self._user_conn_n += 1
 
     def data_flowing(self, within: float = RX_ALIVE_S) -> bool:
         return self._mono() - self._rx_at < within

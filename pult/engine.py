@@ -883,13 +883,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         on_result = self._on_result
         if early:
             started = [False]
-            t0 = self._mono()
+            n0 = self._user_conn_n
 
             def on_result(srv: Server) -> None:
                 self._on_result(srv)
                 if started[0] or not (srv.result or {}).get("ok") or srv.result.get("testing"):
                     return
-                if self._user_conn_at > t0 or self.method() not in ("auto", "server") or self.conn_busy() \
+                if self._user_conn_n > n0 or self.method() not in ("auto", "server") or self.conn_busy() \
                         or (self.connected and not self.live.get("weak")) or srv not in self.pool():
                     return
                 started[0] = True
@@ -3596,7 +3596,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         elif not self.servers:
             raise RuntimeError("Сначала добавь подписку — кнопка «Добавить подписку» на главной.")
         self.check_stop()
-        t0 = self._mono()  # что человек сам включит во время автонастройки — то и останется
+        n0 = self._user_conn_n  # что человек сам включит во время автонастройки — то и останется
         scope = self.auto_scope()
         mine = [x for x in self.servers if x.sub_id == scope] if scope else list(self.servers)
         # сначала — те, что работали в прошлый раз (быстрые вперёд): первый ответивший сразу включается
@@ -3616,7 +3616,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except Exception as exc:
             self.log(f"Замер скорости не удался: {exc}")
         self.check_stop()
-        user_chose = self._user_conn_at > t0 and (self.connected or bool(self.awg_active))
+        user_chose = self._user_conn_n > n0 and (self.connected or bool(self.awg_active))
         if self.method() != "auto" and not user_chose:
             # «Автонастройка» — это «Авто»: лучший обычный сервер и автопереход при сбое. Без этого после
             # нажатия WARP или AmneziaWG (способ «AmneziaWG») выбирать было не из чего: «Не удалось выбрать сервер»
