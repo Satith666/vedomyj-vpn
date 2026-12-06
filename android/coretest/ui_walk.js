@@ -189,25 +189,9 @@ const out = process.argv[3];
   await page.click("#back");
   await page.waitForTimeout(1200);
   await shot("14-home-light", true);
-  // блокировка рекламы
-  await page.evaluate(() => window.pultGo("ads"));
-  await page.waitForTimeout(300);
-  await page.click('[data-act="ads-flip"]');
-  await page.waitForTimeout(400);
-  await waitIdle();
-  await page.waitForTimeout(1300);
-  const adsText = await page.textContent("#view");
-  if (!/В списке \d+ адресов/.test(adsText)) throw new Error("ads: lists not built: " + adsText.slice(0, 300));
-  await page.click('[data-act="ads-level"][data-v="pro"]');
-  await page.waitForTimeout(300);
-  await waitIdle();
-  await page.fill("#adsHost", "main5.ads.example");
-  await page.click('[data-act="ads-lookup"]');
-  await page.waitForTimeout(200);
-  if (!(await page.textContent("#adsLookup")).includes("блокируется: Основной список")) throw new Error("lookup: " + await page.textContent("#adsLookup"));
-  await shot("17-ads", true);
-  await page.click("#back");
-  await page.waitForTimeout(400);
+  // 1.31: рекламы нет — ни плитки, ни экрана; «Защита при обрыве VPN» ведёт в настройки Android
+  if (/реклам/i.test(await page.textContent("#view"))) throw new Error("ads left on home");
+  if (!(await page.locator('[data-act="always-on"]').count())) throw new Error("no kill switch row");
   // обход замедлений
   await page.evaluate(() => window.pultGo("dpi"));
   await page.waitForTimeout(300);
@@ -467,7 +451,7 @@ const out = process.argv[3];
   for (const w of [360, 412]) {
     await page.setViewportSize({ width: w, height: 800 });
     await page.evaluate(audit);
-    for (const v of ["home", "status", "share", "transfer", "vps", "family", "settings", "apps", "rules", "routes", "ads", "dpi", "check", "errors", "log", "pro"]) {
+    for (const v of ["home", "status", "share", "transfer", "vps", "family", "settings", "apps", "rules", "routes", "dpi", "check", "errors", "log", "pro"]) {
       if (v !== "home") await page.evaluate((x) => window.pultGo(x), v);
       await page.evaluate(() => window.scrollTo(0, 0)); // шапка закреплена: при прокрутке она «налезает» на экран
       await page.waitForTimeout(400);

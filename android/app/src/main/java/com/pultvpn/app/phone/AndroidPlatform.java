@@ -521,7 +521,6 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
         }
         android.content.Intent open = new android.content.Intent(ctx, MainActivity.class);
         open.setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        open.putExtra("page", "ads");
         android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, 7, open,
                 android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         android.app.Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new android.app.Notification.Builder(ctx, App.NOTICES)

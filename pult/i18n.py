@@ -494,6 +494,8 @@ RULES: list[tuple[str, str]] = [
      "Found broken addresses, but no working path for them — neither direct nor through other servers. The site itself may be broken."),
     (r"Сам сайт работает\. Открой его в браузере \(с картинками и видео\) и нажми кнопку ещё раз — тогда программа увидит все адреса, которые он загружает\.",
      "The site itself works. Open it in the browser (with pictures and videos) and press the button again — then the app sees every address it loads."),
+    (r"Все адреса качаются\. Часть закрыта твоим правилом «Блокировать» — если сайт без них не работает, убери правило в «Маршрутах»\.",
+     "All addresses download fine. Some are blocked by your own Block rule — if the site doesn't work without them, remove the rule in Routes."),
     (r"Все адреса сайта работают\. Если что-то всё ещё не грузится, обнови страницу с очисткой кэша \(Ctrl\+F5\)\.",
      "All the site's addresses work. If something still doesn't load, reload the page clearing the cache (Ctrl+F5)."),
     (r"Сначала подключись к VPN: программа сравнит, как сайт работает напрямую и через VPN\.",

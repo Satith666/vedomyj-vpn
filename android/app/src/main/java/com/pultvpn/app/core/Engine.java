@@ -570,13 +570,7 @@ public final class Engine {
         if (Json.str(settings, "share_pass").isEmpty()) {
             settings.put("share_pass", Text.randomWord(8));
         }
-        if (Json.num(settings, "ads_rev", 0) < 2) {
-            // встроенная защита сайтов в списках рекламы: пересобрать при первой возможности
-            settings.put("ads_rev", 2L);
-            if (Json.bool(settings, "block_ads", false)) {
-                settings.put("ads_updated_at", 0L);
-            }
-        }
+        adsRemoved();
         if (!Json.bool(settings, "routing_v2", false)) {
             // Раньше по умолчанию был «умный» режим: сайт открывался, а видео и картинки с зарубежных серверов
             // (их провайдер тормозит, но не блокирует) — нет. Один раз переводим на «всё через VPN, российское напрямую».
@@ -679,7 +673,7 @@ public final class Engine {
     public static long GUARD_WAIT_MS = 40_000L; // самопроверка укорачивает
     static final long SAFE_OK_MS = 90_000L;
     static final String[] SAFE_OFF = {"fp_auto", "mask_auto", "net_profiles", "app_update"};
-    static final String[] GUARDED_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "block_ads", "mask_auto",
+    static final String[] GUARDED_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "mask_auto",
             "fp_auto", "engine_pick", "wl_priority"};
     /** Профессиональные настройки и их значения по умолчанию («Вернуть как было»). */
     static final String[] PRO_KEYS = {"fuses_enabled", "guard_rollback", "safe_start", "net_memory", "autopilot", "fp_auto",
@@ -1081,7 +1075,7 @@ public final class Engine {
         collectAdd("state", Json.obj("on", on, "server", on && cur != null ? cur.name : "",
                 "method", Json.str(settings, "engine_pick", "auto"), "mode", Json.str(settings, "mode"),
                 "ping", liveDelay, "wl", whitelistMode, "step", ladderStep, "problems", problems.size(),
-                "safe", safeMode, "ads", Json.bool(settings, "block_ads", false), "filter", filterOn()));
+                "safe", safeMode, "filter", filterOn()));
     }
 
     private void collectTick() {
@@ -2833,7 +2827,6 @@ public final class Engine {
             o.sharePass = Json.str(settings, "share_pass");
         }
         o.routes = routePlan(s);
-        o.ads = adsMode();
         if (dpiActive()) {
             o.dpiDomains = Dpi.domains(settings);
             if (Json.bool(settings, "discord_via_vpn", true)) {
@@ -2846,7 +2839,7 @@ public final class Engine {
         } else {
             byedpiStopAll();
         }
-        o.accessLog = accessLog().getAbsolutePath(); // и для рекламы, и для «сайт работает не полностью»
+        o.accessLog = accessLog().getAbsolutePath(); // для «сайт работает не полностью»
         return o;
     }
 
@@ -3089,7 +3082,7 @@ public final class Engine {
             return;
         }
         if (filterWanted()) {
-            // VPN выключен, но реклама блокируется и без него — тот же туннель переключается на защиту без VPN
+            // VPN выключен, но обход замедлений нужен и без него — тот же туннель переключается на защиту без VPN
             applyCore();
         } else {
             p.stopVpn();
@@ -4264,9 +4257,7 @@ public final class Engine {
             case "set": {
                 Map<String, Object> vals = Json.map(op, "values");
                 boolean again = false;
-                if (vals.containsKey("block_ads")) {
-                    setAds(Json.obj("block_ads", vals.get("block_ads")));
-                }
+                // "block_ads" из посылок прошлых версий пропускается: рекламы с 1.31 нет
                 if (vals.containsKey("dns_encrypted")) {
                     setSettings(Json.obj("dns_encrypted", vals.get("dns_encrypted")));
                     again = true;
@@ -4321,7 +4312,7 @@ public final class Engine {
         }
         return Json.obj("app", "android", "ver", p.appVersion(), "status", status, "server", server, "method", method(),
                 "subs", subsOut, "manual", manual,
-                "set", Json.obj("block_ads", Json.bool(settings, "block_ads", false), "dns_encrypted", Json.bool(settings, "dns_encrypted", false),
+                "set", Json.obj("dns_encrypted", Json.bool(settings, "dns_encrypted", false),
                         "accel", Json.bool(settings, "dpi_enabled", true)),
                 "accel_ok", true, "problems", probs);
     }
@@ -5720,10 +5711,10 @@ public final class Engine {
 
     // ---------- настройки ----------
 
-    static final String[] BOOL_KEYS = {"ru_direct", "autopilot", "dns_encrypted", "block_ads", "mask_auto",
-            "whitelist_auto", "ads_ask_sites", "sub_alerts", "encrypt_data", "app_lock", "net_profiles", "app_update", "block_quic", "cert_watch", "fp_auto",
+    static final String[] BOOL_KEYS = {"ru_direct", "autopilot", "dns_encrypted", "mask_auto",
+            "whitelist_auto", "sub_alerts", "encrypt_data", "app_lock", "net_profiles", "app_update", "block_quic", "cert_watch", "fp_auto",
             "data_watch", "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check", "warp_fallback", "exp_xdns", "exp_proto"};
-    static final String[] RESTART_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "block_ads", "proxy_list",
+    static final String[] RESTART_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "proxy_list",
             "direct_list", "block_list", "excluded_apps"};
 
     static String guardLabel(Map<String, Object> keys, boolean en) {
@@ -5736,7 +5727,6 @@ public final class Engine {
                 case "ru_direct": ru = "российские сайты напрямую"; eng = "Russian sites direct"; break;
                 case "block_quic": ru = "блокировка QUIC"; eng = "QUIC blocking"; break;
                 case "dns_encrypted": ru = "шифрование DNS"; eng = "DNS encryption"; break;
-                case "block_ads": ru = "без рекламы"; eng = "no ads"; break;
                 case "mask_auto": ru = "маскировка"; eng = "masking"; break;
                 case "fp_auto": ru = "подбор отпечатка"; eng = "fingerprint picking"; break;
                 case "engine_pick": ru = "способ подключения"; eng = "connection method"; break;
@@ -5758,12 +5748,6 @@ public final class Engine {
                     guardBefore.put(k, settings.get(k));
                 }
             }
-        }
-        if (in.containsKey("block_ads")) {
-            // реклама — отдельно: при включении нужно скачать списки
-            Map<String, Object> rest = new LinkedHashMap<String, Object>(in);
-            setAds(Json.obj("block_ads", rest.remove("block_ads")));
-            in = rest;
         }
         synchronized (lock) {
             for (Map.Entry<String, Object> e : in.entrySet()) {
@@ -5900,19 +5884,15 @@ public final class Engine {
         }
         Map<String, Object> parsed = Share.parse(Json.parse(text.trim()));
         Map<String, Object> all = new LinkedHashMap<String, Object>(Json.map(parsed, "settings"));
-        Map<String, Object> ads = new LinkedHashMap<String, Object>();
         Map<String, Object> dpi = new LinkedHashMap<String, Object>();
         for (String k : new ArrayList<String>(all.keySet())) {
             if (k.equals("block_ads") || k.startsWith("ads_")) {
-                ads.put(k, all.remove(k));
+                all.remove(k); // реклама из файлов прошлых версий: с 1.31 её нет
             } else if (k.startsWith("dpi_")) {
                 dpi.put(k, all.remove(k));
             }
         }
         setSettings(all);
-        if (!ads.isEmpty()) {
-            setAds(ads);
-        }
         if (!dpi.isEmpty()) {
             setDpi(dpi);
         }
@@ -6789,9 +6769,9 @@ public final class Engine {
             }
             st.put("subs", subsOut);
             Map<String, Object> set = new LinkedHashMap<String, Object>();
-            for (String k : new String[]{"mode", "theme", "ru_direct", "autopilot", "dns_encrypted", "block_ads",
+            for (String k : new String[]{"mode", "theme", "ru_direct", "autopilot", "dns_encrypted",
                     "mask_auto", "whitelist_auto", "proxy_list", "direct_list", "block_list", "user_agent",
-                    "excluded_apps", "selected", "auto_update_hours", "hint_shown", "ads_ask_sites", "sub_alerts",
+                    "excluded_apps", "selected", "auto_update_hours", "hint_shown", "sub_alerts",
                     "encrypt_data", "app_lock", "net_profiles", "block_quic", "cert_watch", "fp_auto", "data_watch",
                     "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check"}) {
                 set.put(k, settings.get(k));
@@ -6827,7 +6807,7 @@ public final class Engine {
             st.put("warp_auto", warpState());
             st.put("app_update", Json.obj("configured", Update.configured(), "state", appUpdate,
                     "auto", Json.bool(settings, "app_update", true)));
-            st.put("ads", adsState());
+            st.put("filter_need_permission", filterNeedsPermission());
             st.put("dpi", dpiState());
             st.put("awg_in_app", awgInApp());  // 1.30: свой AmneziaWG внутри программы
             st.put("awg_on", awgOn());
@@ -6909,8 +6889,8 @@ public final class Engine {
     static String settingsSummary(Map<String, Object> s) {
         StringBuilder b = new StringBuilder();
         b.append("mode=").append(Json.str(s, "mode", "vpn"));
-        for (String k : new String[]{"ru_direct", "block_quic", "autopilot", "dns_encrypted", "block_ads", "mask_auto", "whitelist_auto",
-                "ads_without_vpn", "dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_without_vpn"}) {
+        for (String k : new String[]{"ru_direct", "block_quic", "autopilot", "dns_encrypted", "mask_auto", "whitelist_auto",
+                "dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_without_vpn"}) {
             b.append(", ").append(k).append('=').append(Json.bool(s, k, false) ? "on" : "off");
         }
         b.append(", auto_update_hours=").append(Json.num(s, "auto_update_hours", 12));
@@ -6923,7 +6903,6 @@ public final class Engine {
         b.append(", subscriptions=").append(subs == null ? 0 : subs.size());
         List<Object> manual = Json.list(s, "manual_links");
         b.append(", manual_servers=").append(manual == null ? 0 : manual.size());
-        b.append(", ads_level=").append(Json.str(s, "ads_level", AdBlock.DEFAULT_LEVEL));
         b.append(", dpi_strategy=").append(Json.str(s, "dpi_strategy").isEmpty() ? "none" : Json.str(s, "dpi_strategy"));
         Map<String, Object> rts = Json.map(s, "routes");
         b.append(", routes=").append(rts == null ? 0 : rts.size());
@@ -7266,40 +7245,7 @@ public final class Engine {
         checkProtection(d, dev, settingsCopy, on);
         checkStop();
 
-        // --- блокировка рекламы ---
-        progress(Text.t("Проверка программы: реклама, обход замедлений, свои маршруты", "Program check: ads, bypass, own routes"));
-        Map<String, Object> ads = adsState();
-        if (!Json.bool(ads, "enabled", false)) {
-            d.info("Блокировка рекламы выключена", "Ad blocking is off", "");
-        } else {
-            if (Json.bool(ads, "ready", false)) {
-                d.ok("Списки рекламы: адресов — " + Json.num(ads, "total", 0) + ", обновлены " + ago(Json.num(ads, "updated_at", 0)),
-                        "Ad lists: " + Json.num(ads, "total", 0) + " addresses, updated " + ago(Json.num(ads, "updated_at", 0)), "");
-            } else {
-                d.warn("Списки рекламы не скачаны", "Ad lists are not downloaded",
-                        Text.t("Открой «Блокировка рекламы» и нажми «Обновить списки».", "Open Ad blocking and tap Update lists."));
-            }
-            if (!Json.list(ads, "missing").isEmpty()) {
-                d.warn("Не все списки рекламы скачались: " + Json.list(ads, "missing"), "Not all ad lists downloaded: "
-                        + Json.list(ads, "missing"), "");
-            }
-            if (Json.num(ads, "paused_until", 0) > 0) {
-                d.info("Блокировка рекламы на паузе", "Ad blocking is paused", "");
-            } else if (on) {
-                d.ok("Реклама блокируется вместе с VPN", "Ads are blocked together with VPN", "");
-            } else if (Json.bool(ads, "filter_on", false)) {
-                d.ok("Реклама блокируется без VPN", "Ads are blocked without VPN", "");
-            } else if (Json.bool(ads, "without_vpn", true)) {
-                d.warn("Блокировка без VPN сейчас не работает", "Blocking without VPN is not working now",
-                        Json.bool(ads, "need_permission", false) ? Text.t("Нет разрешения на VPN — нажми «Включить блокировку без VPN».",
-                                "No VPN permission — tap “Turn on blocking without VPN”.")
-                                : Text.t("Её выключили вручную или туннель занял другой VPN.", "It was turned off or another VPN took the tunnel."));
-            }
-            if (Json.num(ads, "today", 0) > 0) {
-                d.info("Сегодня заблокировано рекламы: " + Json.num(ads, "today", 0), "Ads blocked today: " + Json.num(ads, "today", 0), "");
-            }
-        }
-
+        progress(Text.t("Проверка программы: обход замедлений, свои маршруты", "Program check: bypass, own routes"));
         // --- обход замедлений ---
         if (!Json.bool(settingsCopy, "dpi_enabled", true)) {
             d.info("Обход замедлений выключен — YouTube и Discord через VPN", "Throttling bypass is off — YouTube and Discord via VPN", "");
@@ -8383,213 +8329,49 @@ public final class Engine {
     }
 
     // =====================================================================================================
-    // ---------- блокировка рекламы и защита без VPN ----------
+    // ---------- защита без VPN (обход замедлений, пока VPN выключен) ----------
+    // 1.31: блокировки рекламы больше нет — ядро без сервера работает только ради обхода замедлений YouTube и Discord.
 
-    private boolean filterOn;       // ядро работает без сервера: реклама блокируется, остальное напрямую
+    private boolean filterOn;       // ядро работает без сервера: YouTube и Discord — с обходом замедления, остальное напрямую
     private boolean filterBlocked;  // не включать само: туннель забрал другой VPN, нет разрешения или выключили вручную
     private boolean filterNoPermission;
     private long accessOffset;
-    private final Map<String, Object> adsStats = Json.obj("day", "", "today", 0L, "top", new LinkedHashMap<String, Object>(),
-            "recent", new ArrayList<Object>());
-    // «сайт закрыт блокировщиком»: повторные заходы на сам сайт (example.com, www.example.com), попавший в списки
-    private final Map<String, List<Long>> adsSiteHits = new HashMap<String, List<Long>>();
-    private final Set<String> adsSiteAsked = new HashSet<String>();
-    private final List<Long> adsAskTimes = new ArrayList<Long>();
-    private final List<Object> adsSuspects = new ArrayList<Object>();
-    static final long ADS_ASK_WINDOW = 90000;
 
-    static String adsListName(String id) {
-        if ("main".equals(id)) {
-            return Text.t("реклама и трекеры", "ads and trackers");
-        }
-        if ("popups".equals(id)) {
-            return Text.t("всплывающие окна", "pop-ups");
-        }
-        if ("threats".equals(id)) {
-            return Text.t("опасные сайты", "dangerous sites");
-        }
-        switch (id) {
-            case "easylist": return "EasyList";
-            case "ubo": return "uBlock filters";
-            case "ruadlist": return "RU AdList";
-            case "easyprivacy": return "EasyPrivacy";
-            case "ubo_privacy": return "uBlock Privacy";
-            case "pgl": return "Peter Lowe";
-            case "ru_counters": return Text.t("RU AdList: счётчики", "RU AdList: counters");
-            case "urlhaus": return "URLhaus";
-            case "ubo_badware": return "uBlock Badware";
-            default: break;
-        }
-        return "ru".equals(id) ? Text.t("российская реклама", "Russian ads") : id;
-    }
-
-    /** Заблокирован адрес самого сайта, и к нему стучатся снова — похоже, его открывают. Спросим, разрешить ли. */
-    void adsSiteHit(String host) {
-        final String site = AdBlock.siteName(host);
-        if (!Json.bool(settings, "ads_ask_sites", true) || site.isEmpty() || AdBlock.looksLikeAds(host) || !"dat".equals(adsMode())) {
-            return;
-        }
-        final String h = host;
-        long now = System.currentTimeMillis();
-        synchronized (lock) {
-            if (adsSiteAsked.contains(site) || Json.list(settings, "ads_site_ignore").contains(site)) {
-                return;
-            }
-            List<Long> hits = adsSiteHits.get(site);
-            if (hits == null) {
-                hits = new ArrayList<Long>();
-                adsSiteHits.put(site, hits);
-            }
-            for (java.util.Iterator<Long> it = hits.iterator(); it.hasNext(); ) {
-                if (now - it.next() >= ADS_ASK_WINDOW) {
-                    it.remove();
-                }
-            }
-            hits.add(now);
-            if (adsSiteHits.size() > 300) {
-                adsSiteHits.clear();
-            }
-            if (hits.size() < 2) {
-                return;
-            }
-            int recent = 0;
-            for (long t : adsAskTimes) {
-                if (now - t < 600000) {
-                    recent++;
-                }
-            }
-            if (recent >= 3) {
-                return; // не больше трёх вопросов за 10 минут
-            }
-            adsSiteAsked.add(site);
-            adsAskTimes.add(now);
-            while (adsAskTimes.size() > 10) {
-                adsAskTimes.remove(0);
+    /** 1.31: убрать файлы и настройки блокировки рекламы, оставшиеся от прошлых версий. */
+    void adsRemoved() {
+        for (String k : new ArrayList<String>(settings.keySet())) {
+            if (k.equals("block_ads") || k.startsWith("ads_")) {
+                settings.remove(k);
             }
         }
-        pool.submit(new Runnable() {
-            @Override
-            public void run() {
-                adsSiteSuspect(site, h);
-            }
-        });
-    }
-
-    @SuppressWarnings("unchecked")
-    void adsSiteSuspect(String site, String host) {
-        Map<String, Object> r;
-        try {
-            r = adsLookup(host);
-        } catch (RuntimeException e) {
-            return;
+        File dat = new File(new File(p.dataDir(), "assets"), "adblock.dat");
+        if (dat.exists() && !dat.delete()) {
+            dat.deleteOnExit();
         }
-        if (!Json.bool(r, "blocked", false) || !Json.str(r, "custom").isEmpty()) {
-            return;
-        }
-        List<Object> names = new ArrayList<Object>();
-        List<String> ids = new ArrayList<String>();
-        for (Object o : Json.list(r, "lists")) {
-            String id = Json.str((Map<String, Object>) o, "id");
-            ids.add(id);
-            names.add(adsListName(id));
-        }
-        boolean threat = AdBlock.onlyThreats(ids);
-        StringBuilder where = new StringBuilder();
-        for (Object n : names) {
-            where.append(where.length() == 0 ? "" : ", ").append('«').append(n).append('»');
-        }
-        synchronized (lock) {
-            adsSuspects.add(0, Json.obj("site", site, "host", host, "lists", names, "threat", threat,
-                    "at", System.currentTimeMillis()));
-            while (adsSuspects.size() > 20) {
-                adsSuspects.remove(adsSuspects.size() - 1);
-            }
-        }
-        log("Реклама: похоже, закрыт сам сайт " + site + " (список " + where + ").",
-                "Ads: looks like the site " + site + " itself is blocked (list " + where + ").");
-        if (p instanceof Notices) {
-            try {
-                ((Notices) p).notice(Text.t("Сайт закрыт блокировщиком", "Site blocked by ad blocker"),
-                        threat ? Text.t(site + " в списке опасных сайтов. Разрешить можно в разделе «Реклама».",
-                                site + " is on the dangerous sites list. You can allow it in the Ads section.")
-                                : Text.t(site + " в списке " + where + ". Открой «Рекламу», чтобы разрешить.",
-                                site + " is on the list " + where + ". Open Ads to allow it."));
-            } catch (RuntimeException ignored) {
-                // уведомление — не главное
-            }
-        }
-        changed();
-    }
-
-    /** Ответ на «сайт закрыт блокировщиком»: разрешить сайт целиком или больше не спрашивать. */
-    @SuppressWarnings("unchecked")
-    public String adsSiteAnswer(String raw, boolean allow) {
-        String site = AdBlock.siteName(raw == null ? "" : raw.trim());
-        if (site.isEmpty()) {
-            site = siteKey(raw, false);
-        }
-        synchronized (lock) {
-            for (java.util.Iterator<Object> it = adsSuspects.iterator(); it.hasNext(); ) {
-                if (site.equals(Json.str((Map<String, Object>) it.next(), "site"))) {
-                    it.remove();
+        File dir = new File(p.dataDir(), "adblock");
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (!f.delete()) {
+                    f.deleteOnExit();
                 }
             }
         }
-        if (allow) {
-            adsAllow(site);
-            return site;
+        if (dir.exists() && !dir.delete()) {
+            dir.deleteOnExit();
         }
-        synchronized (lock) {
-            List<Object> ignore = new ArrayList<Object>(Json.list(settings, "ads_site_ignore"));
-            ignore.remove(site);
-            ignore.add(site);
-            while (ignore.size() > 300) {
-                ignore.remove(0);
-            }
-            settings.put("ads_site_ignore", ignore);
-        }
-        saveSettings();
-        log("Реклама: " + site + " остаётся закрытым, больше не спрашиваю.", "Ads: " + site + " stays blocked, won't ask again.");
-        changed();
-        return site;
-    }
-
-    File adsDir() {
-        return new File(p.dataDir(), "adblock");
-    }
-
-    File adsDat() {
-        return new File(new File(p.dataDir(), "assets"), AdBlock.DAT);
     }
 
     File accessLog() {
         return new File(p.dataDir(), "access.log");
     }
 
-    boolean adsPaused() {
-        return Json.num(settings, "ads_pause_until", 0) > System.currentTimeMillis();
-    }
-
-    /** Как ядру блокировать рекламу сейчас: dat — свои списки, geo — запасной список, "" — не блокировать. */
-    String adsMode() {
-        if (!Json.bool(settings, "block_ads", false) || adsPaused()) {
-            return "";
-        }
-        if (adsDat().length() > 16) {
-            return "dat";
-        }
-        return geoReady() ? "geo" : "";
-    }
-
-    /** Нужна ли защита без VPN: реклама и/или обход замедлений, пока VPN выключен. */
+    /** Нужна ли защита без VPN: обход замедлений, пока VPN выключен. */
     public boolean filterWanted() {
         if (isOn() || filterBlocked) {
             return false;
         }
-        boolean ads = Json.bool(settings, "block_ads", false) && Json.bool(settings, "ads_without_vpn", true) && !adsPaused()
-                && !adsMode().isEmpty();
-        boolean dpi = Json.bool(settings, "dpi_without_vpn", false) && dpiActive();
-        return ads || dpi;
+        return Json.bool(settings, "dpi_without_vpn", false) && dpiActive();
     }
 
     public boolean filterOn() {
@@ -8598,19 +8380,24 @@ public final class Engine {
         }
     }
 
+    public boolean filterNeedsPermission() {
+        synchronized (lock) {
+            return filterNoPermission;
+        }
+    }
+
     private XrayConfig.Options filterOptions() {
         XrayConfig.Options o = new XrayConfig.Options();
         o.useGeo = geoReady();
         o.coreVersion = p.coreVersion();
         o.tun = true;
-        o.ads = Json.bool(settings, "ads_without_vpn", true) ? adsMode() : "";
         if (Json.bool(settings, "dpi_without_vpn", false) && dpiActive()) {
             dpiForCore(o);
             o.dpiDomains = Dpi.domains(settings);
         } else {
             byedpiStopAll();
         }
-        o.accessLog = o.ads.isEmpty() ? "" : accessLog().getAbsolutePath();
+        o.accessLog = "";
         return o;
     }
 
@@ -8650,11 +8437,8 @@ public final class Engine {
             filterNoPermission = false;
         }
         if (!was) {
-            String what = !o.ads.isEmpty() && o.dpi != null ? Text.t("реклама блокируется, YouTube и Discord — с обходом замедления",
-                    "ads are blocked, YouTube and Discord use the throttling bypass")
-                    : !o.ads.isEmpty() ? Text.t("реклама блокируется", "ads are blocked")
-                    : Text.t("YouTube и Discord — с обходом замедления", "YouTube and Discord use the throttling bypass");
-            log("Защита без VPN включена: " + what + ".", "Protection without VPN is on: " + what + ".");
+            log("Защита без VPN включена: YouTube и Discord — с обходом замедления.",
+                    "Protection without VPN is on: YouTube and Discord use the throttling bypass.");
         }
         changed();
     }
@@ -8747,214 +8531,13 @@ public final class Engine {
         }
     }
 
-    static final String[] ADS_KEYS = {"block_ads", "ads_level", "ads_lists", "ads_custom", "ads_allow", "ads_without_vpn",
-            "ads_update_hours"};
-
-    /** Настройки блокировки рекламы. Возвращает {download: нужно ли качать списки, filter: нужна ли защита без VPN}. */
-    public Map<String, Object> setAds(Map<String, Object> in) {
-        boolean download = false;
-        boolean rebuild = false;
-        boolean apply = false;
-        synchronized (lock) {
-            for (String k : ADS_KEYS) {
-                if (!in.containsKey(k)) {
-                    continue;
-                }
-                Object v = in.get(k);
-                Object old = settings.get(k);
-                boolean ok;
-                if ("block_ads".equals(k) || "ads_without_vpn".equals(k)) {
-                    ok = v instanceof Boolean;
-                } else if ("ads_level".equals(k)) {
-                    ok = v instanceof String && AdBlock.LEVELS.containsKey(v);
-                } else if ("ads_lists".equals(k)) {
-                    Map<String, Object> m = Json.map(v);
-                    ok = m != null;
-                    if (ok) {
-                        Map<String, Object> clean = new LinkedHashMap<String, Object>();
-                        for (String id : AdBlock.TOGGLES) {
-                            clean.put(id, Json.bool(m, id, AdBlock.listOn(Json.map(settings, "ads_lists"), id)));
-                        }
-                        v = clean;
-                    }
-                } else if ("ads_update_hours".equals(k)) {
-                    ok = v instanceof Number && ((Number) v).longValue() >= 0 && ((Number) v).longValue() <= 24 * 30;
-                    if (ok) {
-                        v = ((Number) v).longValue();
-                    }
-                } else {
-                    ok = v instanceof String && ((String) v).length() <= 200000 && ((String) v).indexOf('\0') < 0;
-                }
-                if (!ok || v.equals(old)) {
-                    continue;
-                }
-                settings.put(k, v);
-                if ("block_ads".equals(k)) {
-                    apply = true;
-                    if (Boolean.TRUE.equals(v)) {
-                        filterBlocked = false;
-                        download = !AdBlock.cached("main", Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL), adsDir());
-                        rebuild = !download && adsDat().length() <= 16;
-                    }
-                } else if ("ads_level".equals(k) || "ads_lists".equals(k)) {
-                    download = true;
-                } else if ("ads_custom".equals(k) || "ads_allow".equals(k)) {
-                    rebuild = true;
-                } else if ("ads_without_vpn".equals(k)) {
-                    apply = true;
-                    if (Boolean.TRUE.equals(v)) {
-                        filterBlocked = false;
-                    }
-                }
-            }
-        }
-        saveSettings();
-        boolean enabled = Json.bool(settings, "block_ads", false);
-        if (enabled && download) {
-            updateAdblock(true);
-        } else if (enabled && rebuild) {
-            runTask(Text.t("Собираю список рекламы", "Building the ad list"), "ads", new Runnable() {
-                @Override
-                public void run() {
-                    buildAdblock();
-                    applyCore();
-                }
-            });
-        } else if (apply) {
-            applyCore();
-        }
-        changed();
-        return Json.obj("download", download, "filter", !isOn() && Json.bool(settings, "block_ads", false)
-                && Json.bool(settings, "ads_without_vpn", true));
-    }
-
-    /** Скачать списки рекламы и собрать файл для ядра. onlyMissing — только недостающие. */
-    public boolean updateAdblock(final boolean onlyMissing) {
-        return runTask(Text.t("Скачиваю списки рекламы", "Downloading ad lists"), "ads", new Runnable() {
-            @Override
-            public void run() {
-                updateAdblockFlow(onlyMissing);
-                applyCore();
-            }
-        });
-    }
-
-    void updateAdblockFlow(boolean onlyMissing) {
-        String level = Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL);
-        List<String> ids = AdBlock.listIds(Json.map(settings, "ads_lists"));
-        List<String> failed = new ArrayList<String>();
-        for (final String id : ids) {
-            checkStop();
-            if (onlyMissing && AdBlock.cached(id, level, adsDir())) {
-                continue;
-            }
-            // напрямую, через VPN, через другие серверы (GitHub и jsDelivr в России иногда не открываются)
-            final String lvl = level;
-            List<String> errs = new ArrayList<String>();
-            boolean ok = downloadAny(new PortJob() {
-                @Override
-                public void run(int route) throws Exception {
-                    AdBlock.download(id, lvl, adsDir(), route, 60000);
-                }
-            }, "Списки рекламы", "Ad lists", errs);
-            if (!ok) {
-                failed.add(id + " (" + (errs.isEmpty() ? "" : errs.get(errs.size() - 1)) + ")");
-            }
-        }
-        if (!failed.isEmpty()) {
-            log("Не все списки рекламы скачались: " + String.join(", ", failed), "Not all ad lists downloaded: " + String.join(", ", failed));
-        }
-        settings.put("ads_updated_at", System.currentTimeMillis());
-        buildAdblock();
-    }
-
-    void buildAdblock() {
-        progress(Text.t("Собираю список рекламы", "Building the ad list"));
-        try {
-            Map<String, Object> info = AdBlock.build(adsDir(), adsDat(), Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL),
-                    Json.map(settings, "ads_lists"), Json.str(settings, "ads_custom"), Json.str(settings, "ads_allow"));
-            synchronized (lock) {
-                settings.put("ads_info", info);
-            }
-            log("Список рекламы готов: адресов — " + Json.num(info, "total", 0) + ".",
-                    "The ad list is ready: " + Json.num(info, "total", 0) + " addresses.");
-        } catch (Exception e) {
-            log("Не удалось собрать список рекламы: " + Http.human(e), "Could not build the ad list: " + Http.human(e));
-        }
-        saveSettings();
-    }
-
-    /** Разрешить сайт (из журнала): в исключения и пересобрать список. */
-    public void adsAllow(String host) {
-        final String entry = siteKey(host, false);
-        synchronized (lock) {
-            if (AdBlock.parseUser(Json.str(settings, "ads_allow")).contains(entry)) {
-                return;
-            }
-            String allow = Json.str(settings, "ads_allow");
-            settings.put("ads_allow", (allow.isEmpty() || allow.endsWith("\n") ? allow : allow + "\n") + entry);
-            // запись из «своих сайтов» тоже убираем — иначе исключение не сработает
-            List<String> kept = new ArrayList<String>();
-            for (String line : Json.str(settings, "ads_custom").split("\\r?\\n")) {
-                if (!AdBlock.parseUser(line).contains(entry)) {
-                    kept.add(line);
-                }
-            }
-            settings.put("ads_custom", String.join("\n", kept).trim());
-        }
-        saveSettings();
-        log(entry + ": реклама на нём больше не блокируется.", entry + ": ads are no longer blocked there.");
-        runTask(Text.t("Собираю список рекламы", "Building the ad list"), "ads", new Runnable() {
-            @Override
-            public void run() {
-                buildAdblock();
-                applyCore();
-            }
-        });
-        changed();
-    }
-
-    /** «Проверить сайт»: почему он блокируется (какой список, свои правила) или что не блокируется. */
-    public Map<String, Object> adsLookup(String host) {
-        String entry = siteKey(host, false);
-        Map<String, Object> r;
-        try {
-            r = AdBlock.lookup(adsDir(), Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL), Json.map(settings, "ads_lists"),
-                    Json.str(settings, "ads_custom"), Json.str(settings, "ads_allow"), entry);
-        } catch (java.io.IOException e) {
-            throw new UserError(e.getMessage());
-        }
-        r.put("user_rule", Routing.userRule(entry, settings));
-        r.put("enabled", Json.bool(settings, "block_ads", false));
-        r.put("mode", adsMode());
-        return r;
-    }
-
-    /** Пауза блокировки рекламы на minutes минут (0 — снять паузу). */
-    public void adsPause(long minutes) {
-        synchronized (lock) {
-            settings.put("ads_pause_until", minutes > 0 ? System.currentTimeMillis() + minutes * 60000L : 0L);
-            if (minutes <= 0) {
-                filterBlocked = false;
-            }
-        }
-        saveSettings();
-        log(minutes > 0 ? "Блокировка рекламы на паузе: " + minutes + " мин." : "Блокировка рекламы снова работает.",
-                minutes > 0 ? "Ad blocking paused for " + minutes + " min." : "Ad blocking works again.");
-        applyCore();
-        changed();
-    }
-
-    private static final java.util.regex.Pattern ACCESS = java.util.regex.Pattern.compile(
-            "accepted (?:tcp|udp):(\\S+?):\\d+ .*adblock\\]");
     /** Любое соединение из журнала ядра: адрес и куда пошёл (для «сайт работает не полностью»). */
     private static final java.util.regex.Pattern ACCESS_ALL = java.util.regex.Pattern.compile(
             "accepted (?:tcp|udp):(\\S+?):(\\d+) \\[\\S+ (?:->|>>) (\\S+)\\]");
     /** (время, адрес, куда пошёл) — недавние соединения. */
     private final java.util.ArrayDeque<Object[]> hostLog = new java.util.ArrayDeque<Object[]>();
 
-    /** Новые строки журнала ядра → счётчик заблокированной рекламы (сегодня, частые адреса, последние). */
-    @SuppressWarnings("unchecked")
+    /** Новые строки журнала ядра → недавние соединения (для «сайт работает не полностью»). */
     void tailAccessLog() {
         File f = accessLog();
         long len = f.length();
@@ -8980,37 +8563,6 @@ public final class Engine {
                 return;
             }
             accessOffset += text.substring(0, lastNl + 1).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-            String day = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
-            String time = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
-            List<String> blockedSites = new ArrayList<String>();
-            synchronized (lock) {
-                if (!day.equals(adsStats.get("day"))) {
-                    adsStats.put("day", day);
-                    adsStats.put("today", 0L);
-                    adsStats.put("top", new LinkedHashMap<String, Object>());
-                }
-                Map<String, Object> top = (Map<String, Object>) adsStats.get("top");
-                List<Object> recent = (List<Object>) adsStats.get("recent");
-                java.util.regex.Matcher m = ACCESS.matcher(text.substring(0, lastNl));
-                while (m.find()) {
-                    String host = m.group(1);
-                    if (host.startsWith("[") && host.endsWith("]")) {
-                        host = host.substring(1, host.length() - 1);
-                    }
-                    if (blockedSites.size() < 50 && !AdBlock.siteName(host).isEmpty()) {
-                        blockedSites.add(host);
-                    }
-                    adsStats.put("today", Json.num(adsStats, "today", 0) + 1);
-                    top.put(host, Json.num(top, host, 0) + 1);
-                    if (top.size() > 400) {
-                        top.remove(top.keySet().iterator().next());
-                    }
-                    recent.add(0, Json.obj("host", host, "time", time));
-                    while (recent.size() > 40) {
-                        recent.remove(recent.size() - 1);
-                    }
-                }
-            }
             java.util.regex.Matcher all = ACCESS_ALL.matcher(text.substring(0, lastNl));
             long nowMs = System.currentTimeMillis();
             synchronized (hostLog) {
@@ -9025,195 +8577,15 @@ public final class Engine {
                     }
                 }
             }
-            for (String host : blockedSites) {
-                adsSiteHit(host);
-            }
             if (accessOffset > 2L * 1024 * 1024) {
-                resetAccessLog(); // журнал нужен только для счётчика — не даём ему расти
+                resetAccessLog(); // журнал нужен только для недавних соединений — не даём ему расти
             }
         } catch (Exception ignored) {
             // журнала ещё нет
         }
     }
 
-    // ---------- «Проверить блокировку рекламы» (как adscheck.py) ----------
-
-    static final String[] AD_PROBES = {"pagead2.googlesyndication.com", "ad.doubleclick.net", "www.googleadservices.com",
-            "www.google-analytics.com", "mc.yandex.ru", "an.yandex.ru", "ad.mail.ru", "top-fwz1.mail.ru", "ads.adfox.ru",
-            "googletagmanager.com"};
-    public static final int AD_LIVE = 4;
-
-    /** Открывается ли адрес через вход ядра (в самопроверке подменяется). */
-    public interface AdProbe {
-        boolean opens(String host, int port);
-    }
-
-    public static AdProbe AD_PROBE = new AdProbe() {
-        @Override
-        public boolean opens(String host, int port) {
-            try {
-                Http.Response r = Http.probe("https://" + host + "/", null, 6000, port, 2048);
-                return r.status > 0;
-            } catch (Exception e) {
-                return false;
-            }
-        }
-    };
-
-    private volatile Map<String, Object> adsCheckLast;
-
-    public boolean adsCheck() {
-        return runTask(Text.t("Проверяю блокировку рекламы", "Checking ad blocking"), "ads_check", new Runnable() {
-            @Override
-            public void run() {
-                adsCheckLast = adsCheckNow();
-                changed();
-            }
-        });
-    }
-
-    public Map<String, Object> adsCheckNow() {
-        List<Object> items = new ArrayList<Object>();
-        if (!Json.bool(settings, "block_ads", false)) {
-            adsItem(items, "error", "Блокировка рекламы выключена", "Ad blocking is off",
-                    "Включи её — приложение будет закрывать рекламу и слежку во всех приложениях.",
-                    "Turn it on — the app will block ads and tracking in every app.", "ads_on");
-            return adsCheckDone(items);
-        }
-        if (adsPaused()) {
-            String until = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(Json.num(settings, "ads_pause_until", 0)));
-            adsItem(items, "warn", "Блокировка на паузе до " + until, "Blocking is paused until " + until, "", "", "ads_resume");
-        }
-        String level = Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL);
-        List<String> ids = AdBlock.listIds(Json.map(settings, "ads_lists"));
-        List<String> missing = new ArrayList<String>();
-        StringBuilder names = new StringBuilder();
-        for (String id : ids) {
-            if (!AdBlock.cached(id, level, adsDir())) {
-                missing.add(id);
-                names.append(names.length() == 0 ? "" : ", ").append('«').append(adsListName(id)).append('»');
-            }
-        }
-        Map<String, Object> info = Json.map(settings, "ads_info");
-        if (!missing.isEmpty()) {
-            boolean few = missing.size() <= 3;
-            adsItem(items, missing.contains("main") ? "error" : "warn",
-                    few ? "Не скачались списки: " + names : "Не скачались списки: " + missing.size() + " из " + ids.size(),
-                    few ? "Lists didn't download: " + names : "Lists didn't download: " + missing.size() + " of " + ids.size(),
-                    "Без них часть рекламы проходит. Приложение скачает их снова (через VPN, если напрямую не выходит)."
-                            + (few ? "" : " Не скачались: " + names + "."),
-                    "Without them some ads get through. The app will download them again (via VPN if direct fails)."
-                            + (few ? "" : " Not downloaded: " + names + "."), "ads_update");
-        } else if (info != null && Json.num(info, "total", 0) > 0) {
-            long total = Json.num(info, "total", 0);
-            adsItem(items, "ok", "Списки скачаны: блокируется " + total + " адресов", "Lists are downloaded: " + total + " addresses are blocked",
-                    "Списков: " + ids.size() + ".", "Lists: " + ids.size() + ".", "");
-        }
-        long upd = Json.num(settings, "ads_updated_at", 0);
-        long days = (System.currentTimeMillis() - upd) / 86_400_000L;
-        if (upd > 0 && days > 7) {
-            adsItem(items, "warn", "Списки не обновлялись " + days + " дн.", "Lists haven't been updated for " + days + " days",
-                    "Новые рекламные адреса появляются каждый день.", "New ad addresses appear every day.", "ads_update");
-        }
-        boolean on = isOn();
-        boolean running = on || filterOn();
-        if (!running) {
-            if (Json.bool(settings, "ads_without_vpn", true)) {
-                adsItem(items, "error", "Приложение сейчас не фильтрует рекламу", "The app isn't filtering ads right now",
-                        "VPN выключен, а защита без VPN не запущена.", "The VPN is off and protection without VPN isn't running.",
-                        "ads_apply");
-            } else {
-                adsItem(items, "error", "VPN выключен — реклама сейчас не блокируется", "The VPN is off — ads aren't blocked right now",
-                        "Включи «Без VPN тоже»: реклама будет закрываться, а остальное пойдёт напрямую.",
-                        "Turn on “Without VPN too”: ads will be blocked and everything else goes directly.", "ads_without_vpn");
-            }
-        } else {
-            adsItem(items, "ok", "Все приложения идут через фильтр", "All apps go through the filter", "", "", "");
-        }
-        int ex = excludedApps().size();
-        if (ex > 0) {
-            adsItem(items, "info", "Приложения без VPN идут мимо блокировки: " + ex, "Apps without VPN bypass the blocking: " + ex,
-                    "Их список — «Настройки → Приложения без VPN».", "Their list is in “Settings → Apps without VPN”.", "apps");
-        }
-        if (on && !adsPaused() && appPort > 0) {
-            List<String> opened = new ArrayList<String>();
-            for (int i = 0; i < AD_LIVE; i++) {
-                checkStop();
-                if (AD_PROBE.opens(AD_PROBES[i], appPort)) {
-                    opened.add(AD_PROBES[i]);
-                }
-            }
-            if (!opened.isEmpty()) {
-                String list = String.join(", ", opened);
-                adsItem(items, "error", "Рекламные адреса открываются через приложение", "Ad addresses open through the app",
-                        "Блокировка не применилась: " + list + ".", "Blocking didn't apply: " + list + ".", "ads_apply");
-            } else {
-                adsItem(items, "ok", "Рекламные адреса закрыты", "Ad addresses are blocked",
-                        "Проверил " + AD_LIVE + " адреса через приложение.", "Checked " + AD_LIVE + " addresses through the app.", "");
-            }
-        }
-        adsItem(items, "info", "Реклама в приложении YouTube и внутри страниц", "Ads in the YouTube app and inside pages",
-                "Она приходит с того же адреса, что и сам сайт, — по адресам её не отличить.",
-                "They come from the same address as the site itself — they can't be told apart by address.", "");
-        return adsCheckDone(items);
-    }
-
-    private static void adsItem(List<Object> items, String level, String ru, String en, String dru, String den, String fix) {
-        items.add(Json.obj("level", level, "title", Text.t(ru, en), "detail", Text.t(dru, den), "fix", fix));
-    }
-
-    private Map<String, Object> adsCheckDone(List<Object> items) {
-        long errors = 0, warnings = 0;
-        for (Object o : items) {
-            String lv = Json.str(Json.map(o), "level");
-            errors += "error".equals(lv) ? 1 : 0;
-            warnings += "warn".equals(lv) ? 1 : 0;
-        }
-        log(errors + warnings == 0 ? "Проверка блокировки рекламы: всё в порядке." : "Проверка блокировки рекламы: ошибок " + errors
-                        + ", предупреждений " + warnings + ".",
-                errors + warnings == 0 ? "Ad blocking check: all good." : "Ad blocking check: " + errors + " errors, " + warnings + " warnings.");
-        return Json.obj("items", items, "errors", errors, "warnings", warnings, "at", System.currentTimeMillis());
-    }
-
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> adsState() {
-        synchronized (lock) {
-            Map<String, Object> info = Json.map(settings, "ads_info");
-            Map<String, Object> lists = Json.map(settings, "ads_lists");
-            Map<String, Object> on = new LinkedHashMap<String, Object>();
-            for (String id : AdBlock.TOGGLES) {
-                on.put(id, AdBlock.listOn(lists, id));
-            }
-            List<Map.Entry<String, Object>> top = new ArrayList<Map.Entry<String, Object>>(((Map<String, Object>) adsStats.get("top")).entrySet());
-            Collections.sort(top, new Comparator<Map.Entry<String, Object>>() {
-                @Override
-                public int compare(Map.Entry<String, Object> a, Map.Entry<String, Object> b) {
-                    return Long.compare(((Number) b.getValue()).longValue(), ((Number) a.getValue()).longValue());
-                }
-            });
-            List<Object> topOut = new ArrayList<Object>();
-            for (Map.Entry<String, Object> e : top.subList(0, Math.min(12, top.size()))) {
-                topOut.add(Json.obj("host", e.getKey(), "n", e.getValue(), "domain", !Text.isIp(e.getKey())));
-            }
-            long pause = Json.num(settings, "ads_pause_until", 0);
-            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
-            return Json.obj("enabled", Json.bool(settings, "block_ads", false),
-                    "without_vpn", Json.bool(settings, "ads_without_vpn", true),
-                    "level", Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL), "lists", on,
-                    "counts", info == null ? Json.obj() : Json.map(info, "lists"), "total", info == null ? 0L : Json.num(info, "total", 0),
-                    "missing", info == null ? new ArrayList<Object>() : Json.list(info, "missing"),
-                    "ready", adsDat().length() > 16, "mode", adsMode(), "updated_at", Json.num(settings, "ads_updated_at", 0),
-                    "update_hours", Json.num(settings, "ads_update_hours", 24),
-                    "paused_until", pause > System.currentTimeMillis() ? pause : 0L, "filter_on", filterOn,
-                    "filter_blocked", filterBlocked, "need_permission", filterNoPermission,
-                    "custom", Json.str(settings, "ads_custom"), "allow", Json.str(settings, "ads_allow"),
-                    "today", today.equals(adsStats.get("day")) ? Json.num(adsStats, "today", 0) : 0L,
-                    "top", topOut, "recent", new ArrayList<Object>((List<Object>) adsStats.get("recent")),
-                    "suspects", new ArrayList<Object>(adsSuspects), "check", adsCheckLast);
-        }
-    }
-
-    /** Реже и не так срочно: обновление списков рекламы, подбор и проверка обхода замедлений. */
+    /** Реже и не так срочно: подбор и проверка обхода замедлений. */
     // ---------- точность часов ----------
     public static String CLOCK_URL = "http://connectivitycheck.gstatic.com/generate_204";
     static final long CLOCK_MAX_SKEW_MS = 120000L; // VMess отказывает при расхождении больше ~2 минут
@@ -9281,14 +8653,6 @@ public final class Engine {
             return true;
         }
         boolean filter = filterOn();
-        // списки рекламы: раз в несколько часов (через минуту после запуска — не сразу)
-        long hours = Json.num(settings, "ads_update_hours", 24);
-        if (Json.bool(settings, "block_ads", false) && hours > 0 && tick > 12
-                && now - Json.num(settings, "ads_updated_at", 0) > hours * 3600000L) {
-            settings.put("ads_updated_at", now - Math.max(0, hours - 1) * 3600000L); // при неудаче — снова через час
-            updateAdblock(false);
-            return true;
-        }
         // обход замедлений: подобрать (если ещё не) и проверять раз в полчаса
         if (Json.bool(settings, "dpi_enabled", true) && (on || filter) && tick > 12) {
             long tested = Json.num(settings, "dpi_tested_at", 0);
@@ -9317,7 +8681,6 @@ public final class Engine {
         return false;
     }
 
-    /** Фоновая работа рекламы и обхода: журнал, конец паузы, защита без VPN. */
     /** Подписка скоро закончится или кончается трафик — предупредить заранее (уведомление не чаще раза в день). */
     @SuppressWarnings("unchecked")
     public void subAlerts() {
@@ -9409,14 +8772,6 @@ public final class Engine {
                     "Protection without VPN was turned off by the system (maybe another VPN started).");
             changed();
             return false;
-        }
-        long pause = Json.num(settings, "ads_pause_until", 0);
-        if (pause > 0 && pause <= now) {
-            settings.put("ads_pause_until", 0L);
-            saveSettings();
-            log("Пауза закончилась — реклама снова блокируется.", "The pause is over — ads are blocked again.");
-            applyCore();
-            return true;
         }
         if (!on) {
             boolean want = filterWanted();
@@ -9624,10 +8979,9 @@ public final class Engine {
             progress(Text.t("Чиню сайт " + site + ": " + h, "Fixing site " + site + ": " + h));
             Map<String, Object> item = Json.obj("host", h, "route", route, "state", "", "detail", "", "fix", "");
             items.add(item);
-            if ("block".equals(route) || AdBlock.OUTBOUND.equals(route)) {
+            if ("block".equals(route)) {
                 item.put("state", "blocked");
-                item.put("detail", AdBlock.OUTBOUND.equals(route) ? Text.t("закрыт блокировщиком рекламы", "blocked by the ad blocker")
-                        : Text.t("закрыт своим правилом «Блокировать»", "blocked by your own Block rule"));
+                item.put("detail", Text.t("закрыт своим правилом «Блокировать»", "blocked by your own Block rule"));
                 blocked++;
                 continue;
             }
@@ -9725,8 +9079,8 @@ public final class Engine {
             verdict = Text.t("Нашёл неработающие адреса, но рабочего пути для них нет ни напрямую, ни через другие серверы. Возможно, сломан сам сайт.",
                     "Found broken addresses, but no working path for them — neither direct nor through other servers. The site itself may be broken.");
         } else if (blocked > 0) {
-            verdict = Text.t("Все адреса качаются. Часть закрыта блокировщиком — если сайт без них не работает, разреши их в «Рекламе».",
-                    "All addresses download fine. Some are blocked by the ad blocker — if the site doesn't work without them, allow them in Ads.");
+            verdict = Text.t("Все адреса качаются. Часть закрыта твоим правилом «Блокировать» — если сайт без них не работает, убери правило в «Маршрутах».",
+                    "All addresses download fine. Some are blocked by your own Block rule — if the site doesn't work without them, remove the rule in Routes.");
         } else if (!seen) {
             verdict = Text.t("Сам сайт работает. Открой его в браузере (с картинками и видео) и нажми кнопку ещё раз — тогда программа увидит все адреса, которые он загружает.",
                     "The site itself works. Open it in the browser (with pictures and videos) and press the button again — then the app sees every address it loads.");

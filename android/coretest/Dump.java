@@ -10,7 +10,6 @@ public class Dump {
         PrintStream out = new PrintStream(System.out, true, "UTF-8");
         String mode = a[0];
         String line;
-        Set<String> siteLines = new HashSet<String>();
         StringBuilder updIn = new StringBuilder();
         StringBuilder famIn = new StringBuilder();
         while ((line = r.readLine()) != null) {
@@ -32,24 +31,6 @@ public class Dump {
             }
             if (mode.equals("siteentry")) {
                 out.println(Json.canonical(Routing.siteEntry(line)));
-                continue;
-            }
-            if (mode.equals("adsite")) {
-                out.println(Json.canonical(Arrays.asList((Object) AdBlock.protectedKind(line), AdBlock.siteName(line), AdBlock.looksLikeAds(line))));
-                if (!line.trim().isEmpty()) {
-                    siteLines.add(line.trim());
-                }
-                continue;
-            }
-            if (mode.equals("adsabp")) {
-                List<Set<String>> ab = AdBlock.parseAbp(line.replace("\\n", "\n"));
-                out.println(Json.canonical(Arrays.asList((Object) new ArrayList<Object>(new TreeSet<String>(ab.get(0))),
-                        new ArrayList<Object>(new TreeSet<String>(ab.get(1))))));
-                continue;
-            }
-            if (mode.equals("adsline")) {
-                Set<String> got = new TreeSet<String>(AdBlock.parse(line.replace("\\n", "\n"), line.startsWith("||") ? "adblock" : "domains"));
-                out.println(Json.canonical(new ArrayList<Object>(got)));
                 continue;
             }
             if (mode.equals("links")) {
@@ -75,11 +56,6 @@ public class Dump {
                 for (Server x : s.servers) names.add(Json.arr(x.name, x.protocol, x.supported, x.stub, x.insecure));
                 out.println(Json.canonical(names));
             }
-        }
-        if (mode.equals("adsite")) {
-            out.println(Json.canonical(Json.arr(new ArrayList<Object>(new TreeSet<String>(AdBlock.SAFE_TREE)),
-                    new ArrayList<Object>(new TreeSet<String>(AdBlock.SAFE_SITES)))));
-            out.println(Json.canonical(new ArrayList<Object>(new TreeSet<String>(AdBlock.protect(siteLines)))));
         }
         if (mode.equals("updateverify")) {
             Map<String, Object> v = Json.parseObject(updIn.toString());

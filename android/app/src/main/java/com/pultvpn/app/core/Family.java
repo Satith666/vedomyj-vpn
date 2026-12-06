@@ -38,6 +38,7 @@ public final class Family {
     static final int MAX_BODY = 512 * 1024;
     public static final List<String> OPS = Arrays.asList("sub_add", "sub_remove", "sub_update", "servers_add",
             "server_remove", "method", "set", "reconnect", "warp_create", "report");
+    // "block_ads" — только чтобы принимать посылки прошлых версий: рекламы с 1.31 нет, настройка пропускается
     public static final List<String> SET_KEYS = Arrays.asList("block_ads", "dns_encrypted", "accel");
     public static final List<String> METHODS = Arrays.asList("auto", "server", "awg", "off");
     static final SecureRandom RND = new SecureRandom();
@@ -307,13 +308,15 @@ public final class Family {
                     StringBuilder b = new StringBuilder(Text.t("переключить функции: ", "switch features: "));
                     boolean first = true;
                     for (Map.Entry<String, Object> en : Json.map(o, "values").entrySet()) {
+                        if ("block_ads".equals(en.getKey())) {
+                            continue;
+                        }
                         if (!first) {
                             b.append(", ");
                         }
                         first = false;
                         boolean on = Boolean.TRUE.equals(en.getValue());
-                        String name = "block_ads".equals(en.getKey()) ? Text.t("без рекламы", "no ads")
-                                : "dns_encrypted".equals(en.getKey()) ? Text.t("шифрование DNS", "DNS encryption")
+                        String name = "dns_encrypted".equals(en.getKey()) ? Text.t("шифрование DNS", "DNS encryption")
                                 : Text.t("ускорение YouTube и Discord", "YouTube and Discord acceleration");
                         b.append(name).append(" — ").append(on ? Text.t("вкл", "on") : Text.t("выкл", "off"));
                     }

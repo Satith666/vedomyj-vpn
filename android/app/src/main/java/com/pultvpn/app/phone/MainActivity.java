@@ -384,8 +384,8 @@ public final class MainActivity extends Activity {
                 App.engine().filterStart();
             } else {
                 emit(Json.obj("type", "error", "text", Text.t(
-                        "Без разрешения на VPN реклама блокируется только при включённом VPN.",
-                        "Without VPN permission ads are blocked only while VPN is on.")));
+                        "Без разрешения на VPN обход замедлений без VPN не включится.",
+                        "Without VPN permission the throttling bypass without VPN can't start.")));
             }
         } else if (requestCode == REQ_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             try {

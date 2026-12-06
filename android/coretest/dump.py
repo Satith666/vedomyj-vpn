@@ -1,7 +1,7 @@
 """Те же проверки на стороне программы для Windows (запуск: python3 dump.py <режим> < ввод)."""
 import json, sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-from pult import adblock, dpi, links, proxies, routing, services, subscription, vps
+from pult import dpi, links, proxies, routing, services, subscription, vps
 
 def canon(v):
     return json.dumps(v, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -38,20 +38,6 @@ elif mode == "proxies":
 elif mode == "siteentry":
     for line in (data[:-1] if data.endswith("\n") else data).split("\n"):
         print(canon(routing.site_entry(line)))
-elif mode == "adsline":
-    for line in (data[:-1] if data.endswith("\n") else data).split("\n"):
-        text = line.replace("\\n", "\n")
-        print(canon(sorted(adblock.parse(text, "adblock" if line.startswith("||") else "domains"))))
-elif mode == "adsabp":
-    for line in (data[:-1] if data.endswith("\n") else data).split("\n"):
-        b, a = adblock.parse_abp(line.replace("\\n", "\n"))
-        print(canon([sorted(b), sorted(a)]))
-elif mode == "adsite":
-    for line in (data[:-1] if data.endswith("\n") else data).split("\n"):
-        print(canon([adblock.protected(line), adblock.site_name(line), adblock.looks_like_ads(line)]))
-    print(canon([sorted(adblock.SAFE_TREE), sorted(adblock.SAFE_SITES)]))
-    doms = {x.strip() for x in data.split("\n") if x.strip()}
-    print(canon(sorted(adblock.protect(doms))))
 elif mode == "updatevector":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build"))
     import release_keys

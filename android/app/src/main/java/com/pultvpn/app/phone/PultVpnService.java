@@ -327,11 +327,7 @@ public final class PultVpnService extends VpnService {
             return Text.t("Подключаюсь…", "Connecting…");
         }
         if (Json.bool(st, "filter_on", false)) {
-            Map<String, Object> ads = Json.map(st, "ads");
-            boolean blocking = ads != null && !Json.str(ads, "mode").isEmpty() && Json.bool(ads, "without_vpn", true);
-            long n = ads == null ? 0 : Json.num(ads, "today", 0);
-            return Text.t("Без VPN: ", "Without VPN: ") + (blocking ? Text.t("блокирую рекламу", "blocking ads")
-                    + (n > 0 ? " · " + n : "") : Text.t("обход замедлений", "throttling bypass"));
+            return Text.t("Без VPN: обход замедлений", "Without VPN: throttling bypass");
         }
         return Text.t("Выключено", "Off");
     }

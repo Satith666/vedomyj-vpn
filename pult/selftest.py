@@ -1979,7 +1979,7 @@ def t_repair_site():
               f"зависал напрямую — теперь через VPN: {hosts['img.cdnfreeze.example']}")
         check(hosts["video.region2.example"]["fix"] == "server" and e.settings["auto_sites"]["region2.example"]["via"] == "server",
               f"не работал через этот сервер — теперь через другой: {hosts['video.region2.example']}")
-        check(hosts["ads.tracker.example"]["state"] == "blocked", "закрытый блокировщиком адрес показан, но не трогается")
+        check(hosts["ads.tracker.example"]["state"] == "blocked", "закрытый своим правилом адрес показан, но не трогается")
         check(not any(h == "video.region2.example" and how == "direct" for h, how in tested),
               "адрес, который шёл через VPN, напрямую не проверялся")
         check(r["fixed"] == 2 and "Починил 2" in r["verdict"], f"итог: {r['verdict']}")

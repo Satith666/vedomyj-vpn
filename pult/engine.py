@@ -1281,7 +1281,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         threading.Thread(target=self._after_connect, daemon=True).start()
 
     def _bring_up(self, server: Server, exe: str) -> None:
-        """Запуск ядра (и TUN) с этим сервером, системный прокси. Общее для VPN и «рекламы без VPN»."""
+        """Запуск ядра (и TUN) с этим сервером, системный прокси. Общее для VPN и kill switch."""
         s = self.settings
         running = self.connected or self.kill_on  # порты уже наши
         self.ensure_lan_credentials()
@@ -2150,7 +2150,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         threading.Thread(target=later, daemon=True).start()
 
     def _auto_plan(self, main: Server, exe: str, pins: dict) -> list[dict]:
-        """Автоправила для конфига ядра (после рекламы, до встроенных списков)."""
+        """Автоправила для конфига ядра (до встроенных списков)."""
         out = []
         for entry, spec in (self.settings.get("auto_sites") or {}).items():
             if self._auto_covered(entry):
@@ -2472,7 +2472,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             verdict = ("Нашёл неработающие адреса, но рабочего пути для них нет ни напрямую, ни через другие серверы. "
                        "Возможно, сломан сам сайт.")
         elif blocked:
-            verdict = "Все адреса качаются. Часть закрыта блокировщиком — если сайт без них не работает, разреши их."
+            verdict = ("Все адреса качаются. Часть закрыта твоим правилом «Блокировать» — если сайт без них не работает, "
+                       "убери правило в «Маршрутах».")
         elif not seen_site:
             verdict = ("Сам сайт работает. Открой его в браузере (с картинками и видео) и нажми кнопку ещё раз — "
                        "тогда программа увидит все адреса, которые он загружает.")

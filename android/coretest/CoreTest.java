@@ -637,28 +637,6 @@ public class CoreTest {
                 for (int i = 0; i < 50; i++) { o.write(("кусок " + i + "\n").getBytes(StandardCharsets.UTF_8)); o.flush(); }
             }
         });
-        http.createContext("/ads/", ex -> {
-            String name = ex.getRequestURI().getPath().substring(5);
-            StringBuilder b = new StringBuilder("# список\n");
-            String base = name.replaceFirst("^broken-", "");
-            if (name.equals("ru")) {
-                for (int i = 0; i < 61; i++) b.append("||ru").append(i).append(".adnet.example^\n");
-                b.append("||site.example^$third-party\n");
-            } else if (AdBlock.format(base).equals("abp")) { // списки «Монстра» — правила фильтров
-                b.append("! *** easylist:easylist/easylist_adservers.txt ***\n");
-                for (int i = 0; i < 60; i++) b.append("||").append(base).append(i).append(".abp.example^$third-party\n");
-                b.append("##.banner\n||").append(base).append("-path.example/ads/*\n@@||").append(base).append("0.abp.example^\n");
-            } else {
-                for (int i = 0; i < 64; i++) b.append(name).append(i).append(".ads.example\n");
-                b.append("doubleclick.net\nad.doubleclick.net\n0.0.0.0 hosts.example\n");
-                if (name.endsWith("main")) {
-                    b.append("yandex.ru\nwww.youtube.com\ni.imgur.com\nan.yandex.ru\nmanga-site.example\n");
-                }
-            }
-            byte[] out = b.toString().getBytes(StandardCharsets.UTF_8);
-            ex.sendResponseHeaders(200, out.length);
-            try (OutputStream o = ex.getResponseBody()) { o.write(out); }
-        });
         http.createContext("/upd/", ex -> {
             byte[] b = UPD.get(ex.getRequestURI().getPath().substring(5));
             if (b == null) { ex.sendResponseHeaders(404, -1); ex.close(); return; }
@@ -714,7 +692,6 @@ public class CoreTest {
         Engine.DATA_TIMEOUT_MS = 3000;
         Engine.WHAT_WORKS = new String[][]{{"Google", "http://127.0.0.1:1/"}, {"Telegram", base + "/site-ok"}};
         Engine.SPEED_URLS = new String[]{base + "/nothing-here", base + "/big"};
-        AdBlock.URLS = (id, level) -> Arrays.asList(base + "/ads/broken-" + id, base + "/ads/" + id);
         Proxies.TIKTOK_URL = base + "/site-region";
         Http.DOH_SERVERS = new String[][]{{base + "/doh", "", ""}}; // защищённый DNS — местный, без интернета
         Engine.CLOCK_URL = base + "/site-ok";
@@ -893,7 +870,7 @@ public class CoreTest {
             check(!s2.containsKey("mode") && !s2.containsKey("block_ads") && Json.bool(s2, "dns_encrypted", false),
                     "неверные значения пропущены, верные приняты");
             check(Json.list(r, "subscriptions").isEmpty() && Json.list(r, "servers").size() == 1, "опасные ссылки отброшены");
-            check(Json.list(r, "skipped").size() == 7, "пропущенное посчитано: " + Json.list(r, "skipped"));
+            check(Json.list(r, "skipped").size() == 6, "пропущенное посчитано (реклама — молча, её нет с 1.31): " + Json.list(r, "skipped"));
             check(Share.kind("https://x.example.com/s").equals("subscription") && Share.kind(link("a.b", "c")).equals("servers")
                     && Share.kind(Json.write(ex)).equals("settings") && Share.kind("WIFI:T:WPA;S:x;;").equals("wifi"), "что за текст");
         });
@@ -1129,7 +1106,7 @@ public class CoreTest {
             in.put("dns_encrypted", true);
             e.setSettings(in);
             waitIdle(e);
-            check("vpn".equals(Json.str(e.settings, "mode")) && !Json.bool(e.settings, "block_ads", true), "неверное не принято");
+            check("vpn".equals(Json.str(e.settings, "mode")) && !e.settings.containsKey("block_ads"), "неверное не принято");
             check(Json.bool(e.settings, "dns_encrypted", false), "верное принято");
             check(Json.list(e.settings, "excluded_apps").isEmpty(), "список с неверным именем приложения не принят");
             in.clear();
@@ -1793,102 +1770,23 @@ public class CoreTest {
             en.shutdown();
         });
 
-        test("Блокировка рекламы: списки, файл для ядра, работа без VPN, пауза, журнал и исключения", () -> {
-            Set<String> got = AdBlock.parse("# c\nexample-ads.com\n0.0.0.0 hosts.example\n*.wild.example\nbad domain\n||xy.example^\n", "domains");
-            check(got.equals(new HashSet<>(Arrays.asList("example-ads.com", "hosts.example", "wild.example", "xy.example"))), "разбор: " + got);
-            check(AdBlock.parse("||an.yandex.ru^\n||site.example^$third-party\n", "adblock").equals(Collections.singleton("an.yandex.ru")),
-                    "из правил AdGuard — только адреса целиком");
-            check(AdBlock.parseUser("https://Shop.Example.com/x\n||ads.site.ru^\n# комментарий\n*.cdn.example")
-                    .equals(new HashSet<>(Arrays.asList("shop.example.com", "ads.site.ru", "cdn.example"))), "свои сайты из поля");
-            Set<String> doms = new HashSet<>(Arrays.asList("example.com", "ads.example.com", "cdn.allowed.com", "allowed.com", "other.net"));
-            check(AdBlock.applyAllow(doms, new HashSet<>(Arrays.asList("cdn.allowed.com", "example.com"))).equals(Collections.singleton("other.net")),
-                    "исключения");
-            check(AdBlock.minimize(new HashSet<>(Arrays.asList("a.com", "x.a.com", "b.org"))).equals(Arrays.asList("a.com", "b.org")), "без лишних поддоменов");
-            check(AdBlock.decodeGeosite(AdBlock.encodeGeosite("ads", Arrays.asList("a.com", "b.org"))).get("ADS")
-                    .equals(Arrays.asList("a.com", "b.org")), "файл для ядра читается обратно");
-
+        test("Реклама убрана (1.31): нет правил и выхода в ядре, старые файлы и настройки удаляются", () -> {
             Fake fa = new Fake(tmpDir());
+            File dat = new File(new File(fa.dir, "assets"), "adblock.dat");
+            dat.getParentFile().mkdirs();
+            Files.write(dat.toPath(), new byte[]{1, 2, 3});
+            File adsDir = new File(fa.dir, "adblock");
+            adsDir.mkdirs();
+            Files.write(new File(adsDir, "main.txt").toPath(), new byte[]{1});
             Engine ea = engine(fa);
+            check(!dat.exists() && !adsDir.exists(), "файлы рекламы прошлой версии удалены");
+            check(!ea.settings.containsKey("block_ads") && !ea.settings.containsKey("ads_level"), "настроек рекламы нет");
             ea.addServers(link("fast1.example.com", "Быстрый"));
             waitIdle(ea);
             ea.connect();
             waitIdle(ea);
-            Map<String, Object> r = ea.setAds(Json.obj("block_ads", true));
-            check(Json.bool(r, "download", false), "первое включение качает списки");
-            waitIdle(ea);
-            Map<String, Object> st = ea.adsState();
-            check(Json.bool(st, "ready", false) && Json.num(st, "total", 0) > 150 && Json.list(st, "missing").isEmpty(),
-                    "списки скачаны (с запасного адреса) и собраны: " + Json.write(st));
-            File dat = new File(new File(fa.dir, "assets"), AdBlock.DAT);
-            List<String> inDat = AdBlock.decodeGeosite(Files.readAllBytes(dat.toPath())).get("ADS");
-            check(inDat.contains("doubleclick.net") && !inDat.contains("ad.doubleclick.net") && inDat.contains("ru5.adnet.example"),
-                    "в файле все списки, без лишних поддоменов");
-            waitIdle(ea);
-            check(fa.lastConfig.contains("ext:adblock.dat:ads") && fa.lastConfig.contains("\"access\""), "VPN: реклама в «чёрную дыру»");
-            ea.disconnect();
-            waitIdle(ea);
-            check("off".equals(ea.status()) && ea.filterOn() && fa.alive, "VPN выключен — реклама блокируется без него");
-            check(!fa.lastConfig.contains("\"tag\":\"proxy\"") && fa.lastConfig.contains("ext:adblock.dat:ads"), "без сервера: всё напрямую, кроме рекламы");
-            // журнал: ядро пишет заблокированные соединения
-            Files.write(new File(fa.dir, "access.log").toPath(), ("2026/11/12 21:00:00 from tcp:172.19.0.1:4000 accepted tcp:mc.ads.example:443 [tun-in -> adblock]\n"
-                    + "2026/11/12 21:00:01 from tcp:172.19.0.1:4001 accepted tcp:vk.com:443 [tun-in -> direct]\n"
-                    + "2026/11/12 21:00:02 from tcp:172.19.0.1:4002 accepted tcp:mc.ads.example:443 [tun-in >> adblock]\n").getBytes(StandardCharsets.UTF_8));
-            ea.monitor();
-            st = ea.adsState();
-            check(Json.num(st, "today", 0) == 2 && Json.write(st).contains("mc.ads.example") && !Json.write(Json.list(st, "recent")).contains("vk.com"),
-                    "счётчик и журнал рекламы: " + Json.write(st.get("top")));
-            ea.adsPause(30);
-            waitIdle(ea);
-            check(!ea.filterOn() && !fa.alive && Json.num(ea.adsState(), "paused_until", 0) > 0, "пауза — защита без VPN выключена");
-            ea.adsPause(0);
-            waitIdle(ea);
-            check(ea.filterOn() && fa.alive, "пауза снята — снова работает");
-            Map<String, Object> lk = ea.adsLookup("https://sub.doubleclick.net/x");
-            check(Json.bool(lk, "blocked", false) && Json.write(lk).contains("\"match\":\"doubleclick.net\""), "«Проверить сайт»: какой список: " + Json.write(lk));
-            check(!Json.bool(ea.adsLookup("example.com"), "blocked", true), "обычный сайт не блокируется");
-            // встроенная защита сайтов
-            check(!inDat.contains("yandex.ru") && !inDat.contains("www.youtube.com") && !inDat.contains("i.imgur.com")
-                    && inDat.contains("an.yandex.ru") && inDat.contains("manga-site.example"), "встроенная защита сайтов: " + inDat.subList(0, Math.min(8, inDat.size())) + " yandex=" + inDat.contains("yandex.ru") + " an=" + inDat.contains("an.yandex.ru") + " manga=" + inDat.contains("manga-site.example") + " yt=" + inDat.contains("www.youtube.com") + " imgur=" + inDat.contains("i.imgur.com"));
-            Map<String, Object> ly = ea.adsLookup("yandex.ru");
-            check(Json.bool(ly, "protected", false) && !Json.bool(ly, "blocked", true), "«Проверить сайт»: защищённый сайт: " + Json.write(ly));
-            // к закрытому сайту заходят снова — вопрос «разрешить?» (и уведомление)
-            Files.write(new File(fa.dir, "access.log").toPath(), ("2026/11/12 21:00:00 from tcp:172.19.0.1:4000 accepted tcp:mc.ads.example:443 [tun-in -> adblock]\n"
-                    + "2026/11/12 21:00:01 from tcp:172.19.0.1:4001 accepted tcp:vk.com:443 [tun-in -> direct]\n"
-                    + "2026/11/12 21:00:02 from tcp:172.19.0.1:4002 accepted tcp:mc.ads.example:443 [tun-in >> adblock]\n"
-                    + "2026/11/12 21:00:03 from tcp:172.19.0.1:4003 accepted tcp:www.manga-site.example:443 [tun-in -> adblock]\n"
-                    + "2026/11/12 21:00:04 from tcp:172.19.0.1:4004 accepted tcp:manga-site.example:443 [tun-in -> adblock]\n"
-                    + "2026/11/12 21:00:05 from tcp:172.19.0.1:4005 accepted tcp:doubleclick.net:443 [tun-in -> adblock]\n"
-                    + "2026/11/12 21:00:06 from tcp:172.19.0.1:4006 accepted tcp:doubleclick.net:443 [tun-in -> adblock]\n").getBytes(StandardCharsets.UTF_8));
-            ea.monitor();
-            for (int i = 0; i < 50 && Json.list(ea.adsState(), "suspects").isEmpty(); i++) Thread.sleep(100);
-            List<Object> sus = Json.list(ea.adsState(), "suspects");
-            check(sus.size() == 1 && Json.write(sus).contains("\"site\":\"manga-site.example\"") && fa.notices.size() == 1,
-                    "«сайт закрыт блокировщиком»: " + Json.write(sus) + " " + fa.notices);
-            check("manga-site.example".equals(ea.adsSiteAnswer("manga-site.example", false))
-                    && Json.list(ea.adsState(), "suspects").isEmpty() && Json.list(ea.settings, "ads_site_ignore").contains("manga-site.example"),
-                    "«Не надо» — больше не спрашивать");
-            ea.adsAllow("mc.ads.example");
-            waitIdle(ea);
-            check(Json.str(ea.settings, "ads_allow").contains("mc.ads.example"), "сайт из журнала разрешён");
-            ea.disconnect(); // «Выключить» в уведомлении
-            check(!ea.filterOn() && !fa.alive, "выключено вручную");
-            ea.monitor();
-            waitIdle(ea);
-            check(!ea.filterOn(), "само не включается, пока не включат вручную");
-            check(ea.filterStart(), "включение кнопкой");
-            waitIdle(ea);
-            check(ea.filterOn(), "снова работает");
-            ea.connect();
-            waitIdle(ea);
-            check(ea.isOn() && !ea.filterOn() && fa.lastConfig.contains("\"tag\":\"proxy\""), "включили VPN — тот же туннель, уже с сервером");
-            ea.disconnect();
-            waitIdle(ea);
-            check(ea.filterOn(), "выключили VPN — снова защита без VPN");
-            fa.alive = false; // туннель забрал другой VPN
-            ea.monitor();
-            ea.monitor();
-            waitIdle(ea);
-            check(!ea.filterOn() && !fa.alive, "другой VPN забрал туннель — не воюем за него");
+            check(!fa.lastConfig.contains("adblock") && !fa.lastConfig.contains("category-ads"), "в ядре нет правил и выхода рекламы");
+            check(!Json.write(ea.state()).contains("\"ads\""), "в окне рекламы нет");
             ea.shutdown();
         });
 
@@ -1959,7 +1857,7 @@ public class CoreTest {
                 er.noteHost(now - 30000, "www.site.example", "direct");
                 er.noteHost(now - 29000, "img.cdnfreeze.example", "direct");
                 er.noteHost(now - 28000, "video.region2.example", "proxy");
-                er.noteHost(now - 27000, "ads.tracker.example", "adblock");
+                er.noteHost(now - 27000, "ads.tracker.example", "block");
                 er.noteHost(now - 26000, "api.directok.example", "proxy"); // ни через один сервер — только без VPN
                 er.repairSite("https://www.site.example/page");
                 waitIdle(er);
@@ -2398,54 +2296,6 @@ public class CoreTest {
                 Engine.STALL = old;
             }
             en.shutdown();
-        });
-
-        test("Реклама: списки «Монстра» и «Почему реклама проходит?» с «Исправить»", () -> {
-            Fake fm = new Fake(tmpDir());
-            Engine em = engine(fm);
-            em.addServers(link("fast1.example.com", "Быстрый"));
-            waitIdle(em);
-            em.connect();
-            waitIdle(em);
-            Map<String, Object> c = em.adsCheckNow();
-            check(Json.num(c, "errors", 0) == 1 && "ads_on".equals(Json.str(Json.map(Json.list(c, "items").get(0)), "fix")),
-                    "блокировка выключена — так и сказать: " + Json.write(c));
-            em.setAds(Json.obj("block_ads", true));
-            waitIdle(em);
-            Map<String, Object> st = em.adsState();
-            Map<String, Object> counts = Json.map(st, "counts");
-            check(Json.bool(Json.map(st, "lists"), "m_ads", false) && Json.num(counts, "easylist", 0) == 60
-                    && Json.num(counts, "m_ads", 0) == 180 && Json.list(st, "missing").isEmpty(),
-                    "списки «Монстра» включены сразу и собраны: " + Json.write(counts));
-            List<String> inDat = AdBlock.decodeGeosite(Files.readAllBytes(new File(new File(fm.dir, "assets"), AdBlock.DAT).toPath())).get("ADS");
-            check(inDat.contains("easylist5.abp.example") && !inDat.contains("easylist0.abp.example") && !inDat.contains("easylist-path.example"),
-                    "из правил фильтров — адреса целиком, исключения списка соблюдаются");
-            Engine.AdProbe oldProbe = Engine.AD_PROBE;
-            final List<Integer> ports = new ArrayList<Integer>();
-            Engine.AD_PROBE = (h, port) -> { ports.add(port); return false; };
-            try {
-                c = em.adsCheckNow();
-                String w = Json.write(c);
-                check(w.contains("Списки скачаны") && w.contains("Все приложения идут через фильтр") && w.contains("Рекламные адреса закрыты")
-                        && Json.num(c, "errors", 1) == 0 && ports.size() == Engine.AD_LIVE, "всё в порядке: " + w);
-                Engine.AD_PROBE = (h, port) -> true;
-                c = em.adsCheckNow();
-                check(Json.write(c).contains("\"fix\":\"ads_apply\"") && Json.num(c, "errors", 0) == 1, "реклама проходит — «Исправить»: " + Json.write(c));
-            } finally {
-                Engine.AD_PROBE = oldProbe;
-            }
-            em.setSettings(Json.obj("excluded_apps", Json.arr("com.example.game")));
-            waitIdle(em);
-            check(Json.write(em.adsCheckNow()).contains("\"fix\":\"apps\""), "приложения без VPN идут мимо — подсказка");
-            em.setAds(Json.obj("ads_lists", Json.obj("m_ads", false)));
-            waitIdle(em);
-            check(!Json.bool(Json.map(em.adsState(), "lists"), "m_ads", true) && !Json.map(em.adsState(), "counts").containsKey("easylist"),
-                    "группа «Монстра» выключается одной галочкой");
-            check(Json.bool(Json.map(em.adsState(), "lists"), "m_privacy", false), "остальные группы не тронуты");
-            Api.call(em, "ads_check", Json.obj());
-            waitIdle(em);
-            check(Json.map(em.adsState(), "check") != null, "итог проверки виден в окне");
-            em.shutdown();
         });
 
         test("Способы для Xray: fm, перебор портов Hysteria2, шум UDP, старое ядро, проверка «16 КБ»", () -> {

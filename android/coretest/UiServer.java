@@ -122,7 +122,6 @@ public class UiServer {
         Dpi.CHECKS.put("discord", new String[][]{{base + "/site-ok", "1"}});
         Proxies.TRACE_URL = base + "/trace";
         Proxies.TIKTOK_URL = base + "/site-region";
-        AdBlock.URLS = (id, level) -> Arrays.asList(base + "/ads/" + id);
         fake.dpiWorks.add("tls_10");
         Engine.SPEED_URLS = new String[]{base + "/big"};
         Engine.DATA_URL = base + "/big"; // «идут ли данные» — первые 64 КБ
@@ -136,14 +135,6 @@ public class UiServer {
             byte[] tr = "ip=203.0.113.77\nloc=US\n".getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(200, tr.length);
             try (OutputStream o = ex.getResponseBody()) { o.write(tr); }
-        });
-        http.createContext("/ads/", ex -> {
-            String name = ex.getRequestURI().getPath().substring(5);
-            StringBuilder lst = new StringBuilder();
-            for (int i = 0; i < 120; i++) lst.append(name.equals("ru") ? "||ru" + i + ".adnet.example^\n" : name + i + ".ads.example\n");
-            byte[] out = lst.toString().getBytes(StandardCharsets.UTF_8);
-            ex.sendResponseHeaders(200, out.length);
-            try (OutputStream o = ex.getResponseBody()) { o.write(out); }
         });
         Engine.PORTS = (ip, p2, timeout, err) -> true;
         http.createContext("/test/", ex -> {

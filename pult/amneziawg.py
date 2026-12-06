@@ -11,7 +11,7 @@ AmneziaWG — это WireGuard с маскировкой (мусорные па�
 (msiexec /a) в Program Files → VEDOMYJ → AmneziaWG, проверив подпись Amnezia, — это движок, как Xray.
 Выключается настройкой «Свой движок AmneziaWG» (awg_auto_engine).
 Пока работает AmneziaWG, весь трафик компьютера идёт через него: ядро Xray выключено, правила программы
-(российское напрямую, реклама, свои маршруты) в этом режиме не действуют — так и пишется в окне.
+(российское напрямую, свои маршруты) в этом режиме не действуют — так и пишется в окне.
 """
 
 from __future__ import annotations
@@ -259,7 +259,7 @@ class AwgMixin:
             raise RuntimeError("Туннель AmneziaWG не запустился. Проверь конфиг или открой AmneziaWG и посмотри журнал.")
 
     def _awg_down(self) -> None:
-        """Выключить туннель (между попытками WARP): без записей в журнал и без «Без рекламы»."""
+        """Выключить туннель (между попытками WARP): без записей в журнал."""
         try:
             self.admin.run("awg", ["/uninstalltunnelservice", TUNNEL])
         except Exception as exc:

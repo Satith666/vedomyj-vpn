@@ -309,8 +309,9 @@ function syncPopover() {
 document.addEventListener("scroll", e => {
   const pop = $("#popover");
   if (!pop.hidden && !(e.target instanceof Node && pop.contains(e.target))) syncPopover();
+  if (quickOpen) renderQuick();
 }, true);
-addEventListener("resize", () => syncPopover());
+addEventListener("resize", () => { syncPopover(); if (quickOpen) renderQuick(); });
 
 /* Главный экран — одна колонка постоянной ширины (1.28.1): при смене размера окна или масштаба Windows
    (100/125/150 %) блоки не переставляются. Уменьшение окна «как картинки» (CSS zoom) убрано: из-за него выпадающие
@@ -583,7 +584,7 @@ function renderHero() {
           <div class="hero-actions">
             ${autoBtn}
             <button type="button" class="btn btn-small quick-btn ${quickOpen ? "open" : ""}" data-act="quick_toggle" aria-expanded="${quickOpen}"
-              aria-controls="quickPanel" title="${esc(t("quick_title"))}">${icon("sliders")}<span>${t("quick_btn")}</span>${qn ? `<i class="quick-n">${qn}</i>` : ""}${icon("down")}</button>
+              aria-controls="quickPop" aria-haspopup="dialog" title="${esc(t("quick_title"))}">${icon("sliders")}<span>${t("quick_btn")}</span>${qn ? `<i class="quick-n">${qn}</i>` : ""}${icon("down")}</button>
           </div>
         </div>
         <div class="method-row">
@@ -593,9 +594,6 @@ function renderHero() {
         </div>
         ${routeHtml(on, connecting, awgOn, accelRun)}
         <div class="selects home-selects">${connSelects("h")}</div>
-        ${quickOpen ? `<div class="quick" id="quickPanel" role="region" aria-label="${esc(t("quick_title"))}">
-          <div class="tg-grid">${toggleRows()}</div>
-        </div>` : ""}
         <div class="con-foot">
           <button type="button" class="link-btn con-health" data-nav="status"><i class="dot ${hv.cls}"></i>${esc(hv.short)}</button>
           <span class="hint">${esc(t("journal_auto_short", { h: J.auto_hour || 0 }))}</span>
@@ -607,6 +605,33 @@ function renderHero() {
   // пересобираем только если что-то правда поменялось: иначе кнопка под курсором не пересоздаётся
   if (box._html !== html) { box.innerHTML = html; box._html = html; }
   updateHeroLive();
+  renderQuick();
+}
+
+/* «Настройки» — отдельное всплывающее меню у кнопки (а не панель внизу карточки): переключатели плитками по две
+   в ряд. Своё окошко #quickPop, а не общее #popover: у ускорения внутри свой выпадающий список (он в #popover). */
+function renderQuick() {
+  let pop = $("#quickPop");
+  const btn = document.querySelector('#hero [data-act="quick_toggle"]');
+  if (!quickOpen || !btn || page !== "home") {
+    if (page !== "home") quickOpen = false;
+    if (pop) pop.hidden = true;
+    return;
+  }
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "quickPop";
+    pop.className = "popover quick-pop";
+    pop.setAttribute("role", "dialog");
+    document.body.appendChild(pop);
+  }
+  pop.setAttribute("aria-label", t("quick_title"));
+  const html = `<div class="qp-head"><b>${t("quick_head")}</b>
+      <button type="button" class="icon-btn plain" data-act="quick_close" aria-label="${esc(t("close"))}">${icon("x")}</button></div>
+    <div class="tg-grid">${toggleRows()}</div>`;
+  if (pop._html !== html) { pop.innerHTML = html; pop._html = html; }
+  pop.hidden = false;
+  placePopover(pop, btn, false);
 }
 
 /* Путь трафика: компьютер → ускорение (zapret или ByeDPI) → VPN-сервер → интернет. */
@@ -783,7 +808,7 @@ function methodDropdown(anchor, id) {
 }
 
 /* Панель «Настройки подключения»: открыта или нет — помнится между запусками окна. */
-let quickOpen = (() => { try { return localStorage.getItem("quickOpen") === "1"; } catch (e) { return false; } })();
+let quickOpen = false;
 
 /* Сколько переключателей панели включено — цифра на закрытой кнопке. */
 function quickOnCount() {
@@ -3551,11 +3576,8 @@ const ACTIONS = {
     });
   },
   nw_open: () => modalNotWorking(),
-  quick_toggle: () => {
-    quickOpen = !quickOpen;
-    try { localStorage.setItem("quickOpen", quickOpen ? "1" : "0"); } catch (e) { /* окно без хранилища */ }
-    renderHero();
-  },
+  quick_toggle: () => { quickOpen = !quickOpen; renderHero(); },
+  quick_close: () => { quickOpen = false; renderHero(); },
   accel: el => {
     const v = el.getAttribute("aria-checked") !== "true";
     el.setAttribute("aria-checked", String(v));
@@ -3818,6 +3840,8 @@ const ACTIONS = {
 document.addEventListener("click", e => {
   const pop = $("#popover");
   if (!pop.hidden && !e.target.closest("#popover") && !e.target.closest("[data-menu], [data-dd]")) closeMenu();
+  // меню «Настройки» закрывается кликом мимо него (но не по списку ускорения внутри и не по самой кнопке)
+  if (quickOpen && !e.target.closest("#quickPop, #popover, #overlay, [data-act='quick_toggle']")) { quickOpen = false; renderHero(); }
 
   const more = e.target.closest("[data-more]");
   if (more) {
@@ -3961,7 +3985,11 @@ document.addEventListener("change", e => {
 });
 
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { closeMenu(); if (!$("#overlay").hidden) closeModal(); }
+  if (e.key === "Escape") {
+    if (!$("#popover").hidden) closeMenu();
+    else if (quickOpen) { quickOpen = false; renderHero(); }
+    if (!$("#overlay").hidden) closeModal();
+  }
   if (e.key === "Enter" && e.target.matches(".srv[data-key], [data-pick]")) e.target.click();
 });
 

@@ -26,7 +26,6 @@ public final class Store {
                 "ru_direct", true,
                 "autopilot", true,
                 "dns_encrypted", false,
-                "block_ads", false,
                 "mask_auto", true,
                 "whitelist_auto", true,
                 "proxy_list", "",
@@ -75,10 +74,6 @@ public final class Store {
                 "dpi_results", new ArrayList<Object>(),
                 "dpi_without_vpn", false,
                 // блокировка рекламы
-                "ads_level", "normal",
-                "ads_rev", 0L,
-                "ads_site_ignore", new ArrayList<Object>(),
-                "ads_ask_sites", true,
                 "encrypt_data", true,
                 "app_lock", false,
                 "net_profiles", true,
@@ -92,15 +87,7 @@ public final class Store {
                 "app_update", true,
                 "app_update_checked", 0L,
                 "sub_alerts", true,
-                "sub_alerts_sent", new LinkedHashMap<String, Object>(),
-                "ads_lists", Json.obj("popups", true, "threats", true, "ru", true),
-                "ads_custom", "",
-                "ads_allow", "",
-                "ads_without_vpn", true,
-                "ads_pause_until", 0L,
-                "ads_update_hours", 24L,
-                "ads_updated_at", 0L,
-                "ads_info", new LinkedHashMap<String, Object>());
+                "sub_alerts_sent", new LinkedHashMap<String, Object>());
     }
 
     public static String read(File f) throws IOException {

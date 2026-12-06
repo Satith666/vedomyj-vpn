@@ -52,8 +52,6 @@ public final class XrayConfig {
         public boolean tun = true;
         /** Свои маршруты: [{tag, domains, ips, early, server (Server) | proxy (Map, chain), block_udp?}]. */
         public List<Map<String, Object>> routes;
-        /** Реклама: "dat" — свой файл adblock.dat, "geo" — запасной список, "" — не блокировать. */
-        public String ads = "";
         /** Сайты «напрямую с обходом замедления» (null — обход не работает). */
         public List<String> dpiDomains;
         /** Способ обхода для выхода "dpi" (null — выхода нет). */
@@ -430,7 +428,6 @@ public final class XrayConfig {
             outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion, o.dpiPort));
         }
         outbounds.add(Json.obj("tag", "block", "protocol", "blackhole"));
-        outbounds.add(Json.obj("tag", AdBlock.OUTBOUND, "protocol", "blackhole"));
         outbounds.add(Json.obj("tag", "dns-out", "protocol", "dns"));
 
         List<Object> rules = new ArrayList<Object>();
@@ -448,7 +445,7 @@ public final class XrayConfig {
         rules.add(Json.obj("type", "field", "inboundTag", Json.arr("dns-internal"), "outboundTag", "proxy"));
         rules.add(Json.obj("type", "field", "ip", new ArrayList<Object>(DNS_REMOTE), "port", "53,443",
                 "outboundTag", "proxy"));
-        rules.addAll(Routing.buildRules(settings, o.useGeo, o.ads, o.dpi != null ? o.dpiDomains : null, o.routes));
+        rules.addAll(Routing.buildRules(settings, o.useGeo, o.dpi != null ? o.dpiDomains : null, o.routes));
 
         Map<String, Object> cfg = new LinkedHashMap<String, Object>();
         cfg.put("log", logConfig(o));
@@ -480,7 +477,6 @@ public final class XrayConfig {
             outbounds.add(Dpi.outbound(o.dpi, Dpi.OUTBOUND, o.coreVersion, o.dpiPort));
         }
         outbounds.add(Json.obj("tag", "block", "protocol", "blackhole"));
-        outbounds.add(Json.obj("tag", AdBlock.OUTBOUND, "protocol", "blackhole"));
         outbounds.add(Json.obj("tag", "dns-out", "protocol", "dns"));
         List<Object> rules = new ArrayList<Object>();
         rules.add(Json.obj("type", "field", "inboundTag", Json.arr("tun-in"), "port", 53, "outboundTag", "dns-out"));
@@ -492,11 +488,6 @@ public final class XrayConfig {
         }
         if (!blocked.get(1).isEmpty()) {
             rules.add(Json.obj("type", "field", "ip", new ArrayList<Object>(blocked.get(1)), "outboundTag", "block"));
-        }
-        if ("dat".equals(o.ads)) {
-            rules.add(Json.obj("type", "field", "domain", Json.arr(AdBlock.RULE), "outboundTag", AdBlock.OUTBOUND));
-        } else if ("geo".equals(o.ads) && o.useGeo) {
-            rules.add(Json.obj("type", "field", "domain", Json.arr("geosite:category-ads-all"), "outboundTag", AdBlock.OUTBOUND));
         }
         if (o.dpi != null && o.dpiDomains != null && !o.dpiDomains.isEmpty()) {
             List<Object> d = new ArrayList<Object>();

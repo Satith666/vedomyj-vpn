@@ -1149,3 +1149,12 @@ textarea.input { height: auto; }
 .route:not(.flowing) .rt-line.on { animation: none; background: var(--good); opacity: .55; }
 .lv .i { display: none; }
 @media (max-width: 760px) { .con-main .route { flex-wrap: wrap; } .rt-live { width: 100%; justify-content: space-between; } }
+
+/* 1.31: «Настройки» — отдельное всплывающее меню у кнопки; выпадающий список ускорения открывается поверх него */
+.quick-pop { z-index: 45; width: min(460px, calc(100vw - 16px)); padding: 10px 12px 12px; border-radius: 14px;
+  animation: quickIn .14s ease-out; }
+.quick-pop .qp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px 2px; }
+.quick-pop .qp-head b { font-size: 14px; }
+.quick-pop .tg-grid .tg-row { background: var(--panel-2); }
+@media (max-width: 520px) { .quick-pop .tg-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .quick-pop { animation: none; } }

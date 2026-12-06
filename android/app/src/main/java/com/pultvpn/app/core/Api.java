@@ -48,24 +48,6 @@ public final class Api {
                 return true;
             case "check_proxy":
                 return e.checkProxy(Json.str(a, "id"));
-            case "ads_set": {
-                Map<String, Object> v = Json.map(a, "values");
-                return e.setAds(v == null ? Json.obj() : v);
-            }
-            case "ads_check":
-                return e.adsCheck();
-            case "ads_update":
-                return e.updateAdblock(false);
-            case "ads_allow":
-                e.adsAllow(Json.str(a, "host"));
-                return true;
-            case "ads_site":
-                return e.adsSiteAnswer(Json.str(a, "site"), Json.bool(a, "allow", false));
-            case "ads_lookup":
-                return e.adsLookup(Json.str(a, "host"));
-            case "ads_pause":
-                e.adsPause(Json.num(a, "minutes", 0));
-                return true;
             case "dpi_set": {
                 Map<String, Object> v = Json.map(a, "values");
                 e.setDpi(v == null ? Json.obj() : v);

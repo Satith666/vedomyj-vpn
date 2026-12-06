@@ -326,15 +326,15 @@
   }
 
   function togglesHtml() {
-    const st = S.settings, D = S.dpi || {}, A = S.ads || {};
-    const accelSub = !D.enabled ? t("tile_ads_off") : taskOf("dpi") ? t("tile_dpi_busy") : D.active ? t("tile_dpi_on")
+    const st = S.settings, D = S.dpi || {};
+    const accelSub = !D.enabled ? t("tile_off") : taskOf("dpi") ? t("tile_dpi_busy") : D.active ? t("tile_dpi_on")
       : D.tested_at ? t("tile_dpi_none") : t("tile_dpi_wait");
-    const ads = !A.enabled ? t("tile_ads_off") : A.paused_until ? t("tile_ads_paused") : A.mode ? t("tile_ads_on") : t("tile_ads_nolists");
     const row = (title, text, on, attrs) => `<div class="switch-row"><div class="main"><b>${esc(title)}</b><span>${esc(text)}</span></div>
       <button class="switch" role="switch" aria-checked="${!!on}" ${attrs}></button></div>`;
     return row(t("accel_name"), accelSub, D.enabled, 'data-act="accel"')
-      + row(t("tile_ads"), ads, A.enabled, 'data-act="ads-flip"')
-      + row(t("tile_dns"), st.dns_encrypted ? t("tile_dns_on") : t("tile_dns_off"), st.dns_encrypted, 'data-act="flip" data-k="dns_encrypted"');
+      + row(t("tile_dns"), st.dns_encrypted ? t("tile_dns_on") : t("tile_dns_off"), st.dns_encrypted, 'data-act="flip" data-k="dns_encrypted"')
+      // защита при обрыве на Android — системная: «Постоянный VPN» и «Блокировать подключения без VPN»
+      + navRow('data-act="always-on"', "shield", t("kill_name"), t("kill_text"));
   }
 
   // ---------- «Движок»: какие VPN использовать ----------
@@ -384,18 +384,14 @@
 
   function tilesHtml() {
     const st = S.settings;
-    const A = S.ads || {};
     const D = S.dpi || {};
     const R = S.routes || {};
-    const ads = !A.enabled ? t("tile_ads_off") : A.paused_until ? t("tile_ads_paused") : A.filter_on && S.status !== "on" ? t("tile_ads_novpn")
-      : A.mode ? t("tile_ads_on") : t("tile_ads_nolists");
-    const dpi = !D.enabled ? t("tile_ads_off") : taskOf("dpi") ? t("tile_dpi_busy") : D.active ? t("tile_dpi_on")
+    const dpi = !D.enabled ? t("tile_off") : taskOf("dpi") ? t("tile_dpi_busy") : D.active ? t("tile_dpi_on")
       : D.tested_at ? t("tile_dpi_none") : t("tile_dpi_wait");
     const own = (R.services || []).filter((x) => x.choice !== "auto").length + (R.sites || []).length;
     const tile = (cls, act, ic, title, sub, extra) =>
       `<button class="tile${cls ? " on" : ""}" ${act} ${extra || ""}>${icon(ic)}<span class="tile-text"><b>${esc(title)}</b><span>${esc(sub)}</span></span></button>`;
-    return tile(A.enabled && !A.paused_until, 'data-nav="ads"', "ban", t("tile_ads"), ads)
-      + tile(D.active, 'data-nav="dpi"', "swap", t("tile_dpi"), dpi)
+    return tile(D.active, 'data-nav="dpi"', "swap", t("tile_dpi"), dpi)
       + tile(st.dns_encrypted, 'data-act="flip" data-k="dns_encrypted"', "lock", t("tile_dns"),
         st.dns_encrypted ? t("tile_dns_on") : t("tile_dns_off"), `aria-pressed="${!!st.dns_encrypted}"`)
       + tile(own > 0, 'data-nav="routes"', "list", t("tile_routes"), own ? t("tile_routes_n", { n: own }) : t("tile_routes_sub"))
@@ -1004,7 +1000,7 @@
       <div class="fam-methods chips" data-fam-method><button data-act="fam-chip" data-v="" aria-pressed="true">${esc(t("fam_keep_s"))}</button>
         ${FAM_M.map((m) => `<button data-act="fam-chip" data-v="${m}" aria-pressed="false">${esc(t("m_" + m))}</button>`).join("")}</div>
       <p class="hint">${esc(t("fam_now", { v: sn ? t("m_" + (sn.method || "auto")) : t("fam_unknown") }))}</p>
-      ${tri("block_ads", t("tile_ads"), sn && sn.set.block_ads)}${tri("dns_encrypted", t("tile_dns"), sn && sn.set.dns_encrypted)}${tri("accel", t("accel_name"), sn && sn.set.accel)}
+      ${tri("dns_encrypted", t("tile_dns"), sn && sn.set.dns_encrypted)}${tri("accel", t("accel_name"), sn && sn.set.accel)}
       <h3>${esc(t("fam_actions"))}</h3>
       <label class="check-row"><input type="checkbox" id="famUpd"><span>${esc(t("fam_do_update"))}</span></label>
       <label class="check-row"><input type="checkbox" id="famRe"><span>${esc(t("fam_do_reconnect"))}</span></label>
@@ -1033,7 +1029,7 @@
           ${sw("ru_direct", "s_ru", "s_ru_text")}${sw("block_quic", "s_quic", "s_quic_text")}
           ${sw("autopilot", "s_auto", "s_auto_text")}
           ${sw("mask_auto", "s_mask", "s_mask_text")}${sw("whitelist_auto", "s_wl", "s_wl_text")}
-          ${sw("dns_encrypted", "s_dns", "s_dns_text")}${sw("ads_ask_sites", "s_ads_ask", "s_ads_ask_text")}
+          ${sw("dns_encrypted", "s_dns", "s_dns_text")}
           ${sw("sub_alerts", "s_sub_alerts", "s_sub_alerts_text")}
           ${sw("net_profiles", "s_net", "s_net_text")}
           ${navRow('data-nav="pro"', "gear", t("pro_title"), (S.collect || {}).on ? t("collect_running_short") : t("s_pro_text"))}</section>
@@ -1043,7 +1039,6 @@
         <section class="card">
           ${navRow('data-nav="status"', "shield", t("status_title"), healthVerdict().short)}
           ${navRow('data-nav="apps"', "apps", t("s_apps"), apps ? t("s_apps_n", { n: apps }) : t("s_apps_text"))}
-          ${navRow('data-nav="ads"', "ban", t("ads_title"), (S.ads || {}).enabled ? t("tile_ads_on") : t("s_ads_text"))}
           ${navRow('data-nav="dpi"', "swap", t("dpi_title"), t("s_dpi_text"))}
           ${navRow('data-nav="routes"', "list", t("routes_title"), t("s_routes_text"))}
           ${navRow('data-nav="transfer"', "qr", t("s_transfer"), t("s_transfer_text"))}
@@ -1267,95 +1262,6 @@
       ${p.check && p.check.ip ? `<button class="btn wide" data-act="px-report" data-ip="${esc(p.check.ip)}">${icon("shield")}${esc(t("px_report"))}</button>` : ""}
       <div class="btns"><button class="btn" data-act="px-save" data-id="${esc(id)}">${esc(t("save"))}</button>
         <button class="btn danger" data-act="px-del" data-id="${esc(id)}">${icon("trash")}${esc(t("m_delete"))}</button></div>`);
-  }
-
-  // ---------- блокировка рекламы ----------
-  const ADS_LEVELS = ["light", "normal", "pro", "pro_plus"];
-  VIEWS.ads = {
-    title: "ads_title",
-    render() {
-      const A = S.ads || {};
-      return `<div id="adsTop" class="stack"></div>
-        <section class="card" id="adsChk"></section>
-        <div id="adsSus"></div>
-        <section class="card"><div class="card-head"><h2>${esc(t("ads_level"))}</h2></div><div class="card-body" id="adsLevel"></div></section>
-        <section class="card"><div class="card-head"><h2>${esc(t("ads_lists"))}</h2></div><div id="adsLists"></div></section>
-        <section class="card"><div class="card-head"><h2>${esc(t("ads_check"))}</h2></div><div class="card-body">
-          <div class="form-row"><input id="adsHost" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="example.com">
-            <button class="btn" data-act="ads-lookup">${esc(t("ads_check_btn"))}</button></div>
-          <div id="adsLookup"></div></div></section>
-        <section class="card"><div class="card-head"><h2>${esc(t("ads_journal"))}</h2></div><div id="adsJournal"></div></section>
-        <section class="card"><div class="card-head"><h2>${esc(t("ads_own"))}</h2></div><div class="card-body">
-          <label class="field">${esc(t("ads_custom"))}<textarea id="adsCustom" spellcheck="false" autocapitalize="off" placeholder="ads.example.com">${esc(A.custom || "")}</textarea></label>
-          <label class="field">${esc(t("ads_allow"))}<textarea id="adsAllow" spellcheck="false" autocapitalize="off" placeholder="shop.example.com">${esc(A.allow || "")}</textarea></label>
-          <button class="btn wide" data-act="ads-save">${esc(t("save"))}</button></div></section>
-        <details class="more card-pad"><summary>${esc(t("ads_dns_title"))}</summary><p>${esc(t("ads_dns_text"))}</p>
-          <div class="btns"><button class="btn" data-act="copy" data-text="dns.adguard-dns.com">${icon("copy")}dns.adguard-dns.com</button>
-            <button class="btn" data-act="check-fix" data-v="private_dns">${esc(t("ads_dns_open"))}</button></div></details>
-        <p class="hint">${esc(t("ads_limits"))}</p>`;
-    },
-    update() {
-      const A = S.ads || {};
-      const busy = taskOf("ads");
-      let status;
-      if (!A.enabled) status = t("ads_off");
-      else if (A.paused_until) status = t("ads_paused", { time: new Date(A.paused_until).toTimeString().slice(0, 5) });
-      else if (!A.mode) status = t("ads_wait_lists");
-      else if (S.status === "on") status = t("ads_on_vpn");
-      else if (A.filter_on) status = t("ads_on_novpn");
-      else if (A.without_vpn) status = t("ads_on_waiting");
-      else status = t("ads_on_vpn_only");
-      const needStart = A.enabled && A.without_vpn && S.status !== "on" && !A.filter_on && A.mode && !A.paused_until;
-      const pause = !A.enabled ? "" : A.paused_until
-        ? `<button class="btn wide" data-act="ads-pause" data-v="0">${esc(t("ads_resume"))}</button>`
-        : `<div class="pause-row"><span>${esc(t("ads_pause"))}</span>${[5, 30, 60].map((m) =>
-            `<button class="btn small" data-act="ads-pause" data-v="${m}">${esc(t("ads_min", { n: m }))}</button>`).join("")}</div>`;
-      safeHtml("#adsTop", `<section class="card">
-          ${swRow("ads-flip", A.enabled, t("ads_main"), status)}
-          ${swRow("ads-novpn", A.without_vpn, t("ads_novpn"), t("ads_novpn_text"))}
-          ${needStart ? `<div class="card-body"><div class="note">${esc(t(A.need_permission ? "ads_need_perm" : "ads_stopped"))}</div>
-            <button class="btn primary wide" data-act="filter-start">${icon("shield")}${esc(t("ads_start"))}</button></div>` : ""}
-          ${pause ? `<div class="card-body">${pause}</div>` : ""}</section>
-        ${busy ? `<div class="busy-row"><span class="spinner"></span><span>${esc(busy)}…</span></div>` : ""}`);
-      const sus = A.suspects || [];
-      safeHtml("#adsSus", sus.length ? `<section class="card warn-card"><div class="card-head"><h2>${esc(t("ads_sus_title"))}</h2></div>
-          <div class="card-body"><p class="hint">${esc(t("ads_sus_hint"))}</p></div>
-          ${sus.map((x) => `<div class="row"><div class="main"><div class="title"><span class="mono">${esc(x.site)}</span></div>
-            <span class="meta">${esc(t(x.threat ? "ads_sus_threat" : "ads_sus_list", { list: (x.lists || []).join(", ") }))}</span></div>
-            <div class="btns"><button class="btn small ${x.threat ? "" : "primary"}" data-act="ads-site" data-site="${esc(x.site)}" data-v="1">${esc(t("ads_site_allow"))}</button>
-            <button class="btn small" data-act="ads-site" data-site="${esc(x.site)}" data-v="0">${esc(t("ads_site_keep"))}</button></div></div>`).join("")}</section>` : "");
-      safeHtml("#adsLevel", `<div class="seg four" role="group">${ADS_LEVELS.map((l) =>
-          `<button data-act="ads-level" data-v="${l}" aria-pressed="${A.level === l}">${esc(t("ads_lv_" + l))}</button>`).join("")}</div>
-        <p class="hint">${esc(t("ads_lv_" + (A.level || "normal") + "_text"))}</p>`);
-      const counts = A.counts || {};
-      const n = (id) => counts[id] ? " · " + t("ads_n", { n: counts[id] }) : "";
-      setHtml("#adsChk", adsCheckHtml(A, busy));
-      safeHtml("#adsLists", ["popups", "threats", "ru", "m_ads", "m_privacy", "m_malware"].map((id) =>
-          swRow("ads-list", (A.lists || {})[id], t("ads_l_" + id), t("ads_l_" + id + "_text") + n(id), `data-id="${id}"`)).join("")
-        + `<div class="card-body"><p class="hint">${esc(A.total ? t("ads_total", { n: A.total, ago: ago(A.updated_at) }) : t("ads_no_lists"))}
-          ${A.missing && A.missing.length ? " " + esc(t("ads_missing")) : ""}</p>
-          <button class="btn wide" data-act="ads-update" ${busy ? "disabled" : ""}>${icon("refresh")}${esc(t("ads_update"))}</button></div>`);
-      const top = (A.top || []).map((x) => `<div class="row"><div class="main"><div class="title"><span class="mono">${esc(x.host)}</span></div>
-          <span class="meta">${esc(t("ads_times", { n: x.n }))}</span></div>
-          ${x.domain ? `<button class="btn small" data-act="ads-allow" data-host="${esc(x.host)}">${esc(t("ads_allow_btn"))}</button>` : ""}</div>`).join("");
-      safeHtml("#adsJournal", `<div class="card-body"><p class="big-num">${esc(String(A.today || 0))}</p>
-          <p class="hint">${esc(t("ads_today"))}</p></div>${top || `<p class="hint pad">${esc(t("ads_journal_empty"))}</p>`}`);
-    },
-  };
-
-  // «Почему реклама проходит?» — пункты с «Исправить» (Engine.adsCheckNow)
-  const ADS_FIX_LABEL = { ads_on: "fix_turn_on", ads_resume: "ads_resume", ads_update: "fix_download", ads_apply: "fix_apply",
-    ads_without_vpn: "fix_turn_on", apps: "fix_where" };
-  function adsCheckHtml(A, busy) {
-    const c = A.check;
-    const ic = { ok: "check", info: "shield", warn: "alert", error: "ban" };
-    const running = taskOf("ads_check");
-    const rows = c ? c.items.map((x) => `<div class="check-item ${x.level === "warn" ? "warn" : x.level}">${icon(ic[x.level] || "alert")}
-        <div class="main"><b>${esc(x.title)}</b>${x.detail ? `<span>${esc(x.detail)}</span>` : ""}
-        ${x.fix && ADS_FIX_LABEL[x.fix] && x.level !== "ok" ? `<button class="btn small${x.level === "error" ? " primary" : ""}" data-act="ads-fix" data-v="${x.fix}">${esc(t(ADS_FIX_LABEL[x.fix]))}</button>` : ""}</div></div>`).join("") : "";
-    const sum = c ? (c.errors || c.warnings ? t("ads_chk_sum", { e: c.errors, w: c.warnings }) : t("ads_chk_ok")) : t("ads_chk_hint");
-    return `<div class="card-head"><h2>${esc(t("ads_chk_title"))}</h2></div><div class="card-body"><p class="hint">${esc(running ? running + "…" : sum)}</p>
-      <button class="btn${c ? "" : " primary"} wide" data-act="ads-check" ${running || busy ? "disabled" : ""}>${icon("refresh")}${esc(t("ads_chk_btn"))}</button></div>${rows}`;
   }
 
   // ---------- обход замедлений ----------
@@ -2001,73 +1907,6 @@
     },
     "px-del"(el) { act("remove_proxy", { id: el.dataset.id }); closeSheet(); poll(); },
     "px-report"(el) { act("open_url", { url: "https://scamalytics.com/ip/" + encodeURIComponent(el.dataset.ip) }); },
-    // реклама
-    "ads-flip"() {
-      const on = !(S.ads || {}).enabled;
-      const r = act("ads_set", { values: { block_ads: on } });
-      if (r && on && r.filter) act("filter_start"); // разрешение VPN — сразу, пока человек на экране
-      poll();
-    },
-    "ads-novpn"() {
-      const on = !(S.ads || {}).without_vpn;
-      const r = act("ads_set", { values: { ads_without_vpn: on } });
-      if (r && on && r.filter) act("filter_start");
-      poll();
-    },
-    "filter-start"() { act("filter_start"); poll(); },
-    "ads-level"(el) { act("ads_set", { values: { ads_level: el.dataset.v } }); poll(); },
-    "ads-list"(el) {
-      const lists = Object.assign({}, (S.ads || {}).lists);
-      lists[el.dataset.id] = !lists[el.dataset.id];
-      act("ads_set", { values: { ads_lists: lists } });
-      poll();
-    },
-    "ads-update"() { act("ads_update"); poll(); },
-    "ads-check"() { if (act("ads_check", {}) !== undefined) poll(); },
-    "ads-fix"(el) {
-      const f = el.dataset.v;
-      if (f === "ads_on") act("ads_set", { values: { block_ads: true } });
-      else if (f === "ads_resume") act("ads_pause", { minutes: 0 });
-      else if (f === "ads_update") act("ads_update");
-      else if (f === "ads_apply") act("filter_start");
-      else if (f === "ads_without_vpn") act("ads_set", { values: { ads_without_vpn: true } });
-      else if (f === "apps") { go("apps"); return; }
-      poll();
-    },
-    "ads-pause"(el) { act("ads_pause", { minutes: Number(el.dataset.v) }); poll(); },
-    "ads-site"(el) {
-      const allow = el.dataset.v === "1";
-      const r = act("ads_site", { site: el.dataset.site, allow });
-      if (r !== undefined) toast(t(allow ? "ads_site_allowed" : "ads_site_kept", { h: r }), "ok");
-      poll();
-    },
-    "ads-allow"(el) {
-      if (act("ads_allow", { host: el.dataset.host }) !== undefined) toast(t("ads_allowed", { h: el.dataset.host }), "ok");
-      poll();
-    },
-    "ads-lookup"() {
-      const host = $("#adsHost").value.trim();
-      const r = host ? act("ads_lookup", { host }) : undefined;
-      if (!r) return;
-      const names = { main: t("ads_l_main"), popups: t("ads_l_popups"), threats: t("ads_l_threats"), ru: t("ads_l_ru") };
-      let html;
-      if (r.allowed) html = `<p class="ok-line">${esc(t("ads_lk_allowed", { h: r.host }))}</p>`;
-      else if (r.protected && (r.lists || []).length) html = `<p class="ok-line">${esc(t("ads_lk_protected", { h: r.host, why: r.lists.map((x) => names[x.id]).join(", ") }))}</p>`;
-      else if (r.blocked) {
-        const why = (r.lists || []).map((x) => names[x.id] + (x.match !== r.host ? " (" + x.match + ")" : ""));
-        if (r.custom) why.push(t("ads_lk_own") + (r.custom !== r.host ? " (" + r.custom + ")" : ""));
-        html = `<p class="warn-line">${esc(t("ads_lk_blocked", { h: r.host, why: why.join(", ") }))}</p>
-          <button class="btn small" data-act="ads-allow" data-host="${esc(r.host)}">${esc(t("ads_allow_btn"))}</button>`;
-      } else html = `<p class="ok-line">${esc(t("ads_lk_free", { h: r.host }))}</p>`;
-      if (r.user_rule === "block") html += `<p class="warn-line">${esc(t("ads_lk_rule"))}</p>`;
-      if (!r.enabled) html += `<p class="hint">${esc(t("ads_lk_off"))}</p>`;
-      else if (r.mode === "geo") html += `<p class="hint">${esc(t("ads_lk_geo"))}</p>`;
-      $("#adsLookup").innerHTML = html;
-    },
-    "ads-save"() {
-      if (act("ads_set", { values: { ads_custom: $("#adsCustom").value, ads_allow: $("#adsAllow").value } })) toast(t("saved_ok"), "ok");
-      poll();
-    },
     // обход замедлений
     "dpi-flip"(el) {
       const k = el.dataset.k;

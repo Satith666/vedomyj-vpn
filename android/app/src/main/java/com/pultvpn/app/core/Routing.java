@@ -279,18 +279,17 @@ public final class Routing {
         return out;
     }
 
-    /** Правила Xray без своих маршрутов, рекламы из своих списков и обхода замедлений (как раньше). */
+    /** Правила Xray без своих маршрутов и обхода замедлений. */
     public static List<Object> buildRules(Map<String, Object> settings, boolean useGeo) {
-        return buildRules(settings, useGeo, Json.bool(settings, "block_ads", false) && useGeo ? "geo" : "", null, null);
+        return buildRules(settings, useGeo, null, null);
     }
 
     /**
      * Правила Xray. Порядок важен: первое совпадение побеждает. Остальное уходит в первый outbound.
-     * ads: "dat" — свой файл adblock.dat, "geo" — запасной список рекламы из файлов runetfreedom, "" — нет.
      * dpiDomains — сайты «напрямую с обходом замедления» (null — обход не работает).
      * routes — свои маршруты сервисов и сайтов: [{tag, domains, ips, early, block_udp?}].
      */
-    public static List<Object> buildRules(Map<String, Object> settings, boolean useGeo, String ads, List<String> dpiDomains,
+    public static List<Object> buildRules(Map<String, Object> settings, boolean useGeo, List<String> dpiDomains,
                                           List<Map<String, Object>> routes) {
         List<Object> rules = new ArrayList<Object>();
         add(rules, LAN_DOMAINS, PRIVATE_IPS, "direct");
@@ -314,12 +313,6 @@ public final class Routing {
         }
         // свои маршруты сервисов: другой сервер, свой прокси, обход замедления
         addRoutes(rules, routes, false);
-        // реклама, всплывающие окна, мошенничество — в «чёрную дыру» (свои правила выше и важнее)
-        if ("dat".equals(ads)) {
-            add(rules, Arrays.asList(AdBlock.RULE), null, AdBlock.OUTBOUND);
-        } else if ("geo".equals(ads) && useGeo) {
-            add(rules, Arrays.asList("geosite:category-ads-all"), null, AdBlock.OUTBOUND);
-        }
         // обход замедлений: YouTube и Discord напрямую с дроблением, а не через VPN («Глобальный» — всё через VPN)
         if (dpiDomains != null && !dpiDomains.isEmpty() && !"vpn".equals(Json.str(settings, "mode", "vpn"))) {
             List<String> d = new ArrayList<String>();

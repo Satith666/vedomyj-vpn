@@ -16,7 +16,7 @@ window.I18N = {
     awg_save: "Сохранить файл .conf", awg_open: "Открыть AmneziaWG", awg_copy: "Скопировать конфиг",
     awg_text_inapp: "AmneziaWG работает прямо в программе — отдельное приложение Amnezia не нужно (официальный движок Amnezia внутри, AmneziaWG 2.0).",
     awg_here: "Включить здесь", awg_off: "Выключить AmneziaWG",
-    awg_inapp_note: "Пока работает AmneziaWG, весь трафик телефона идёт через него: правила программы (российское напрямую, реклама, свои маршруты) не действуют. Конфиг можно и сохранить или открыть в приложении AmneziaWG — кнопки ниже.",
+    awg_inapp_note: "Пока работает AmneziaWG, весь трафик телефона идёт через него: правила программы (российское напрямую, свои маршруты) не действуют. Конфиг можно и сохранить или открыть в приложении AmneziaWG — кнопки ниже.",
     awg_copy_note: "В нём закрытый ключ — не пересылай чужим",
     awg_copied: "Конфиг скопирован", awg_store: "AmneziaWG не установлен — открываю Google Play",
     awg_row: "Включается в приложении AmneziaWG", awg_to_app: "Передать в AmneziaWG",
@@ -27,8 +27,7 @@ window.I18N = {
     mode_smart: "Экономный", mode_vpn: "Всё через VPN",
     mode_smart_note: "Через VPN только заблокированное. Меньше трафика, но видео на некоторых сайтах может тормозить",
     mode_vpn_note: "Весь трафик через сервер", mode_vpn_note_ru: "Весь трафик через сервер, российские сайты — напрямую",
-    tile_ads: "Без рекламы", tile_ads_on: "Реклама блокируется", tile_ads_off: "Выключено", tile_ads_nolists: "Ждёт списки сайтов",
-    tile_dns: "Шифрование DNS", tile_dns_on: "Провайдер не видит сайты", tile_dns_off: "Выключено",
+    tile_dns: "Шифрование DNS", kill_name: "Защита при обрыве VPN", kill_text: "Android: «Постоянный VPN» + «Блокировать подключения без VPN» — без VPN ничего не уйдёт, настоящий IP не виден", tile_off: "выкл", tile_dns_on: "Провайдер не видит сайты", tile_dns_off: "Выключено",
     tile_share: "Раздача", tile_share_on: "Включена", tile_share_off: "VPN для других устройств",
     tile_vps: "Свой сервер", tile_vps_sub: "Настроить VPS",
     servers: "Серверы", test: "Проверить", add: "Добавить", show_all: "Показать все ({n})", show_less: "Свернуть",
@@ -103,7 +102,6 @@ window.I18N = {
     s_mask: "Маскировка", s_mask_text: "Дробить начало соединения, если провайдер режет сервер",
     s_wl: "Белые списки", s_wl_text: "Сам замечать белые списки и переходить на серверы для них",
     s_dns: "Шифрование DNS", s_dns_text: "Провайдер не увидит, какие сайты ты открываешь",
-    s_ads: "Блокировать рекламу", s_ads_text: "Реклама и счётчики по спискам сайтов",
     s_apps: "Приложения без VPN", s_apps_text: "Например, банки — пойдут напрямую", s_apps_n: "Выбрано: {n}",
     s_rules: "Свои правила сайтов", s_rules_text: "Что всегда через VPN, напрямую или блокировать",
     s_always: "Постоянный VPN и kill switch", s_always_text: "В настройках Android включи «Постоянный VPN» и «Блокировать подключения без VPN» — без VPN интернет не пойдёт",
@@ -131,8 +129,7 @@ window.I18N = {
     speed_last: "Последний замер: {v} Мбит/с", speed_short: "замер {v} Мбит/с",
     // общие
     never: "ещё не было", ago_now: "только что", ago_min: "{n} мин назад", ago_h: "{n} ч назад", ago_d: "{n} дн назад",
-    st_off_filter: "Без VPN: реклама блокируется",
-    tile_ads_paused: "На паузе", tile_ads_novpn: "Блокируется и без VPN",
+    st_off_filter: "Без VPN: обход замедлений работает",
     tile_dpi: "Обход замедлений", tile_dpi_busy: "Подбираю способ…", tile_dpi_on: "YouTube и Discord быстро",
     tile_dpi_none: "Не помог — через VPN", tile_dpi_wait: "Подберётся сам",
     tile_routes: "Свои маршруты", tile_routes_n: "Своих: {n}", tile_routes_sub: "Сервис → сервер или прокси",
@@ -283,7 +280,6 @@ window.I18N = {
     s_app_lock: "Вход по отпечатку или паролю телефона", s_app_lock_text: "Приложение открывается только после экрана блокировки телефона. VPN, плитка и виджет работают без него.",
     s_encrypt: "Шифровать подписки и пароли", s_encrypt_text: "Ключ хранится в защищённом хранилище телефона: с другого телефона данные не прочитать.",
     s_sub_alerts: "Предупреждать о подписке", s_sub_alerts_text: "За 3 дня до конца подписки и когда осталось меньше 10% трафика.",
-    s_ads_ask: "Спрашивать про закрытые сайты", s_ads_ask_text: "Если списки рекламы закрыли сам сайт, который ты открываешь, придёт уведомление: разрешить его?",
     rt_services: "Сервисы", rt_sites: "Сайты", rt_proxies: "Свои прокси",
     repair_title: "Сайт работает не полностью", repair_btn: "Починить", repair_need: "Впиши адрес сайта.",
     repair_text: "Сайт открывается, но картинки или видео не грузятся? Открой его в браузере, вернись сюда и впиши адрес: программа проверит всё, что он загружает, и пустит сломанное туда, где работает.",
@@ -303,51 +299,14 @@ window.I18N = {
     px_not_checked: "ещё не проверялся", px_bad: "не отвечает", px_ok: "работает, страна {cc}",
     px_tt_ok: "TikTok открывается", px_tt_region: "TikTok закрыт для этой страны", px_tt_bad: "TikTok не открывается",
     px_chain_on: "через VPN", px_used: "в маршрутах: {n}", px_auth: "с логином", px_report: "Проверить репутацию адреса",
-    // реклама
-    ads_title: "Блокировка рекламы", ads_main: "Блокировать рекламу",
-    ads_off: "Выключено", ads_paused: "На паузе до {time}", ads_wait_lists: "Жду списки — скачиваются",
-    ads_on_vpn: "Работает вместе с VPN", ads_on_novpn: "Работает без VPN", ads_on_waiting: "Включится без VPN сама",
-    ads_on_vpn_only: "Работает, только когда VPN включён",
-    ads_novpn: "Работать и без VPN", ads_novpn_text: "Реклама блокируется, даже когда VPN выключен. Android разрешает только один VPN: если включишь другой VPN, блокировка уступит ему.",
-    ads_need_perm: "Чтобы блокировать рекламу без VPN, Android должен разрешить приложению VPN.",
-    ads_stopped: "Блокировка без VPN сейчас выключена.", ads_start: "Включить блокировку без VPN",
-    ads_pause: "Пауза:", ads_min: "{n} мин", ads_resume: "Снять паузу",
-    ads_site_allow: "Разрешить", ads_site_keep: "Не надо",
-    ads_site_allowed: "{h}: разрешён", ads_site_kept: "{h}: остаётся закрытым, больше не спрошу",
-    ads_sus_title: "Похоже, закрыты нужные сайты",
-    ads_sus_hint: "К этим сайтам несколько раз пытались зайти, а списки рекламы их закрыли.",
-    ads_sus_list: "В списке «{list}»", ads_sus_threat: "В списке «{list}»: мошенничество или вирусы",
-    ads_lk_protected: "{h} есть в списке ({why}), но встроенная защита его не закрывает: это нужный сайт. Его рекламные поддомены блокируются как обычно.",
-    ads_level: "Сила", ads_lv_light: "Лёгкая", ads_lv_normal: "Обычная", ads_lv_pro: "Сильная", ads_lv_pro_plus: "Максимум",
-    ads_lv_light_text: "Только явная реклама и счётчики — ничего не сломается.",
-    ads_lv_normal_text: "Советуем: реклама, трекеры и всплывающие окна, а нужные сайты не ломаются.",
-    ads_lv_pro_text: "Больше рекламы и слежки. Иногда закрывает нужный сайт — тогда программа спросит, разрешить ли его.",
-    ads_lv_pro_plus_text: "Самая строгая. Чаще ломает сайты и приложения — для тех, кто готов разбираться.",
-    ads_lists: "Дополнительные списки", ads_n: "{n} адресов",
-    ads_l_popups: "Всплывающие окна", ads_l_popups_text: "Окна и вкладки с рекламой, которые открываются сами",
-    ads_l_threats: "Мошенничество и вирусы", ads_l_threats_text: "Фишинг, поддельные сайты, вредоносные адреса",
-    ads_l_ru: "Российская реклама", ads_l_ru_text: "Рекламные сети Рунета (список AdGuard)",
-    ads_l_m_ads: "Реклама: EasyList, uBlock, RU AdList", ads_l_m_ads_text: "Списки как в «Монстре»: рекламные сети со всего мира и российские",
-    ads_l_m_privacy: "Трекеры и счётчики", ads_l_m_privacy_text: "EasyPrivacy, uBlock Privacy, Peter Lowe и счётчики RU AdList",
-    ads_l_m_malware: "Опасные сайты: URLhaus и uBlock", ads_l_m_malware_text: "Вирусы, мошенничество и подделки сайтов — свежие списки",
-    ads_chk_title: "Почему реклама проходит?", ads_chk_hint: "Приложение проверит списки, фильтр и известные рекламные адреса.",
-    ads_chk_btn: "Проверить блокировку", ads_chk_ok: "Всё в порядке: блокировка работает.", ads_chk_sum: "Ошибок: {e}, предупреждений: {w}.",
     fix_turn_on: "Включить", fix_download: "Скачать", fix_apply: "Запустить", fix_where: "Открыть",
-    ads_total: "В списке {n} адресов, обновлён {ago}.", ads_no_lists: "Списки ещё не скачаны.", ads_missing: "Не все списки скачались — нажми «Обновить».",
-    ads_update: "Обновить списки",
-    ads_check: "Проверить сайт", ads_check_btn: "Проверить", ads_l_main: "Основной список",
-    ads_lk_blocked: "{h} блокируется: {why}.", ads_lk_free: "{h} не блокируется списками рекламы.",
-    ads_lk_allowed: "{h} в исключениях — не блокируется.", ads_lk_own: "свои сайты",
-    ads_lk_rule: "Но он есть в твоём списке «Блокировать» (Свои маршруты → Списки сайтов текстом).",
-    ads_lk_off: "Блокировка рекламы сейчас выключена.", ads_lk_geo: "Свои списки ещё не скачаны — работает запасной список, его не проверить.",
-    ads_journal: "Заблокировано", ads_today: "сегодня", ads_times: "раз: {n}", ads_allow_btn: "Разрешить",
-    ads_journal_empty: "Пока пусто. На телефоне вместо адреса сайта иногда виден только IP — такие не разрешить кнопкой, добавь сайт в исключения вручную.",
-    ads_allowed: "{h} больше не блокируется",
-    ads_own: "Свои сайты", ads_custom: "Блокировать ещё (по одному в строке)", ads_allow: "Не блокировать (исключения)",
-    ads_dns_title: "Без VPN совсем: частный DNS",
-    ads_dns_text: "Если не хочешь занимать VPN: открой настройки Android → «Частный DNS» → «Имя хоста» и впиши dns.adguard-dns.com. Реклама будет блокироваться для всего телефона, слабее, чем здесь, зато можно одновременно пользоваться другим VPN.",
-    ads_dns_open: "Открыть настройки",
-    ads_limits: "Реклама убирается по адресам. То, что приходит с того же адреса, что и сам сайт (реклама внутри видео YouTube, VK Видео), так не убрать — для неё нужно приложение или браузер с блокировщиком.",
+    
+    
+    
+    
+    
+    
+    
     // обход замедлений
     dpi_title: "Обход замедлений",
     dpi_hint: "YouTube и Discord идут напрямую, без VPN, через встроенный ByeDPI: начало соединения переставляется, дробится или прикрывается поддельным пакетом, и провайдер не узнаёт сайт. Без root (zapret на телефоне без root не работает) — программа сама подберёт способ, который работает у твоего провайдера. Не помог ни один — сайты останутся через VPN.",
@@ -391,7 +350,7 @@ window.I18N = {
     awg_save: "Save .conf file", awg_open: "Open AmneziaWG", awg_copy: "Copy config",
     awg_text_inapp: "AmneziaWG runs right in the app — the separate Amnezia app isn't needed (the official Amnezia engine inside, AmneziaWG 2.0).",
     awg_here: "Turn on here", awg_off: "Turn off AmneziaWG",
-    awg_inapp_note: "While AmneziaWG runs, all phone traffic goes through it: the app's rules (Russian sites direct, ads, own routes) don't apply. You can also save the config or open it in the AmneziaWG app — the buttons below.",
+    awg_inapp_note: "While AmneziaWG runs, all phone traffic goes through it: the app's rules (Russian sites direct, own routes) don't apply. You can also save the config or open it in the AmneziaWG app — the buttons below.",
     awg_copy_note: "It holds a private key — keep it private",
     awg_copied: "Config copied", awg_store: "AmneziaWG is not installed — opening Google Play",
     awg_row: "Turned on in the AmneziaWG app", awg_to_app: "Hand over to AmneziaWG",
@@ -402,8 +361,7 @@ window.I18N = {
     mode_smart: "Economy", mode_vpn: "All via VPN",
     mode_smart_note: "Only blocked sites via VPN. Less traffic, but videos on some sites may stall",
     mode_vpn_note: "All traffic via the server", mode_vpn_note_ru: "All traffic via the server, Russian sites direct",
-    tile_ads: "No ads", tile_ads_on: "Ads are blocked", tile_ads_off: "Off", tile_ads_nolists: "Waiting for site lists",
-    tile_dns: "DNS encryption", tile_dns_on: "The ISP can't see sites", tile_dns_off: "Off",
+    tile_dns: "DNS encryption", kill_name: "Protection when VPN drops", kill_text: "Android: “Always-on VPN” + “Block connections without VPN” — without the VPN nothing leaks, your real IP stays hidden", tile_off: "off", tile_dns_on: "The ISP can't see sites", tile_dns_off: "Off",
     tile_share: "Sharing", tile_share_on: "On", tile_share_off: "VPN for other devices",
     tile_vps: "Own server", tile_vps_sub: "Set up a VPS",
     servers: "Servers", test: "Test", add: "Add", show_all: "Show all ({n})", show_less: "Collapse",
@@ -474,7 +432,6 @@ window.I18N = {
     s_mask: "Masking", s_mask_text: "Split the start of the connection if the ISP blocks the server",
     s_wl: "Whitelists", s_wl_text: "Notice whitelists and switch to whitelist servers",
     s_dns: "DNS encryption", s_dns_text: "The ISP won't see which sites you open",
-    s_ads: "Block ads", s_ads_text: "Ads and trackers by site lists",
     s_apps: "Apps without VPN", s_apps_text: "For example banks — they go direct", s_apps_n: "Selected: {n}",
     s_rules: "Own site rules", s_rules_text: "What always goes via VPN, direct or is blocked",
     s_always: "Always-on VPN and kill switch", s_always_text: "In Android settings turn on “Always-on VPN” and “Block connections without VPN” — no internet without the VPN",
@@ -501,8 +458,7 @@ window.I18N = {
     speed_last: "Last test: {v} Mbit/s", speed_short: "test {v} Mbit/s",
     // common
     never: "never", ago_now: "just now", ago_min: "{n} min ago", ago_h: "{n} h ago", ago_d: "{n} days ago",
-    st_off_filter: "Without VPN: ads are blocked",
-    tile_ads_paused: "Paused", tile_ads_novpn: "Blocked even without VPN",
+    st_off_filter: "Without VPN: throttling bypass is on",
     tile_dpi: "Throttling bypass", tile_dpi_busy: "Finding a method…", tile_dpi_on: "YouTube and Discord fast",
     tile_dpi_none: "Didn't help — via VPN", tile_dpi_wait: "Will be found automatically",
     tile_routes: "Own routes", tile_routes_n: "Own: {n}", tile_routes_sub: "Service → server or proxy",
@@ -652,7 +608,6 @@ window.I18N = {
     s_app_lock: "Unlock with fingerprint or phone PIN", s_app_lock_text: "The app opens only after the phone's lock screen. VPN, the tile and the widget work without it.",
     s_encrypt: "Encrypt subscriptions and passwords", s_encrypt_text: "The key lives in the phone's secure storage: the data can't be read on another phone.",
     s_sub_alerts: "Subscription warnings", s_sub_alerts_text: "3 days before the subscription ends and when less than 10% traffic is left.",
-    s_ads_ask: "Ask about blocked sites", s_ads_ask_text: "If ad lists closed the very site you're opening, you get a notification: allow it?",
     rt_services: "Services", rt_sites: "Sites", rt_proxies: "Own proxies",
     repair_title: "Site partly broken", repair_btn: "Fix", repair_need: "Type the site address.",
     repair_text: "Site opens but pictures or videos don't load? Open it in the browser, come back here and type the address: the app checks everything it loads and sends the broken parts where they work.",
@@ -672,50 +627,28 @@ window.I18N = {
     px_not_checked: "not checked yet", px_bad: "does not answer", px_ok: "works, country {cc}",
     px_tt_ok: "TikTok opens", px_tt_region: "TikTok is closed for this country", px_tt_bad: "TikTok doesn't open",
     px_chain_on: "via VPN", px_used: "in routes: {n}", px_auth: "with login", px_report: "Check the address reputation",
-    ads_title: "Ad blocking", ads_main: "Block ads",
-    ads_off: "Off", ads_paused: "Paused until {time}", ads_wait_lists: "Waiting for lists — downloading",
-    ads_on_vpn: "Works together with VPN", ads_on_novpn: "Works without VPN", ads_on_waiting: "Will turn on without VPN by itself",
-    ads_on_vpn_only: "Works only while VPN is on",
-    ads_novpn: "Work without VPN too", ads_novpn_text: "Ads are blocked even when VPN is off. Android allows only one VPN: if you turn on another VPN, blocking gives way to it.",
-    ads_need_perm: "To block ads without VPN, Android must allow the app to use VPN.",
-    ads_stopped: "Blocking without VPN is off now.", ads_start: "Turn on blocking without VPN",
-    ads_pause: "Pause:", ads_min: "{n} min", ads_resume: "Resume",
-    ads_site_allow: "Allow", ads_site_keep: "No",
-    ads_site_allowed: "{h}: allowed", ads_site_kept: "{h}: stays blocked, won't ask again",
-    ads_sus_title: "Sites you need may be blocked",
-    ads_sus_hint: "Someone tried to open these sites several times, and the ad lists closed them.",
-    ads_sus_list: "On the list “{list}”", ads_sus_threat: "On the list “{list}”: scams or malware",
-    ads_lk_protected: "{h} is on a list ({why}), but built-in protection keeps it open: it's a site people need. Its ad subdomains are blocked as usual.",
-    ads_level: "Strength", ads_lv_light: "Light", ads_lv_normal: "Normal", ads_lv_pro: "Strong", ads_lv_pro_plus: "Maximum",
-    ads_lv_light_text: "Only obvious ads and counters — nothing breaks.",
-    ads_lv_normal_text: "Recommended: ads, trackers and pop-ups, and the sites you need keep working.",
-    ads_lv_pro_text: "More ads and tracking. Sometimes closes a site you need — then the app asks whether to allow it.",
-    ads_lv_pro_plus_text: "The strictest. Breaks sites and apps more often — for those ready to tinker.",
-    ads_lists: "Extra lists", ads_n: "{n} addresses",
-    ads_l_popups: "Pop-ups", ads_l_popups_text: "Ad windows and tabs that open by themselves",
-    ads_l_threats: "Scams and malware", ads_l_threats_text: "Phishing, fake sites, malicious addresses",
-    ads_l_ru: "Russian ads", ads_l_ru_text: "Runet ad networks (AdGuard list)",
-    ads_l_m_ads: "Ads: EasyList, uBlock, RU AdList", ads_l_m_ads_text: "Lists as in “Monster”: ad networks worldwide and Russian ones",
-    ads_l_m_privacy: "Trackers and counters", ads_l_m_privacy_text: "EasyPrivacy, uBlock Privacy, Peter Lowe and RU AdList counters",
-    ads_l_m_malware: "Dangerous sites: URLhaus and uBlock", ads_l_m_malware_text: "Malware, scams and fake sites — fresh lists",
-    ads_chk_title: "Why do ads get through?", ads_chk_hint: "The app checks the lists, the filter and known ad addresses.",
-    ads_chk_btn: "Check blocking", ads_chk_ok: "All good: blocking works.", ads_chk_sum: "Errors: {e}, warnings: {w}.",
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     fix_turn_on: "Turn on", fix_download: "Download", fix_apply: "Start", fix_where: "Open",
-    ads_total: "{n} addresses in the list, updated {ago}.", ads_no_lists: "Lists are not downloaded yet.", ads_missing: "Not all lists downloaded — tap Update.",
-    ads_update: "Update lists",
-    ads_check: "Check a site", ads_check_btn: "Check", ads_l_main: "Main list",
-    ads_lk_blocked: "{h} is blocked: {why}.", ads_lk_free: "{h} is not blocked by ad lists.",
-    ads_lk_allowed: "{h} is in exceptions — not blocked.", ads_lk_own: "own sites",
-    ads_lk_rule: "But it is in your Block list (Own routes → Site lists as text).",
-    ads_lk_off: "Ad blocking is off now.", ads_lk_geo: "Own lists aren't downloaded yet — the fallback list works, it can't be checked.",
-    ads_journal: "Blocked", ads_today: "today", ads_times: "times: {n}", ads_allow_btn: "Allow",
-    ads_journal_empty: "Empty so far. On the phone sometimes only an IP is visible instead of the site — such entries can't be allowed with the button; add the site to exceptions manually.",
-    ads_allowed: "{h} is no longer blocked",
-    ads_own: "Own sites", ads_custom: "Also block (one per line)", ads_allow: "Don't block (exceptions)",
-    ads_dns_title: "No VPN at all: Private DNS",
-    ads_dns_text: "If you don't want to use the VPN slot: open Android settings → Private DNS → Hostname and enter dns.adguard-dns.com. Ads will be blocked for the whole phone, weaker than here, but another VPN can work at the same time.",
-    ads_dns_open: "Open settings",
-    ads_limits: "Ads are removed by address. What comes from the same address as the site itself (ads inside YouTube or VK videos) can't be removed this way — that needs an app or a browser with a blocker.",
+    
+    
+    
+    
+    
+    
+    
     dpi_title: "Throttling bypass",
     dpi_hint: "YouTube and Discord go direct, without VPN, through the built-in ByeDPI: the start of the connection is reordered, split or covered by a fake packet, and the ISP can't recognize the site. No root (zapret doesn't work on a phone without root) — the app finds the method that works with your ISP. If none helps, the sites stay via VPN.",
     dpi_main: "Throttling bypass", dpi_off: "Off — YouTube and Discord via VPN",

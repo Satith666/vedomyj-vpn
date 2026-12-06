@@ -25,10 +25,10 @@ public final class Share {
     static final int MAX_SERVERS = 100;
 
     /** Настройки, которые понимает телефон. */
-    static final List<String> BOOLS = Arrays.asList("ru_direct", "autopilot", "dns_encrypted", "block_ads",
-            "mask_auto", "whitelist_auto", "ads_without_vpn", "dpi_youtube", "dpi_discord", "ads_ask_sites", "sub_alerts",
+    static final List<String> BOOLS = Arrays.asList("ru_direct", "autopilot", "dns_encrypted",
+            "mask_auto", "whitelist_auto", "dpi_youtube", "dpi_discord", "sub_alerts",
             "block_quic");
-    static final List<String> TEXTS = Arrays.asList("proxy_list", "direct_list", "block_list", "ads_custom", "ads_allow",
+    static final List<String> TEXTS = Arrays.asList("proxy_list", "direct_list", "block_list",
             "dpi_custom");
     /** Настройки программы для Windows, которые на телефоне не нужны: пропускаются без предупреждения. */
     static final Set<String> WINDOWS_ONLY = new HashSet<String>(Arrays.asList("system_proxy", "game_mode",
@@ -53,11 +53,6 @@ public final class Share {
         }
         if (!Json.str(settings, "user_agent").isEmpty()) {
             s.put("user_agent", Json.str(settings, "user_agent"));
-        }
-        s.put("ads_level", Json.str(settings, "ads_level", AdBlock.DEFAULT_LEVEL));
-        Map<String, Object> lists = Json.map(settings, "ads_lists");
-        if (lists != null) {
-            s.put("ads_lists", Json.copy(lists));
         }
         Map<String, Object> data = Json.obj("format", FORMAT, "version", 1, "app", appVersion,
                 "created", new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date()), "settings", s);
@@ -92,8 +87,8 @@ public final class Share {
             for (Map.Entry<String, Object> e : in.entrySet()) {
                 String k = e.getKey();
                 Object v = e.getValue();
-                if (WINDOWS_ONLY.contains(k)) {
-                    continue;
+                if (WINDOWS_ONLY.contains(k) || k.equals("block_ads") || k.startsWith("ads_")) {
+                    continue; // реклама из файлов прошлых версий — с 1.31 её нет
                 }
                 if (k.equals("mode")) {
                     if ("smart".equals(v) || "vpn".equals(v)) {
@@ -110,25 +105,6 @@ public final class Share {
                 } else if (TEXTS.contains(k)) {
                     if (v instanceof String && ((String) v).length() <= 200000 && ((String) v).indexOf('\0') < 0) {
                         settings.put(k, v);
-                    } else {
-                        skipped.add(k);
-                    }
-                } else if (k.equals("ads_level")) {
-                    if (v instanceof String && AdBlock.LEVELS.containsKey(v)) {
-                        settings.put(k, v);
-                    } else {
-                        skipped.add(k);
-                    }
-                } else if (k.equals("ads_lists")) {
-                    Map<String, Object> m = Json.map(v);
-                    if (m != null) {
-                        Map<String, Object> clean = new LinkedHashMap<String, Object>();
-                        for (String id : AdBlock.TOGGLES) {
-                            if (m.get(id) instanceof Boolean) { // нет в файле — значение по умолчанию
-                                clean.put(id, m.get(id));
-                            }
-                        }
-                        settings.put(k, clean);
                     } else {
                         skipped.add(k);
                     }
