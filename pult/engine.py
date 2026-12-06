@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit, quote
 
-from . import (APP_VERSION, amneziawg, dialect, dnsrestore, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
+from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
 from . import links
 from .links import Server, is_private_host, parse_link
@@ -1347,6 +1347,46 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             return r.returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
+
+    def own_exes(self) -> list[str]:
+        """Файлы программ, которые запускает программа: по ним «Выгрузить процессы» ищет зависшие."""
+        return [self.paths.xray, self.paths.legacy_xray, self.tun_paths.singbox, self.tun_paths.tun2proxy,
+                self.dpi_paths.winws1, self.dpi_paths.winws2, self.dpi_paths.ciadpi]
+
+    def unload_processes(self) -> str:
+        """Кнопка «Выгрузить процессы»: выключить VPN, AmneziaWG и ускорение и закрыть всё, что от них осталось
+        (только наши файлы, по полному пути). Системный прокси и DNS — как было. Настройки не меняются."""
+        self.progress("Выгружаю процессы программы…")
+        self._vpn_wanted = False
+        for step in (lambda: self.disconnect(quiet=True), lambda: self.disconnect_awg(quiet=True) if self.awg_active else None,
+                     self.stop_dpi, self.bridge.stop):
+            try:
+                step()
+            except Exception as exc:  # выгружаем дальше, даже если что-то не остановилось само
+                self.log(f"Выгрузка: {exc}")
+        killed: list[str] = []
+        stuck = unload.find_own(self.own_exes(), unload.list_processes(), {os.getpid()})
+        for pid, path in stuck:
+            if unload.kill(pid):
+                killed.append(os.path.basename(path))
+        left = unload.find_own(self.own_exes(), unload.list_processes(), {os.getpid()}) if stuck else []
+        if left:  # с правами администратора (zapret, TUN) — через помощника
+            try:
+                r = self.admin.run("kill_own", [])
+                killed += list(r.get("killed") or [])
+            except Exception as exc:
+                self.log(f"Выгрузка: помощник с правами не ответил ({exc}).")
+        for port in {self.settings.get("proxy_backup_port"), self.settings.get("http_port")}:
+            if port and sysproxy.is_ours(port):
+                sysproxy.restore(self.settings.get("proxy_backup"))
+                self.settings["proxy_backup"] = None
+                self.settings["proxy_backup_port"] = None
+        self.flush_dns()
+        self.notify("status")
+        names = ", ".join(sorted(set(killed)))
+        text = f"Процессы выгружены: {names}." if killed else "Процессы выгружены: зависших не было, всё остановлено."
+        self.log(text)
+        return text
 
     # ---------- режим TUN ----------
 

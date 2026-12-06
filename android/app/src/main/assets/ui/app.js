@@ -152,7 +152,6 @@
   }
 
   // ---------- главная ----------
-  let showAll = false;
   function pingCls(ms) { return ms < 0 ? "none" : ms < 150 ? "good" : ms < 400 ? "mid" : "bad"; }
 
   function heroHtml() {
@@ -423,6 +422,11 @@
         <button class="icon-btn" data-act="server-menu" data-key="${esc(s.key)}" aria-label="…">${icon("more")}</button></div>`;
   }
 
+  // 1.32: серверы — группами по подпискам; заголовок группы (вся строка) сворачивает и разворачивает её
+  // и при прокрутке прилипает к верху — кнопка «свернуть» всегда сверху, а не в конце длинного списка
+  let folded = (() => { try { return JSON.parse(localStorage.getItem("folded") || "null"); } catch (e) { return null; } })();
+  function saveFolded() { try { localStorage.setItem("folded", JSON.stringify(folded)); } catch (e) { /* без хранилища */ } }
+
   function serversHtml() {
     const list = S.servers || [];
     if (!list.length) {
@@ -430,17 +434,35 @@
         <button class="btn primary wide" data-act="add">${icon("plus")}${esc(t("add_sub"))}</button></div>`;
     }
     const auto = !S.settings.selected;
-    const max = 25;
-    const shown = showAll ? list : list.slice(0, max);
+    const groups = [];
+    const byId = {};
+    (S.subs || []).forEach(x => { byId[x.id] = { id: x.id, name: x.title || x.name, items: [] }; groups.push(byId[x.id]); });
+    const mine = { id: "", name: t("grp_mine"), items: [] };
+    list.forEach(x => ((x.sub_id && byId[x.sub_id]) || mine).items.push(x));
+    groups.push(mine);
+    const shownGroups = groups.filter(g => g.items.length);
+    if (folded === null) {  // первый раз: открыта группа с текущим сервером (или первая), остальные свёрнуты
+      folded = {};
+      const open = shownGroups.find(g => g.items.some(x => x.current)) || shownGroups[0];
+      shownGroups.forEach(g => { folded[g.id || "_"] = list.length > 25 && g !== open; });
+    }
     let html = `<div class="card-head"><h2>${esc(t("servers"))}</h2><span class="count">${list.length}</span><span class="grow"></span>
         <button class="icon-btn" data-act="test" aria-label="${esc(t("test"))}">${icon("refresh")}</button>
         <button class="icon-btn" data-act="add" aria-label="${esc(t("add"))}">${icon("plus")}</button></div>
       <div class="row" data-act="auto"><div class="main"><div class="title"><span>${esc(t("auto"))}</span></div>
         <div class="meta">${esc(t("auto_sub"))}</div></div>${auto ? icon("check", "check") : ""}<span class="icon-btn"></span></div>`;
-    html += shown.map(serverRow).join("");
-    if (list.length > max) {
-      html += `<div class="more-list"><button class="link-btn" data-act="show-all">${esc(showAll ? t("show_less") : t("show_all", { n: list.length }))}</button></div>`;
-    }
+    html += shownGroups.map(g => {
+      const id = g.id || "_";
+      const closed = !!folded[id];
+      const ok = g.items.filter(x => x.ok).length;
+      const cur = g.items.some(x => x.current);
+      return `<div class="grp${closed ? " closed" : ""}">
+        <button class="grp-head" data-act="grp-fold" data-g="${esc(id)}" aria-expanded="${!closed}">
+          <span class="grp-chev" aria-hidden="true">${icon("chev")}</span>
+          <span class="grp-name">${esc(g.name)}</span>${cur ? `<i class="tag cur">${esc(t("tag_now"))}</i>` : ""}
+          <span class="grp-meta">${esc(t("grp_count", { n: g.items.length, ok }))}</span></button>
+        ${closed ? "" : g.items.map(serverRow).join("")}</div>`;
+    }).join("");
     return html;
   }
 
@@ -1632,7 +1654,7 @@
       closeSheet();
       if (stack.length > 1 && r.kind !== "settings") { stack.length = 1; render(); }
     },
-    "show-all"() { showAll = !showAll; update(); },
+    "grp-fold"(el) { folded[el.dataset.g] = !folded[el.dataset.g]; saveFolded(); update(); },
     auto() { act("select", { key: "" }); },
     server(el) {
       const s = (S.servers || []).find((x) => x.key === el.dataset.key);

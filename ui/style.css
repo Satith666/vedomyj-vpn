@@ -1153,7 +1153,66 @@ textarea.input { height: auto; }
 @media (max-height: 640px) { .nw-modal .nw-pick { min-height: 0; } }
 
 /* Списки «Маршрутизация / Подключение / Движок»: выбранное не наезжает на пояснение — пояснение сокращается «…» */
-.dd-btn b { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.dd-btn > span { flex: 1 1 auto; min-width: 0; }
+.dd-btn:not(.m-pick) b { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.dd-btn:not(.m-pick) > span { flex: 1 1 auto; min-width: 0; }
 .quick-modal { max-width: 680px; }
 .quick-modal .tg-text b { white-space: normal; }
+
+/* ---------- 1.32: главная карточка — ровная сетка, которая подстраивается под ширину самой карточки ----------
+   Порядок: кнопка и сервер (действия справа) → живые цифры отдельной полосой → путь трафика во всю ширину →
+   «Способ» → три списка → подвал. Ширину смотрим у карточки (container queries), а не у окна: при любом
+   размере и масштабе Windows раскладка меняется ступенями, без наползаний. */
+.con-main { container: card / inline-size; gap: 12px; }
+.con-main .hero-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 16px; }
+.con-main .hero-main { min-width: 0; }
+.con-main .hero-server { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.con-main .hero-actions { display: flex; gap: 8px; flex-wrap: nowrap; margin: 0; align-self: center; justify-content: flex-end; }
+.con-main .hero-actions .btn, .con-main .hero-actions .auto-split { height: 34px; }
+.con-main .quick-btn { height: 34px; padding: 0 12px; }
+
+.live-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); overflow: hidden; }
+.live-strip[hidden] { display: none; }
+.live-strip .lv { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 14px; min-width: 0; }
+.live-strip .lv + .lv { border-left: 1px solid var(--line); }
+.live-strip .lv small { font: 400 11.5px var(--font); color: var(--muted); }
+.live-strip .lv b { font: 600 21px var(--font-num); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.live-strip .lv b i { font-size: 12px; }
+
+.con-main .route { display: block; padding: 9px 12px; }
+.con-main .route .rt-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.con-main .rt-node { flex: 0 1 auto; min-width: 0; }
+.con-main .rt-text { min-width: 0; }
+.con-main .rt-text b, .con-main .rt-text small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+.con-main .rt-line { flex: 1 1 24px; min-width: 16px; }
+
+.con-main .method-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.con-main .home-selects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.con-main .con-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 10px; }
+.con-main .con-foot .hint { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.con-main .con-foot .nw-btn { margin-left: 0; }
+
+/* средняя ширина: действия — отдельной строкой под сервером, обе кнопки одинаковые */
+@container card (max-width: 680px) {
+  .con-main .hero-top { grid-template-columns: auto minmax(0, 1fr); }
+  .con-main .hero-actions { grid-column: 1 / -1; justify-content: stretch; }
+  .con-main .hero-actions > * { flex: 1 1 0; min-width: 0; }
+  .con-main .hero-actions .auto-split > :first-child { flex: 1 1 auto; justify-content: center; }
+  .con-main .quick-btn { justify-content: center; }
+  .con-main .rt-text small { display: none; }
+}
+/* узко: в пути — только значки (подписи — во всплывающей подсказке), списки — друг под другом */
+@container card (max-width: 520px) {
+  .con-main .rt-text { display: none; }
+  .con-main .route .rt-row { justify-content: space-between; }
+  .con-main .home-selects { grid-template-columns: 1fr; }
+  .con-main .method-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .con-main .method-row .con-title { display: none; }
+  .live-strip .lv { padding: 8px 10px; }
+  .live-strip .lv b { font-size: 18px; }
+  .con-main .con-foot .hint { flex-basis: 100%; order: 5; }
+}
+
+.con-main .method-row .m-pick { order: 0; flex: initial; }
+.con-main .route .rt-line { display: block; }
+.con-main .route .rt-row { flex-wrap: nowrap; }

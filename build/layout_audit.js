@@ -76,7 +76,7 @@ window.__audit = function () {
   const ctl = [...scope.querySelectorAll("button, .btn, input, select, textarea, a[href], .chip, [data-act]")].filter(vis)
     .filter((el) => !ctlParent(el));
   const grouped = (a, b) => a.parentElement === b.parentElement && a.parentElement.matches(".seg, .segmented, .chips, [role=radiogroup], [role=tablist], .seg-group, .tabs")
-    || (a.matches(".list-row, .row, .srv-row") && b.matches(".list-row, .row, .srv-row"));
+    || (a.matches(".list-row, .row, .srv-row, .grp-head") && b.matches(".list-row, .row, .srv-row, .grp-head"));  // строки списка и заголовки групп идут вплотную, с линией между ними
   function ctlParent(el) { for (let p = el.parentElement; p; p = p.parentElement) if (p.matches && p.matches("button, .btn, a[href]")) return true; return false; }
   for (let i = 0; i < ctl.length; i++) {
     const a = ctl[i].getBoundingClientRect();

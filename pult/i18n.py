@@ -1199,6 +1199,13 @@ RULES: list[tuple[str, str]] = [
     (r"установщик слишком большой", "installer is too big"),
     (r"не удалось распаковать AmneziaWG: (.+)", r"could not unpack AmneziaWG: \1"),
     (r"нет папки Program Files", "no Program Files folder"),
+    # «Выгрузить процессы»
+    (r"^Выгружаю процессы программы…$", "Unloading the app's processes…"),
+    (r"^Процессы выгружены: зависших не было, всё остановлено\.$", "Processes unloaded: nothing was stuck, everything is stopped."),
+    (r"^Процессы выгружены: (.+)\.$", r"Processes unloaded: \1."),
+    (r"^Выгрузка: помощник с правами не ответил \((.+)\)\.$", lambda m: "Unloading: the admin helper did not answer (" + tr(m.group(1)) + ")."),
+    (r"^Выгрузка: (.+)$", lambda m: "Unloading: " + tr(m.group(1))),
+    (r"^Выгрузка не удалась: (.+)$", lambda m: "Unloading failed: " + tr(m.group(1))),
     # 1.31: рекламы больше нет — DNS компьютера после старой «рекламы через DNS» возвращается
     (r"^Возвращаю DNS компьютера, который меняла блокировка рекламы прошлой версии\.$",
      "Restoring the computer's DNS changed by the ad blocking of the previous version."),

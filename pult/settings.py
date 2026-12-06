@@ -43,7 +43,7 @@ DEFAULTS: dict = {
     "icon": "monogram",
     "game_mode": False,
     "autostart": False,
-    "geo_update_hours": 24,
+    "geo_update_hours": 12,
     "core_update_hours": 168,
     "dpi_update_hours": 24,
     # режим TUN, защита от утечек, шифрование DNS (блокировки рекламы с 1.31 нет — её настройки не читаются)

@@ -5564,10 +5564,10 @@ public final class Engine {
             });
             return;
         }
-        // списки сайтов: раз в неделю
+        // списки заблокированных сайтов: каждые 12 часов (их обновляют несколько раз в день), как на ПК
         long geo = Json.num(settings, "geo_updated", 0);
-        if (now - geo > 7L * 24 * 3600000L && tick > 6) {
-            settings.put("geo_updated", now - 6L * 24 * 3600000L); // при неудаче — снова через сутки
+        if (now - geo > 12L * 3600000L && tick > 6) {
+            settings.put("geo_updated", now - 9L * 3600000L); // при неудаче — снова через 3 часа
             runTask(Text.t("Обновляю списки сайтов", "Updating site lists"), "update", new Runnable() {
                 @Override
                 public void run() {
@@ -6755,6 +6755,7 @@ public final class Engine {
             for (Server s : sorted) {
                 Map<String, Object> b = brief(s);
                 b.put("sub", subNames.containsKey(s.subId) ? subNames.get(s.subId) : "");
+                b.put("sub_id", s.subId == null ? "" : s.subId);
                 b.put("selected", s.key().equals(sel));
                 b.put("current", s == cur);
                 list.add(b);

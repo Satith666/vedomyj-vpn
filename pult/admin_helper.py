@@ -79,6 +79,61 @@ def _program_files() -> str:
     return ""
 
 
+# ---------- «Выгрузить процессы» (unload.py): найти и закрыть только наши процессы ----------
+
+def list_processes(runner=None) -> list:
+    """(PID, полный путь к файлу) всех процессов, путь которых видно. В Windows — через CIM."""
+    if runner is None:
+        if not IS_WINDOWS:
+            return []
+        ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        try:
+            out = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command",
+                                  "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | "
+                                  "Select-Object ProcessId, ExecutablePath | ConvertTo-Json -Compress"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=30, env=env,
+                                 creationflags=0x08000000).stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError):
+            return []
+    else:
+        out = runner()
+    try:
+        data = json.loads(out or "[]")
+    except ValueError:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    res = []
+    for x in data if isinstance(data, list) else []:
+        try:
+            res.append((int(x.get("ProcessId")), str(x.get("ExecutablePath") or "")))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return res
+
+
+def find_own(exes: list, procs: list, skip=None) -> list:
+    """Процессы, запущенные ровно из наших файлов (сравнение полного пути, а не имени)."""
+    want = {_norm(x) for x in exes if x}
+    skip = skip or set()
+    return [(pid, path) for pid, path in procs if pid not in skip and path and _norm(path) in want]
+
+
+def kill_pid(pid: int, killer=None) -> bool:
+    """Закрыть процесс (и его дочерние). False — не вышло (обычно процесс с правами администратора)."""
+    if killer:
+        return killer(pid)
+    if not IS_WINDOWS:
+        return False
+    try:
+        r = subprocess.run(["taskkill", "/PID", str(int(pid)), "/F", "/T"], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=10, creationflags=0x08000000)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
 def own_awg_dir() -> str:
     """Папка движка AmneziaWG, который распаковала сама программа (Program Files → VEDOMYJ → AmneziaWG)."""
     root = _program_files()
@@ -200,6 +255,8 @@ class Helper:
         self.own_awg_dir = own_awg_dir
         self.signature = signature
         self.msiexec_unpack = msiexec_unpack
+        self.list_processes = list_processes
+        self.kill_pid = kill_pid
 
     # ---------- проверка параметров ----------
 
@@ -260,6 +317,8 @@ class Helper:
         (только наш фильтр 127.0.0.1 или прежние адреса — см. dns_commands)."""
         if kind == "dns":
             return "" if dns_commands(list(args)) else "неверные параметры"
+        if kind == "kill_own":
+            return "" if not args else "неверные параметры"
         if kind == "awg_unpack":
             if len(args) != 1 or not isinstance(args[0], str):
                 return "неверные параметры"
@@ -303,6 +362,8 @@ class Helper:
             return self._run_dns(list(args), timeout)
         if kind == "awg_unpack":
             return self._awg_unpack(str(args[0]))
+        if kind == "kill_own":
+            return self._kill_own()
         exe = self.awg_exe()
         if not exe:
             return {"ok": False, "error": "клиент AmneziaWG не установлен"}
@@ -315,6 +376,14 @@ class Helper:
         out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]
         return {"ok": r.returncode == 0, "code": r.returncode,
                 "error": "" if r.returncode == 0 else (out or f"код выхода {r.returncode}")}
+
+    def _kill_own(self) -> dict:
+        """«Выгрузить процессы»: закрыть зависшие процессы программы с правами администратора (zapret, TUN).
+        Только те, что запущены ровно из разрешённых файлов (self.allowed), — ничего чужого."""
+        self.stop_all()
+        own = find_own(list(self.allowed.values()), self.list_processes(), {os.getpid()})
+        killed = [os.path.basename(path) for pid, path in own if self.kill_pid(pid)]
+        return {"ok": True, "killed": killed}
 
     def _awg_unpack(self, path: str) -> dict:
         """Распаковать официальный установщик AmneziaWG в Program Files → VEDOMYJ → AmneziaWG.

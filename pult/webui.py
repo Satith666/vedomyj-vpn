@@ -826,6 +826,22 @@ class UIServer:
         if action == "stop":
             e.stop_current()
             return True
+        if action == "unload":
+            # «Выгрузить процессы» — аварийная кнопка: работает, даже если задача зависла (не ждёт очередь)
+            e.stop_event.set()
+            e.conn_stop.set()
+
+            def run_unload():
+                try:
+                    e.notify("info", text=e.unload_processes())
+                except Exception as exc:
+                    e.notify("error", text=f"Выгрузка не удалась: {exc}")
+                finally:
+                    e.busy_text = ""
+                    e.notify("busy", active=False, text="")
+
+            threading.Thread(target=run_unload, daemon=True).start()
+            return True
         if action == "show_report":
             # показать файл отчёта в Проводнике (его удобно перетащить в Telegram)
             name = str(a.get("name", ""))

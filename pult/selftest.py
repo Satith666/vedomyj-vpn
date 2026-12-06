@@ -5704,6 +5704,57 @@ def t_awg_engine():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("«Выгрузить процессы»: всё выключается, закрываются только наши зависшие процессы (по пути), с правами — помощником")
+def t_unload():
+    from pult import unload, admin_helper
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    saved = (unload.list_processes, unload.kill)
+    try:
+        e = make_engine(tmp)
+        own = e.own_exes()
+        other = os.path.join(tmp, "OtherVPN", "xray.exe")  # чужой xray.exe с тем же именем — не трогаем
+        procs = [(101, own[0]), (102, other), (103, e.tun_paths.singbox), (104, e.dpi_paths.winws2), (os.getpid(), sys.executable)]
+        killed = []
+
+        def fake_kill(pid):
+            if pid == 104:
+                return False  # zapret с правами администратора — обычным способом не закрыть
+            killed.append(pid)
+            procs[:] = [p for p in procs if p[0] != pid]
+            return True
+
+        unload.list_processes = lambda: list(procs)
+        unload.kill = fake_kill
+        helper_calls = []
+        e.admin.run = lambda kind, args, timeout=40.0: helper_calls.append((kind, list(args))) or {"ok": True, "killed": ["winws2.exe"]}
+        stopped = []
+        e.stop_dpi = lambda: stopped.append("dpi")
+        e.bridge.stop = lambda: stopped.append("bridge")
+        text = e.unload_processes()
+        check(sorted(killed) == [101, 103] and 102 not in killed, f"закрыты только наши: {killed}")
+        check(helper_calls == [("kill_own", [])], f"zapret — через помощника: {helper_calls}")
+        check("xray" in text and "sing-box" in text and "winws2.exe" in text, text)
+        check("dpi" in stopped and "bridge" in stopped and not e.connected, f"VPN, ускорение и мост остановлены: {stopped}")
+        # ничего не зависло — помощник не нужен (лишнего окна Windows с правами нет)
+        procs[:] = [(102, other)]
+        helper_calls.clear()
+        check("зависших не было" in e.unload_processes() and not helper_calls, "нечего выгружать")
+        # помощник: только наши файлы, без параметров
+        hp = admin_helper.Helper("t", {"xray": own[0], "winws2": e.dpi_paths.winws2}, 0, e.paths.data_dir)
+        hp.list_processes = lambda: [(201, e.dpi_paths.winws2), (202, other), (203, own[0].upper() if sys.platform == "win32" else own[0])]
+        hk = []
+        hp.kill_pid = lambda pid: hk.append(pid) or True
+        r = hp.run("kill_own", [])
+        check(r["ok"] and sorted(hk) == [201, 203], f"помощник закрыл только наши: {hk}")
+        check(hp.run("kill_own", ["x"])["error"] == "неверные параметры", "помощнику нельзя передать, что закрывать")
+    finally:
+        unload.list_processes, unload.kill = saved
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _norm_in(path: str, folder: str) -> bool:
     from pult import admin_helper
     return admin_helper._inside(path, folder)

@@ -511,7 +511,7 @@ function heroLive() {
   // трафик идёт — огонёк бежит по линии «Пути трафика»; стоит — линия просто горит (видно, что VPN жив, но тихо)
   const flowing = S.connected && ((live.proxy_down || 0) + (live.proxy_up || 0)) > 1024;
   // 1.31: пинг, загрузка и отдача — крупно справа в «Пути трафика» (страна выхода уже там же)
-  const lv = (cls, label, val, unit) => `<span class="lv ${cls}"><small>${label}</small><b>${val}${unit ? `<i>${unit}</i>` : ""}</b></span>`;
+  const lv = (cls, label, val, unit) => `<div class="lv ${cls}"><small>${label}</small><b>${val}${unit ? `<i>${unit}</i>` : ""}</b></div>`;
   const stats = S.connected ? lv(pingClass(ping), t("stat_ping"), ping != null ? ping : "—", ping != null ? t("ms") : "")
     + lv(flowing ? "flow" : "", `↓ ${t("stat_down")}`, down, downU) + lv(flowing ? "flow" : "", `↑ ${t("stat_up")}`, up, upU) : "";
   return { cls: cls ? `power ${cls}` : "power", stats, flowing };
@@ -529,7 +529,7 @@ function updateHeroLive() {
     power.title = cls.includes("is-weak") ? t("weak_title") : "";
   }
   const dl = box.querySelector("#heroStats");
-  if (dl && dl._html !== stats) { dl.innerHTML = stats; dl._html = stats; }
+  if (dl && dl._html !== stats) { dl.innerHTML = stats; dl._html = stats; dl.hidden = !stats; }
 }
 
 function renderHero() {
@@ -585,12 +585,13 @@ function renderHero() {
             <button type="button" class="btn btn-small quick-btn" data-act="quick_toggle" aria-haspopup="dialog" title="${esc(t("quick_title"))}">${icon("sliders")}<span>${t("quick_btn")}</span>${qn ? `<i class="quick-n">${qn}</i>` : ""}</button>
           </div>
         </div>
+        <div class="live-strip" id="heroStats" ${S.connected ? "" : "hidden"}></div>
+        ${routeHtml(on, connecting, awgOn, accelRun)}
         <div class="method-row">
           <span class="con-title" id="methodTitle">${t("method_title")}</span>
           ${methodPicker(method)}
           <button type="button" class="btn btn-small" data-act="pick_server">${t("m_change")}</button>
         </div>
-        ${routeHtml(on, connecting, awgOn, accelRun)}
         <div class="selects home-selects">${connSelects("h")}</div>
         <div class="con-foot">
           <button type="button" class="link-btn con-health" data-nav="status"><i class="dot ${hv.cls}"></i>${esc(hv.short)}</button>
@@ -618,7 +619,8 @@ function drawQuick() {
   const html = `<div class="modal-head"><h2>${t("quick_head")}</h2>
       <button type="button" class="icon-btn plain" data-close aria-label="${esc(t("close"))}">${icon("x")}</button></div>
     <div class="tg-grid">${toggleRows()}</div>
-    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>${t("close")}</button></div>`;
+    <div class="modal-actions"><button type="button" class="btn btn-ghost unload-btn" data-act="unload" title="${esc(t("unload_hint"))}">${icon("power")}${t("unload_btn")}</button>
+      <span class="grow"></span><button type="button" class="btn btn-ghost" data-close>${t("close")}</button></div>`;
   if (box._html === html) return;
   box.innerHTML = html;
   box._html = html;
@@ -629,7 +631,7 @@ function drawQuick() {
 function routeHtml(on, connecting, awgOn, accelRun) {
   // «wait», а не «busy»: .busy — это плашка задачи внизу окна (position: fixed, отступы) — линия от неё раздувалась
   const flow = connecting ? "wait" : on || accelRun ? "on" : "";
-  const node = (ic, name, sub, live) => `<div class="rt-node ${live ? "live" : ""}"><span class="rt-ico">${icon(ic)}</span>
+  const node = (ic, name, sub, live) => `<div class="rt-node ${live ? "live" : ""}" title="${esc(sub ? name + " — " + sub : name)}"><span class="rt-ico">${icon(ic)}</span>
     <span class="rt-text"><b>${esc(name)}</b><small>${esc(sub)}</small></span></div>`;
   const line = `<span class="rt-line ${flow}" aria-hidden="true"></span>`;
   const live = S.live || {};
@@ -641,7 +643,7 @@ function routeHtml(on, connecting, awgOn, accelRun) {
   const exit = S.connected ? (live.exit_loc ? countryName(live.exit_loc) : "…") : awgOn ? t("rt_via_awg") : t("rt_direct");
   parts.push(node("globe", t("rt_net"), exit, on || accelRun));
   return `<div class="route" aria-label="${esc(t("rt_title"))}" title="${esc(t("rt_title"))}">
-    <div class="rt-row">${parts.join(line)}</div><span class="rt-live" id="heroStats"></span></div>`;
+    <div class="rt-row">${parts.join(line)}</div></div>`;
 }
 
 /* «Способ» — ровный список сверху вниз. Zapret и ByeDPI — это способ «Без VPN» (только ускорение YouTube и
@@ -1199,6 +1201,8 @@ function renderMore() {
     <section class="list-card"><h2>${t("more_state")}</h2>
       ${row("status", "shield", t("nav_status"), t("more_status"), `<span class="dot ${hv.cls}"></span>${esc(hv.short)}`, true)}
       ${row("errors", "alert", t("nav_errors"), t("more_errors"), S.errors_count ? esc(t("errors_n", { n: S.errors_count })) : "")}
+      <button type="button" class="list-row" data-act="unload"><span class="list-ico">${icon("power")}</span>
+        <span class="list-text"><b>${esc(t("unload_btn"))}</b><span>${esc(t("unload_hint"))}</span></span><span class="list-side"></span></button>
     </section>
     <section class="list-card"><h2>${t("more_conn")}</h2>
       <div class="more-selects">${connSelects("lbl")}
@@ -3568,6 +3572,10 @@ const ACTIONS = {
   },
   nw_open: () => modalNotWorking(),
   quick_toggle: () => openQuick(),
+  unload: async () => {
+    if (!await confirmModal(t("unload_btn"), t("unload_text"), t("unload_go"))) return;
+    act("unload").then(r => r.ok && scheduleRefresh(300));
+  },
   accel: el => {
     const v = el.getAttribute("aria-checked") !== "true";
     el.setAttribute("aria-checked", String(v));

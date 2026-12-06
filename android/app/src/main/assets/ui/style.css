@@ -134,7 +134,7 @@ p { margin: 0; }
 .tile.on .tile-text > span { color: var(--soft); }
 
 /* ---------- карточки и списки ---------- */
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; overflow: clip; } /* clip — не мешает «прилипанию» заголовков групп */
 .card-head { display: flex; align-items: center; gap: 6px; padding: 12px 8px 8px 16px; }
 .card-head h2 { font-size: 17px; }
 .card-head .count { color: var(--muted); font: 500 14px var(--font-num); margin-left: 2px; }
@@ -476,3 +476,16 @@ details.card-pad .btns { margin-top: 10px; }
   #familyTxt { display: none; }
   .fam-btn { padding: 0 10px; }
 }
+
+/* 1.32: серверы группами по подпискам — заголовок группы во всю ширину сворачивает её и прилипает к верху */
+.grp { border-top: 1px solid var(--line); }
+.grp-head { position: sticky; top: 56px; z-index: 3; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px;
+  padding: 8px 12px; border: 0; background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.grp-head:active { background: var(--panel-3); }
+.grp-chev { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--panel-3);
+  border: 1px solid var(--line-2); color: var(--soft); }
+.grp-chev svg { width: 18px; height: 18px; transition: transform .15s; transform: rotate(90deg); }  /* открыта — стрелка вниз */
+.grp.closed .grp-chev svg { transform: none; }
+.grp-name { font-weight: 600; font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-meta { margin-left: auto; flex: none; color: var(--muted); font-size: 12.5px; }
+@media (prefers-reduced-motion: reduce) { .grp-chev svg { transition: none; } }
