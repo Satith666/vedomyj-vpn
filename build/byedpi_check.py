@@ -55,6 +55,12 @@ for i, args in enumerate(pc):
         if ok:
             break
         time.sleep(1)
-    fail |= not ok
-    print(f"[{'OK' if ok else 'FAIL'}]   ByeDPI «{args}»: сайт открывается" + ("" if ok else f" — порт {up}, ответ {code}, {out}"), flush=True)
+    # «поддельный пакет» в части облачных машин Linux не работает (ядро не даёт — «accept: Invalid argument»),
+    # хотя параметры верны: ByeDPI с ними запустился. На телефоне программа сама проверяет каждый способ
+    # и неработающий просто не выберет — здесь это только для сведения.
+    soft = not ok and up and "--fake" in args
+    fail |= not ok and not soft
+    tag = "[OK]" if ok else "[INFO]" if soft else "[FAIL]"
+    print(f"{tag.ljust(7)} ByeDPI «{args}»: сайт открывается" + ("" if ok else f" — порт {up}, ответ {code}, {out}")
+          + (" (параметры приняты; в этой машине облака приём не работает)" if soft else ""), flush=True)
 sys.exit(1 if fail else 0)
