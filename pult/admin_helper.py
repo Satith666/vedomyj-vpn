@@ -66,8 +66,8 @@ AWG_CONF_MAX = 65536
 # администратор, поэтому служба туннеля (она работает от имени системы) не запустит подменённый файл.
 AWG_MSI = re.compile(r"^amneziawg-(amd64|arm64|x86)-\d{1,4}(\.\d{1,6}){1,3}\.msi$")
 AWG_MSI_MAX = 64 * 1024 * 1024
-AWG_SIGNERS = ("O=Privacy Technologies OU,",)  # компания Amnezia: ею подписаны установщик и amneziawg.exe
-AWG_LIB_SIGNERS = AWG_SIGNERS + ("O=WireGuard LLC,",)  # wintun.dll подписан WireGuard
+AWG_SIGNERS = ("Privacy Technologies OU",)  # компания Amnezia (имя в сертификате): ею подписаны установщик и amneziawg.exe
+AWG_LIB_SIGNERS = AWG_SIGNERS + ("WireGuard LLC",)  # wintun.dll подписан WireGuard
 AWG_FILES = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
@@ -103,26 +103,33 @@ def awg_exe() -> str:
 
 
 def signature(path: str) -> str:
-    """Подпись файла Windows (Authenticode): «Valid|CN=…, O=…». Путь передаётся через переменную окружения,
-    а не в тексте команды — его нельзя превратить в команду PowerShell."""
+    """Подпись файла Windows (Authenticode): «Valid|имя владельца сертификата (CN, разобранное Windows)|CN=…, O=…».
+    Путь передаётся через переменную окружения, а не в тексте команды — его нельзя превратить в команду PowerShell."""
     if not IS_WINDOWS:
         return ""
     ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-    env = dict(os.environ, VEDOMYJ_SIG_PATH=path)
+    # PSModulePath от PowerShell 7 ломает загрузку модулей Windows PowerShell 5.1 («модуль не загружен») — убираем
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env["VEDOMYJ_SIG_PATH"] = path
     try:
         r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command",
                             "$s = Get-AuthenticodeSignature -LiteralPath $env:VEDOMYJ_SIG_PATH; "
-                            "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)"],
+                            "$c = $s.SignerCertificate; $n = ''; if ($c) { $n = $c.GetNameInfo("
+                            "[System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }; "
+                            "Write-Output ($s.Status.ToString() + '|' + $n + '|' + $c.Subject)"],
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=60, env=env, creationflags=0x08000000)
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    return r.stdout.decode("utf-8", "replace").strip()
+    out = r.stdout.decode("utf-8", "replace").strip()
+    if not out:
+        return "Error|" + r.stderr.decode("utf-8", "replace").strip()[-200:]
+    return out.splitlines()[-1].strip()
 
 
 def signed_by(sig: str, signers: tuple) -> bool:
-    status, _, subject = (sig or "").partition("|")
-    subject = subject.strip() + ","
-    return status.strip() == "Valid" and any(x in subject for x in signers)
+    """Подпись действительна (Windows проверила цепочку) и владелец сертификата — ровно один из signers."""
+    parts = (sig or "").split("|")
+    return len(parts) >= 2 and parts[0].strip() == "Valid" and parts[1].strip() in signers
 
 
 def msiexec_unpack(msi: str, target: str, timeout: float) -> int:

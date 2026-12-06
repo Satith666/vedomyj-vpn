@@ -1261,7 +1261,7 @@ RULES: list[tuple[str, str]] = [
      "AmneziaWG needs the AmneziaWG engine. Turn on “Built-in AmneziaWG engine” (Settings → Updates) or download the AmneziaWG app from GitHub (“Engine → AmneziaWG → Download client”)."),
     (r"^Скачиваю движок AmneziaWG \(официальный, ~4 МБ\)…$", "Downloading the AmneziaWG engine (official, ~4 MB)…"),
     (r"^Распаковываю движок AmneziaWG \(без установки\)…$", "Unpacking the AmneziaWG engine (no install)…"),
-    (r"^Движок AmneziaWG не готов: (.+)\.$", lambda m: "The AmneziaWG engine is not ready: " + tr(m.group(1)) + "."),
+    (r"Движок AmneziaWG не готов: (.+?)\.(?=\s|$)", lambda m: "The AmneziaWG engine is not ready: " + tr(m.group(1)) + "."),
     (r"^Движок AmneziaWG распакован, но не найден — попробуй ещё раз\.$", "The AmneziaWG engine was unpacked but not found — try again."),
     (r"^Движок AmneziaWG (.*) готов \(официальный, без установки отдельной программы\)\.$",
      r"AmneziaWG engine \1 is ready (official, no separate app installed)."),

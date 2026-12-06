@@ -178,7 +178,7 @@ class AwgMixin:
     def _awg_admin(self) -> None:
         if self.awg.client or self.awg.refresh():
             return
-        if self.settings.get("awg_auto_engine", True):
+        if IS_WINDOWS and self.settings.get("awg_auto_engine", True):
             self.awg_engine_get()
             return
         raise RuntimeError("Для AmneziaWG нужен движок AmneziaWG. Включи «Свой движок AmneziaWG» (Настройки → Обновления) "

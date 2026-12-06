@@ -499,6 +499,7 @@ def make_engine(tmp: str):
     # остальные проверки памяти сети подменяют провайдера и ждут «другую сеть» именно от него
     e._net_local = lambda: ""
     e.flush_dns = lambda: False
+    e.settings["awg_auto_engine"] = False  # не качать настоящий движок AmneziaWG в проверках (t_awg_engine включает сам)
     return e
 
 
@@ -5780,9 +5781,9 @@ def t_awg_engine():
         own = os.path.join(pf, "VEDOMYJ", "AmneziaWG")
         helper = admin_helper.Helper("t", {}, 0, e.paths.data_dir)
         helper.own_awg_dir = lambda: own
-        sigs = {"msi": "Valid|CN=Privacy Technologies OU, O=Privacy Technologies OU, S=Harjumaa, C=EE",
-                "exe": "Valid|CN=Privacy Technologies OU, O=Privacy Technologies OU, S=Harjumaa, C=EE",
-                "dll": "Valid|CN=WireGuard LLC, O=WireGuard LLC, L=Boulder, S=Colorado, C=US"}
+        amz = "Valid|Privacy Technologies OU|CN=Privacy Technologies OU, O=Privacy Technologies OU, S=Harjumaa, C=EE"
+        wg = "Valid|WireGuard LLC|CN=WireGuard LLC, O=WireGuard LLC, L=Boulder, S=Colorado, C=US"
+        sigs = {"msi": amz, "exe": amz, "dll": wg}
         helper.signature = lambda path: sigs["msi" if path.endswith(".msi") else path.rsplit(".", 1)[-1]]
         runs = []
 
@@ -5814,20 +5815,20 @@ def t_awg_engine():
         check(helper.run("awg_unpack", [msi, "x"])["error"] == "неверные параметры", "лишние параметры")
         check(not runs, "msiexec не запускался")
         # подпись установщика не Amnezia — не распаковывается
-        sigs["msi"] = "Valid|CN=Evil, O=Evil Corp, C=XX"
+        sigs["msi"] = "Valid|Evil|CN=Evil, O=Privacy Technologies OU, C=XX"
         r = helper.run("awg_unpack", [msi])
         check(not r["ok"] and "подписи Amnezia" in r["error"] and not runs, f"чужая подпись: {r}")
-        sigs["msi"] = "NotSigned|"
+        sigs["msi"] = "NotSigned||"
         check(not helper.run("awg_unpack", [msi])["ok"], "без подписи — нет")
         sigs["msi"] = sigs["exe"]
         # подпись exe внутри — тоже проверяется
-        sigs["exe"] = "HashMismatch|CN=Privacy Technologies OU, O=Privacy Technologies OU, C=EE"
+        sigs["exe"] = "HashMismatch|Privacy Technologies OU|CN=Privacy Technologies OU, O=Privacy Technologies OU, C=EE"
         r = helper.run("awg_unpack", [msi])
         check(not r["ok"] and "подписи" in r["error"] and not os.path.exists(own), f"подменённый exe: {r}")
         sigs["exe"] = sigs["msi"]
-        sigs["dll"] = "Valid|CN=Someone, O=Someone Else LLC, C=US"
+        sigs["dll"] = "Valid|Someone Else LLC|CN=Someone Else LLC, C=US"
         check(not helper.run("awg_unpack", [msi])["ok"], "dll с чужой подписью — нет")
-        sigs["dll"] = "Valid|CN=WireGuard LLC, O=WireGuard LLC, L=Boulder, S=Colorado, C=US"
+        sigs["dll"] = wg
         r = helper.run("awg_unpack", [msi])
         check(r["ok"] and sorted(os.listdir(own)) == ["amneziawg.exe", "awg.exe", "wintun.dll"], f"распакован: {r}")
         left = sorted(os.listdir(os.path.dirname(own)))
@@ -5836,9 +5837,13 @@ def t_awg_engine():
         with open(os.path.join(own, "old.txt"), "w") as f:
             f.write("old")
         check(helper.run("awg_unpack", [msi])["ok"] and not os.path.exists(os.path.join(own, "old.txt")), "обновление движка")
-        check(admin_helper.signed_by("Valid|CN=X, O=Privacy Technologies OU", admin_helper.AWG_SIGNERS), "подпись в конце строки")
-        check(not admin_helper.signed_by("Valid|CN=X, O=Privacy Technologies OU Fake, C=EE", admin_helper.AWG_SIGNERS),
-              "похожее имя подписчика — нет")
+        check(admin_helper.signed_by(amz, admin_helper.AWG_SIGNERS), "подпись Amnezia")
+        check(not admin_helper.signed_by("Valid|Privacy Technologies OU Fake|CN=Privacy Technologies OU Fake",
+                                         admin_helper.AWG_SIGNERS), "похожее имя подписчика — нет")
+        check(not admin_helper.signed_by("Valid|x, O=Privacy Technologies OU|CN=\"x, O=Privacy Technologies OU\"",
+                                         admin_helper.AWG_SIGNERS), "имя, спрятанное в CN, — нет")
+        check(not admin_helper.signed_by("Error|", admin_helper.AWG_SIGNERS) and not admin_helper.signed_by("", admin_helper.AWG_SIGNERS),
+              "подпись не прочиталась — нет")
         # программа: скачать официальный установщик, сверить сумму GitHub, отдать помощнику
         body = b"official-msi" * 1000
         digest = hashlib.sha256(body).hexdigest()
@@ -5892,6 +5897,7 @@ def t_awg_engine():
         # «Свой движок» в окне: клиента нет, но движок скачается сам — кнопка не просит ставить программу
         e.awg.client = ""
         e.awg.refresh = lambda: ""
+        e.settings["awg_auto_engine"] = True
         st = amneziawg.AwgMixin.awg_state(e)
         check(st["client"] is (sys.platform == "win32") and st["engine"] == "", f"окно: {st}")
     finally:
