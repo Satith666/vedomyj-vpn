@@ -744,11 +744,11 @@ button.list-row:hover { background: var(--panel-2); }
 .rt-text small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rt-line { position: relative; flex: 1 1 18px; min-width: 14px; height: 2px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .rt-line.on { background: var(--good-soft); }
-.rt-line.on::after, .rt-line.busy::after { content: ""; position: absolute; top: 0; left: -40%; width: 40%; height: 2px; animation: rtRun 1.6s linear infinite; }
+.rt-line.on::after, .rt-line.wait::after { content: ""; position: absolute; top: 0; left: -40%; width: 40%; height: 2px; animation: rtRun 1.6s linear infinite; }
 .rt-line.on::after { background: linear-gradient(90deg, transparent, var(--good), transparent); }
-.rt-line.busy::after { background: linear-gradient(90deg, transparent, var(--accent), transparent); animation-duration: .9s; }
+.rt-line.wait::after { background: linear-gradient(90deg, transparent, var(--accent), transparent); animation-duration: .9s; }
 @keyframes rtRun { to { left: 100%; } }
-@media (prefers-reduced-motion: reduce) { .rt-line.on::after, .rt-line.busy::after { animation: none; left: 30%; } }
+@media (prefers-reduced-motion: reduce) { .rt-line.on::after, .rt-line.wait::after { animation: none; left: 30%; } }
 @media (max-width: 560px) { .rt-row { flex-wrap: wrap; } .rt-line { display: none; } }
 
 /* способ */
@@ -1060,13 +1060,13 @@ textarea.input { height: auto; }
 
 /* «Путь трафика»: бегущий огонёк рисуется фоном самой линии (без отдельного слоя — он съезжал с линии) */
 .rt-line, .con-main .rt-line { overflow: visible; height: 2px; align-self: center; }
-.rt-line.on::after, .rt-line.busy::after { content: none; display: none; }
+.rt-line.on::after, .rt-line.wait::after { content: none; display: none; }
 .rt-line.on { background: linear-gradient(90deg, var(--good-soft) 0 35%, var(--good) 50%, var(--good-soft) 65% 100%) 0 0 / 300% 100% no-repeat;
   animation: rtFlow 1.6s linear infinite; }
-.rt-line.busy { background: linear-gradient(90deg, var(--line-2) 0 35%, var(--accent) 50%, var(--line-2) 65% 100%) 0 0 / 300% 100% no-repeat;
+.rt-line.wait { background: linear-gradient(90deg, var(--line-2) 0 35%, var(--accent) 50%, var(--line-2) 65% 100%) 0 0 / 300% 100% no-repeat;
   animation: rtFlow .9s linear infinite; }
 @keyframes rtFlow { from { background-position: 100% 0; } to { background-position: 0 0; } }
-@media (prefers-reduced-motion: reduce) { .rt-line.on, .rt-line.busy { animation: none; background-position: 50% 0; } }
+@media (prefers-reduced-motion: reduce) { .rt-line.on, .rt-line.wait { animation: none; background-position: 50% 0; } }
 /* в одной колонке места хватает: три списка и три цифры остаются в ряд, пока окно не уже 520 px (блоки не прыгают) */
 @media (min-width: 521px) {
   .home-selects { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1083,12 +1083,8 @@ textarea.input { height: auto; }
 .hero-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; align-self: flex-start; flex-wrap: wrap; justify-content: flex-end; }
 .hero-actions .hero-auto, .hero-actions .auto-split { align-self: auto; }
 .quick-btn { gap: 6px; height: 30px; }
-.quick-btn > .i:last-of-type { width: 14px; height: 14px; transition: transform .15s; }
-.quick-btn.open { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
-.quick-btn.open > .i:last-of-type { transform: rotate(180deg); }
 .quick-n { font-style: normal; font: 600 11px var(--font-num); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
   display: inline-grid; place-items: center; background: var(--panel-3); color: var(--soft); }
-.quick-btn.open .quick-n { background: var(--accent); color: var(--bg); }
 .method-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .method-row .con-title { margin: 0; flex: none; font-size: 14px; font-weight: 600; color: var(--soft); }
 .method-row .btn-small { flex: none; height: 36px; padding: 0 12px; font-size: 12.5px; }
@@ -1101,11 +1097,6 @@ textarea.input { height: auto; }
 .lv .i { width: 13px; height: 13px; align-self: center; color: var(--faint); margin-right: 2px; }
 .lv small { font: 400 11.5px var(--font); color: var(--muted); }
 .lv.good { color: var(--good); } .lv.warn { color: var(--warn); } .lv.bad { color: var(--bad); }
-.quick { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 14px; background: var(--bg);
-  border: 1px solid var(--line); animation: quickIn .16s ease-out; }
-@keyframes quickIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .quick { animation: none; } }
-.quick .tg-grid .tg-row { background: var(--panel); }
 .con-main .con-foot { gap: 10px; }
 .con-foot .nw-btn { margin-left: auto; height: 28px; }
 .con-foot .nw-btn .i { width: 15px; height: 15px; color: var(--warn); }
@@ -1150,11 +1141,19 @@ textarea.input { height: auto; }
 .lv .i { display: none; }
 @media (max-width: 760px) { .con-main .route { flex-wrap: wrap; } .rt-live { width: 100%; justify-content: space-between; } }
 
-/* 1.31: «Настройки» — отдельное всплывающее меню у кнопки; выпадающий список ускорения открывается поверх него */
-.quick-pop { z-index: 45; width: min(460px, calc(100vw - 16px)); padding: 10px 12px 12px; border-radius: 14px;
-  animation: quickIn .14s ease-out; }
-.quick-pop .qp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px 2px; }
-.quick-pop .qp-head b { font-size: 14px; }
-.quick-pop .tg-grid .tg-row { background: var(--panel-2); }
-@media (max-width: 520px) { .quick-pop .tg-grid { grid-template-columns: 1fr; } }
-@media (prefers-reduced-motion: reduce) { .quick-pop { animation: none; } }
+/* 1.31.1: «Настройки» — окно, как «Что не работает?»: переключатели по две в ряд */
+.quick-modal { max-width: 620px; }
+.quick-modal .tg-grid .tg-row { background: var(--panel-2); }
+@media (max-width: 560px) { .quick-modal .tg-grid { grid-template-columns: 1fr; } }
+
+/* 1.31.1: окна не прыгают — стоят у верха экрана (а не по центру), меняется только их низ; у «Что не работает?»
+   место под вкладку постоянное, поэтому при переключении «Сервис / Программа / Сайт» окно не меняет размер */
+.overlay { align-items: start; padding-top: max(20px, min(8vh, 72px)); }
+.nw-modal .nw-pick { min-height: 196px; }
+@media (max-height: 640px) { .nw-modal .nw-pick { min-height: 0; } }
+
+/* Списки «Маршрутизация / Подключение / Движок»: выбранное не наезжает на пояснение — пояснение сокращается «…» */
+.dd-btn b { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.dd-btn > span { flex: 1 1 auto; min-width: 0; }
+.quick-modal { max-width: 680px; }
+.quick-modal .tg-text b { white-space: normal; }

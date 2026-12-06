@@ -107,26 +107,27 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   // (закрыто — их нет на экране, открыто — все на месте)
   const closedSel = await page.evaluate(() => document.querySelectorAll('#hero .tg-grid').length
     + 1 - document.querySelectorAll('#hero [data-dd="route"]').length);
-  if (!(await page.evaluate(() => quickOpen))) await page.click('[data-act="quick_toggle"]');
-  await page.waitForSelector("#quickPop:not([hidden])");
+  if (!(await page.evaluate(() => !!document.querySelector("#quickBox")))) await page.click('#hero [data-act="quick_toggle"]');
+  await page.waitForSelector("#quickBox .tg-grid");
   const homeSel = await page.evaluate(() => ["route", "conn", "engine"].map(d => document.querySelectorAll(`#hero [data-dd="${d}"]`).length).join(""));
   const homeSw = await page.evaluate(() => [
-    document.querySelectorAll('#quickPop [data-act="tile_set"][data-key="multi_enabled"]').length,
-    document.querySelectorAll('#quickPop [data-act="home_autopilot"]').length].join(""));
+    document.querySelectorAll('#quickBox [data-act="tile_set"][data-key="multi_enabled"]').length,
+    document.querySelectorAll('#quickBox [data-act="home_autopilot"]').length].join(""));
   const multiBefore = await page.evaluate(() => S.settings.multi_enabled);
-  await page.click('#quickPop [data-act="tile_set"][data-key="multi_enabled"]');
+  await page.click('#quickBox [data-act="tile_set"][data-key="multi_enabled"]');
   await page.waitForTimeout(500);
   const multiAfter = await page.evaluate(() => S.settings.multi_enabled);
-  await page.click('#quickPop [data-act="tile_set"][data-key="multi_enabled"]');
+  await page.click('#quickBox [data-act="tile_set"][data-key="multi_enabled"]');
   await page.waitForTimeout(400);
-  await page.click('#quickPop [data-act="home_autopilot"]');
+  await page.click('#quickBox [data-act="home_autopilot"]');
   await page.waitForTimeout(700);
   const apMethod = await page.evaluate(() => S.method);
-  await page.click('#quickPop [data-act="home_autopilot"]');
+  await page.click('#quickBox [data-act="home_autopilot"]');
   await page.waitForTimeout(700);
   const apBack = await page.evaluate(() => S.method);
   ok(homeSel === "111" && homeSw === "11" && multiBefore !== multiAfter && apMethod === "server" && apBack === "auto",
     "Главный экран: Маршрутизация, Подключение, Движок, Мультисервер и Автопереход", `${homeSel} ${homeSw} ${multiBefore}→${multiAfter} ${apMethod}→${apBack}`);
+  await page.keyboard.press("Escape");
   await page.locator("#moreBtn").click();
   await page.waitForSelector('[data-dd="route"]');
   ok(await page.locator('[data-dd="conn"]').count() === 1 && await page.locator('[data-dd="engine"]').count() === 1,
@@ -196,9 +197,8 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   await page.waitForTimeout(150);
-  const ddDpi = await page.locator('.tg-dd[data-dd="dpi"]').count();  // на Linux ускорения нет — стрелка неактивна
   ok(mPop.names === "Авто,VPN-сервер,AmneziaWG,Zapret,ByeDPI" && mPop.notes === 5 && mPop.gap >= 0 && mPop.gap <= 12
-    && Math.abs(mPop.left) <= 2 && ddDpi === 1,
+    && Math.abs(mPop.left) <= 2,
     "«Способ»: список Авто / VPN-сервер / AmneziaWG / Zapret / ByeDPI с пояснениями, всплывает прямо у кнопки", JSON.stringify(mPop));
   await page.click('#hero [data-dd="engine"]');
   await page.click('#popover [data-pick="xray"]');
@@ -209,25 +209,27 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.waitForTimeout(400);
   ok(engPick === "xray", "Движок выбирается в списке «Движок» на главном", engPick);
 
-  // одна карточка: «Способ» под кнопкой, панель «Настройки» внутри карточки, переключатели — плитками по две в ряд
-  if (!(await page.evaluate(() => quickOpen))) await page.click('[data-act="quick_toggle"]');
-  await page.waitForSelector("#quickPop:not([hidden])");
+  // одна карточка; «Настройки» — окно, как «Что не работает?», переключатели — плитками по две в ряд
+  if (!(await page.evaluate(() => !!document.querySelector("#quickBox")))) await page.click('#hero [data-act="quick_toggle"]');
+  await page.waitForSelector("#quickBox .tg-grid");
   const col = await page.evaluate(() => {
-    const b = document.querySelector('#hero [data-act="quick_toggle"]').getBoundingClientRect();
-    const q = document.querySelector("#quickPop").getBoundingClientRect();
-    const tiles = [...document.querySelectorAll("#quickPop .tg-grid .tg-row:not(.tg-wide)")].map((e) => Math.round(e.getBoundingClientRect().left));
-    return { inside: q.top >= b.bottom - 1 && q.top - b.bottom <= 12 && q.right <= innerWidth && q.left >= 0, below: !document.querySelector("#hero .tg-grid"),
+    const m = document.querySelector(".quick-modal");
+    const tiles = [...document.querySelectorAll("#quickBox .tg-grid .tg-row:not(.tg-wide)")].map((e) => Math.round(e.getBoundingClientRect().left));
+    const first = [...document.querySelectorAll("#quickBox .tg-row")].slice(0, 2).map((e) => Math.round(e.getBoundingClientRect().top));
+    return { inside: !!m && !!m.closest("#overlay") && first[0] === first[1], below: !document.querySelector("#hero .tg-grid"),
+      dpi: document.querySelectorAll('#quickBox .tg-dd[data-dd="dpi"]').length,  // на Linux ускорения нет — стрелка неактивна
       cols: new Set(tiles).size, tiles: tiles.length, cards: document.querySelectorAll("#hero .con-card").length };
   });
+  await page.keyboard.press("Escape");
   await page.click('[data-dd="auto_scope"]');
   await page.waitForSelector("#popover:not([hidden]) .dd");
   const scopeItems = await page.$$eval("#popover .dd-item", (els) => els.map((e) => e.textContent.trim()));
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   await page.waitForTimeout(150);
-  ok(closedSel === 0 && col.inside && col.below && col.cols === 2 && col.tiles === 4 && col.cards === 1
+  ok(closedSel === 0 && col.inside && col.below && col.cols === 2 && col.tiles === 6 && col.cards === 1 && col.dpi === 1
     && scopeItems.length >= 2 && /Во всех подписках/.test(scopeItems[0]),
-    "Главный экран проще: три списка на виду, переключатели — во всплывающем меню «Настройки» у кнопки, плитки по две в ряд; «Автонастройка ▾» — выбор подписки",
+    "Главный экран проще: три списка на виду, переключатели — в окне «Настройки», ускорение и защита — одной строкой, плитки по две в ряд; «Автонастройка ▾» — выбор подписки",
     `${closedSel} ${JSON.stringify(col)} | ${scopeItems.join(" / ")}`);
   // окно уже (масштаб Windows, размер окна): ничего не уменьшается целиком, текст того же размера, списки — у кнопок
   const font = () => page.evaluate(() => [getComputedStyle(document.querySelector(".con-main .hero-state")).fontSize,
@@ -248,10 +250,10 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
     "Узкое окно: текст того же размера, окно не уменьшается целиком, список открывается у своей кнопки", `${wide} / ${narrow} / ${rgap}`);
 
   // 5в. «Не работает» — кнопка внизу карточки; «Белые списки» — переключатель в панели
-  if (!(await page.evaluate(() => quickOpen))) await page.click('[data-act="quick_toggle"]');
-  await page.waitForSelector("#quickPop:not([hidden])");
+  if (!(await page.evaluate(() => !!document.querySelector("#quickBox")))) await page.click('#hero [data-act="quick_toggle"]');
+  await page.waitForSelector("#quickBox .tg-grid");
   const nwBox = await page.evaluate(() => [document.querySelectorAll('.con-foot [data-act="nw_open"]').length,
-    document.querySelectorAll('#quickPop [data-act="wl_toggle"][role="switch"]').length]);
+    document.querySelectorAll('#quickBox [data-act="wl_toggle"][role="switch"]').length]);
   await page.click('[data-act="wl_toggle"]');
   await page.waitForTimeout(900);
   const wlOn = await page.getAttribute('[data-act="wl_toggle"]', "aria-checked");
@@ -259,6 +261,7 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.click('[data-act="wl_toggle"]');
   await page.waitForTimeout(900);
   const wlOff = await page.getAttribute('[data-act="wl_toggle"]', "aria-checked");
+  await page.keyboard.press("Escape");
   ok(nwBox.join("") === "11" && wlOn === "true" && wlOff === "false" && wlSet !== false,
     "«Не работает» внизу карточки, «Белые списки» переключаются в панели", `${nwBox} ${wlOn} ${wlOff}`);
   await page.click('[data-act="nw_open"]');
@@ -281,19 +284,46 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
     go("home");
     return [/реклам/i.test(more), /реклам/i.test(feat), /реклам/i.test(document.querySelector("#hero").textContent)].join("");
   });
-  if (!(await page.evaluate(() => quickOpen))) await page.click('[data-act="quick_toggle"]');
-  await page.waitForSelector("#quickPop:not([hidden])");
-  await page.click('#quickPop [data-act="tile_kill"]');
+  if (!(await page.evaluate(() => !!document.querySelector("#quickBox")))) await page.click('#hero [data-act="quick_toggle"]');
+  await page.waitForSelector("#quickBox .tg-grid");
+  await page.click('#quickBox [data-act="tile_kill"]');
   await page.waitForTimeout(700);
   const killOn = await page.evaluate(() => !!S.settings.kill_switch);
-  await page.click('#quickPop [data-act="tile_kill"]');
+  await page.click('#quickBox [data-act="tile_kill"]');
   await page.waitForTimeout(700);
   const killOff = await page.evaluate(() => !!S.settings.kill_switch);
-  await page.mouse.click(5, 300);
+  await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
-  const qpClosed = await page.evaluate(() => !quickOpen && document.querySelector("#quickPop").hidden);
-  ok(adsLeft === "falsefalsefalse" && killOn && !killOff && qpClosed, "Рекламы в окне нет; «Защита при обрыве VPN» включается в меню «Настройки», меню закрывается кликом мимо",
+  const qpClosed = await page.evaluate(() => !document.querySelector("#quickBox"));
+  ok(adsLeft === "falsefalsefalse" && killOn && !killOff && qpClosed, "Рекламы в окне нет; «Защита при обрыве VPN» включается в окне «Настройки», окно закрывается Esc",
     `${adsLeft} ${killOn} ${killOff} ${qpClosed}`);
+
+  // 5г2. 1.31.1: линия «Пути трафика» при подключении — тонкая (класс не путается с плашкой задачи .busy);
+  // окно «Что не работает?» не прыгает при переключении вкладок; выбранное в списке не наезжает на пояснение
+  const lineH = await page.evaluate(() => {
+    const real = S.conn_busy;
+    S.conn_busy = { title: "x" };
+    renderHero();
+    const hs = [...document.querySelectorAll("#hero .rt-line")].map((e) => Math.round(e.getBoundingClientRect().height));
+    S.conn_busy = real;
+    renderHero();
+    return hs;
+  });
+  await page.click('[data-act="nw_open"]');
+  await page.waitForSelector(".nw-modal .seg button");
+  const nwPos = [];
+  for (const i of [0, 1, 2, 0]) {
+    await page.locator(".nw-modal .seg button").nth(i).click();
+    await page.waitForTimeout(150);
+    nwPos.push(await page.evaluate(() => { const r = document.querySelector(".nw-modal").getBoundingClientRect(); return Math.round(r.top) + ":" + Math.round(r.height); }));
+  }
+  await page.keyboard.press("Escape");
+  const ddOverlap = await page.evaluate(() => [...document.querySelectorAll('.dd-btn[data-dd="route"], .dd-btn[data-dd="conn"], .dd-btn[data-dd="engine"]')].filter((b) => {
+    const v = b.querySelector("b"), n = b.querySelector(":scope > span");
+    return v && n && n.offsetWidth && v.getBoundingClientRect().right > n.getBoundingClientRect().left + 1;
+  }).length);
+  ok(lineH.length && lineH.every((h) => h <= 3) && new Set(nwPos).size === 1 && ddOverlap === 0,
+    "Линии пути при подключении тонкие, окно «Что не работает?» не прыгает, списки без наложения", `${lineH} | ${nwPos} | ${ddOverlap}`);
 
   // 5д. WARP во встроенном ядре: «Через VPN и WARP» в выборе маршрута, «Запасной WARP» в профессиональных
   await page.evaluate(() => go("routes"));

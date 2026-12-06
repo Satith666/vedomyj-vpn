@@ -309,9 +309,8 @@ function syncPopover() {
 document.addEventListener("scroll", e => {
   const pop = $("#popover");
   if (!pop.hidden && !(e.target instanceof Node && pop.contains(e.target))) syncPopover();
-  if (quickOpen) renderQuick();
 }, true);
-addEventListener("resize", () => { syncPopover(); if (quickOpen) renderQuick(); });
+addEventListener("resize", () => syncPopover());
 
 /* Главный экран — одна колонка постоянной ширины (1.28.1): при смене размера окна или масштаба Windows
    (100/125/150 %) блоки не переставляются. Уменьшение окна «как картинки» (CSS zoom) убрано: из-за него выпадающие
@@ -583,8 +582,7 @@ function renderHero() {
           </div>
           <div class="hero-actions">
             ${autoBtn}
-            <button type="button" class="btn btn-small quick-btn ${quickOpen ? "open" : ""}" data-act="quick_toggle" aria-expanded="${quickOpen}"
-              aria-controls="quickPop" aria-haspopup="dialog" title="${esc(t("quick_title"))}">${icon("sliders")}<span>${t("quick_btn")}</span>${qn ? `<i class="quick-n">${qn}</i>` : ""}${icon("down")}</button>
+            <button type="button" class="btn btn-small quick-btn" data-act="quick_toggle" aria-haspopup="dialog" title="${esc(t("quick_title"))}">${icon("sliders")}<span>${t("quick_btn")}</span>${qn ? `<i class="quick-n">${qn}</i>` : ""}</button>
           </div>
         </div>
         <div class="method-row">
@@ -605,38 +603,32 @@ function renderHero() {
   // пересобираем только если что-то правда поменялось: иначе кнопка под курсором не пересоздаётся
   if (box._html !== html) { box.innerHTML = html; box._html = html; }
   updateHeroLive();
-  renderQuick();
+  drawQuick();
 }
 
-/* «Настройки» — отдельное всплывающее меню у кнопки (а не панель внизу карточки): переключатели плитками по две
-   в ряд. Своё окошко #quickPop, а не общее #popover: у ускорения внутри свой выпадающий список (он в #popover). */
-function renderQuick() {
-  let pop = $("#quickPop");
-  const btn = document.querySelector('#hero [data-act="quick_toggle"]');
-  if (!quickOpen || !btn || page !== "home") {
-    if (page !== "home") quickOpen = false;
-    if (pop) pop.hidden = true;
-    return;
-  }
-  if (!pop) {
-    pop = document.createElement("div");
-    pop.id = "quickPop";
-    pop.className = "popover quick-pop";
-    pop.setAttribute("role", "dialog");
-    document.body.appendChild(pop);
-  }
-  pop.setAttribute("aria-label", t("quick_title"));
-  const html = `<div class="qp-head"><b>${t("quick_head")}</b>
-      <button type="button" class="icon-btn plain" data-act="quick_close" aria-label="${esc(t("close"))}">${icon("x")}</button></div>
-    <div class="tg-grid">${toggleRows()}</div>`;
-  if (pop._html !== html) { pop.innerHTML = html; pop._html = html; }
-  pop.hidden = false;
-  placePopover(pop, btn, false);
+/* «Настройки» — окно, как «Что не работает?» (1.31.1): переключатели плитками по две в ряд. Обновляется вместе
+   с главной (renderHero → drawQuick), пока окно открыто. */
+function openQuick() {
+  openModal(`<div id="quickBox" class="stack"></div>`, () => drawQuick(), "modal-wide quick-modal");
+}
+
+function drawQuick() {
+  const box = $("#quickBox");
+  if (!box) return;
+  const html = `<div class="modal-head"><h2>${t("quick_head")}</h2>
+      <button type="button" class="icon-btn plain" data-close aria-label="${esc(t("close"))}">${icon("x")}</button></div>
+    <div class="tg-grid">${toggleRows()}</div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>${t("close")}</button></div>`;
+  if (box._html === html) return;
+  box.innerHTML = html;
+  box._html = html;
+  box.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", closeModal));
 }
 
 /* Путь трафика: компьютер → ускорение (zapret или ByeDPI) → VPN-сервер → интернет. */
 function routeHtml(on, connecting, awgOn, accelRun) {
-  const flow = connecting ? "busy" : on || accelRun ? "on" : "";
+  // «wait», а не «busy»: .busy — это плашка задачи внизу окна (position: fixed, отступы) — линия от неё раздувалась
+  const flow = connecting ? "wait" : on || accelRun ? "on" : "";
   const node = (ic, name, sub, live) => `<div class="rt-node ${live ? "live" : ""}"><span class="rt-ico">${icon(ic)}</span>
     <span class="rt-text"><b>${esc(name)}</b><small>${esc(sub)}</small></span></div>`;
   const line = `<span class="rt-line ${flow}" aria-hidden="true"></span>`;
@@ -808,7 +800,6 @@ function methodDropdown(anchor, id) {
 }
 
 /* Панель «Настройки подключения»: открыта или нет — помнится между запусками окна. */
-let quickOpen = false;
 
 /* Сколько переключателей панели включено — цифра на закрытой кнопке. */
 function quickOnCount() {
@@ -837,16 +828,16 @@ function toggleRows() {
   const multiSub = !st.multi_enabled ? t("off") : (multi.map || []).length ? t("multi_n", { n: multi.map.length }) : t("multi_none");
   const w = S.wl || {};
   const wlSub = !w.on ? t("wl_sub_off") : !w.servers ? t("wl_sub_noservers") : w.manual ? t("wl_sub_manual") : t("wl_sub_auto");
-  return row(t("accel_name"), accelSub, accelCtl, true)
+  // ускорение и защита при обрыве — одной строкой (1.31.1), дальше по две в ряд
+  return row(t("accel_name"), accelSub, accelCtl)
+    + row(t("kill_tile"), S.kill_on ? t("kill_tile_active") : st.kill_switch ? t("kill_tile_on") : (S.net && S.net.kill) ? t("kill_tile_net") : t("off"),
+      sw(!!st.kill_switch, `data-act="tile_kill" aria-label="${esc(t("kill_tile"))}"`))
     + row(t("wl_name"), wlSub, sw(w.on, `data-act="wl_toggle" aria-label="${esc(t("wl_name"))}"`))
     + row(t("i_dns_name"), st.dns_encrypted ? t("dns_on_sub") : t("off"),
       sw(st.dns_encrypted, `data-act="tile_set" data-key="dns_encrypted" aria-label="${esc(t("i_dns_name"))}"`))
     + row(t("i_autopilot_name"), autoSub, sw(autoOn, `data-act="home_autopilot" aria-label="${esc(t("i_autopilot_name"))}"`))
     + row(t("i_multi_name"), multiSub,
-      sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`))
-    // защита при обрыве (kill switch): VPN упал — зарубежное не идёт напрямую и не видит настоящий IP
-    + row(t("kill_tile"), S.kill_on ? t("kill_tile_active") : st.kill_switch ? t("kill_tile_on") : (S.net && S.net.kill) ? t("kill_tile_net") : t("off"),
-      sw(!!st.kill_switch, `data-act="tile_kill" aria-label="${esc(t("kill_tile"))}"`), true);
+      sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`));
 }
 
 /* Маршрут, подключение (прокси или TUN) и движок — три выпадающих списка: на главном и в «Ещё → Подключение». */
@@ -3304,7 +3295,7 @@ function drawNw() {
   box.innerHTML = `<h2>${t("nw_title")}</h2>
     <div class="seg" role="radiogroup" aria-label="${esc(t("nw_title"))}">${["service", "app", "site"].map(k =>
       `<button type="button" role="radio" data-nwtab="${k}" aria-checked="${m.tab === k}">${t(`nw_tab_${k}`)}</button>`).join("")}</div>
-    ${nwPickHtml()}
+    <div class="nw-pick">${nwPickHtml()}</div>
     <p class="hint">${t("nw_hint")}</p>
     <div id="nwRes">${nwResultHtml()}</div>
     <div class="modal-error" id="mErr" hidden></div>
@@ -3576,8 +3567,7 @@ const ACTIONS = {
     });
   },
   nw_open: () => modalNotWorking(),
-  quick_toggle: () => { quickOpen = !quickOpen; renderHero(); },
-  quick_close: () => { quickOpen = false; renderHero(); },
+  quick_toggle: () => openQuick(),
   accel: el => {
     const v = el.getAttribute("aria-checked") !== "true";
     el.setAttribute("aria-checked", String(v));
@@ -3840,8 +3830,6 @@ const ACTIONS = {
 document.addEventListener("click", e => {
   const pop = $("#popover");
   if (!pop.hidden && !e.target.closest("#popover") && !e.target.closest("[data-menu], [data-dd]")) closeMenu();
-  // меню «Настройки» закрывается кликом мимо него (но не по списку ускорения внутри и не по самой кнопке)
-  if (quickOpen && !e.target.closest("#quickPop, #popover, #overlay, [data-act='quick_toggle']")) { quickOpen = false; renderHero(); }
 
   const more = e.target.closest("[data-more]");
   if (more) {
@@ -3985,11 +3973,7 @@ document.addEventListener("change", e => {
 });
 
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") {
-    if (!$("#popover").hidden) closeMenu();
-    else if (quickOpen) { quickOpen = false; renderHero(); }
-    if (!$("#overlay").hidden) closeModal();
-  }
+  if (e.key === "Escape") { closeMenu(); if (!$("#overlay").hidden) closeModal(); }
   if (e.key === "Enter" && e.target.matches(".srv[data-key], [data-pick]")) e.target.click();
 });
 
