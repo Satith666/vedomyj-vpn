@@ -5258,6 +5258,86 @@ def t_net_local():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Автонастройка 1.32: сразу лучший из прошлых, «Экономия» → «Всё через VPN», автоподбор сайтов, обход — в фоне")
+def t_auto_quick():
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    old_check_all = engmod.services.check_all
+    try:
+        e = make_engine(tmp)
+        e._monitor_tick = lambda tick: None
+        e.startup()
+        q = "?security=reality&pbk=K&sni=a.com&type=tcp"
+        e.add_servers(f"vless://71111111-1111-4111-8111-111111111111@qa1.example:443{q}#Q1\n"
+                      f"vless://72222222-2222-4222-8222-222222222222@qa2.example:443{q}#Q2")
+        wait_idle(e)
+        engmod.services.check_all = lambda paths, svcs=None, on_result=None, stop_event=None: {}
+        e.update_geo = lambda *a, **k: None
+        e._auto_setup_dpi = lambda: ""
+        e.auto_setup()
+        wait_idle(e)
+        best = e.best()
+        e.disconnect()
+        wait_idle(e)
+        # вторая автонастройка: сервер из прошлой проверки включается ещё до проверки всех
+        order = []
+        real_test_all = e.test_all
+
+        def slow_test_all(lst, early=False):
+            order.append(("test", e.connected or e.conn_busy()))
+            return real_test_all(lst, early=early)
+
+        e.test_all = slow_test_all
+        e.settings["mode"] = "smart"
+        e.settings["auto_routes"] = False
+        calls = {"n": 0}
+
+        def fake_services():
+            calls["n"] += 1
+            if e.settings.get("mode") == "smart":
+                return {"Telegram": {"current": {"state": services.BLOCKED}}}
+            return {"Telegram": {"current": {"state": services.OK}}}
+
+        e.check_services = fake_services
+        e.autofix = lambda results: []
+        e.auto_setup()
+        wait_idle(e)
+        text = "\n".join(e.logs)
+        check(f"сразу включаю «{best.name}» — лучший по прошлой проверке" in text, "быстрый старт: лучший из прошлых")
+        check(order and order[0][1], "к началу проверки серверов VPN уже включается")
+        check(e.settings["mode"] == "vpn" and e.settings["ru_direct"] and "в «Экономии» не открываются Telegram" in text,
+              f"«Экономия» не работает — автонастройка ставит «Всё через VPN»: {e.settings['mode']}")
+        check(e.settings["auto_routes"] and "включён автоподбор для сайтов" in text, "автоподбор для сайтов включён")
+        check("все сервисы работают" in text.split("Автонастройка готова")[-1], "после смены режима сервисы проверены заново")
+        # человек сам выбрал «Экономию» и сервер во время автонастройки — режим не трогаем
+        e.settings["mode"] = "smart"
+        e.test_all = lambda lst, early=False: (e.note_user_conn(), real_test_all(lst, early=early))[1]
+        e.auto_setup()
+        wait_idle(e)
+        check(e.settings["mode"] == "smart", "выбор человека во время автонастройки не перебит")
+        # обход замедлений — в фоне: автонастройка его не ждёт
+        e.dpi_supported = True
+        e.settings.update(zapret_enabled=True, zapret_strategy="", dpi_bg_pick=True)
+        picked = []
+        e._auto_setup_dpi = lambda: (time.sleep(0.5), picked.append(1), "zapret — X")[2]
+        e.test_all = real_test_all
+        t0 = time.monotonic()
+        e.auto_setup()
+        dt = time.monotonic() - t0
+        check(not picked and dt < 5, f"автонастройка не ждёт подбора: {dt:.1f} с")
+        for _ in range(100):
+            if picked:
+                break
+            time.sleep(0.05)
+        wait_idle(e)
+        check(picked and "Обход замедлений подобран в фоне: zapret — X." in "\n".join(e.logs), "подбор прошёл отдельной задачей")
+    finally:
+        engmod.services.check_all = old_check_all
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Автонастройка: сразу включает рабочий сервер; что человек выбрал сам — остаётся; «Остановить» — быстро")
 def t_auto_early():
     import threading as th

@@ -3129,7 +3129,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     # «Автоматика»: выключатели, которые не требуют переподключения
     AUTO_FLAGS = ("auto_routes", "auto_stall", "auto_ask_direct", "cert_watch", "failover", "sub_alerts", "hotkey_enabled", "kill_switch",
                   "net_profiles", "app_update", "smart_notices", "fp_auto", "data_watch", "net_memory",
-                  "awg_auto_engine")
+                  "awg_auto_engine", "dpi_bg_pick")
 
     def _routing_migrate(self) -> None:
         """Раньше по умолчанию был «Умный» режим: через VPN только заблокированное. Из-за него сайт открывался,
@@ -3227,8 +3227,34 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     # ---------- автонастройка и автопилот ----------
 
+    QUICK_START_HOURS = 24  # «быстрый старт» берёт сервер, который работал не раньше этого
+
+    def _quick_start(self) -> None:
+        """1.32: автонастройка сначала сразу включает лучший сервер из прошлых проверок (если VPN выключен или
+        «жёлтый») — ещё до обновления подписок и проверки всех. Потом всё проверяется, и если найдётся лучше —
+        программа переключится. Человек сам что-то включил — ничего не трогаем."""
+        if not self.paths.xray_exists() or self.awg_active or self.method() not in ("auto", "server"):
+            return
+        if self.connected and not self.live.get("weak"):
+            return
+        now = time.time()
+        fresh = [x for x in self.ranked_pool() if now - float((x.result or {}).get("tested_at") or 0) < self.QUICK_START_HOURS * 3600]
+        if not fresh or (self.connected and self.current and self.current.key == fresh[0].key):
+            return
+        best = fresh[0]
+        n0 = self._user_conn_n
+
+        def go():
+            if self._user_conn_n > n0:
+                return
+            self.log(f"Автонастройка: сразу включаю «{best.name}» — лучший по прошлой проверке; остальные проверю после.")
+            self.connect(best)
+
+        self.run_task(f"Подключаю {best.name}", go, lane="conn")
+
     def auto_setup(self) -> None:
         steps = []
+        self._quick_start()
         if not self.paths.xray_exists():
             self.update_xray()
         age = self.paths.geo_age_days()
@@ -3307,14 +3333,64 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if changes:
             results = self.check_services()
             steps.append("поправлены маршруты: " + ", ".join(changes))
-        bad = [n for n, x in results.items() if x.get("current", {}).get("state") in (services.BLOCKED, services.REGION)]
+        bad = self._bad_services(results)
+        if bad and self.settings.get("mode") == "smart" and not user_chose:
+            # «Экономия» пускает через VPN только то, что в списках блокировок: Telegram и часть сайтов режут
+            # по адресам — в ней они не работают. Автонастройка ставит надёжный режим и проверяет ещё раз.
+            names = ", ".join(bad)
+            self.log(f"Автонастройка: в «Экономии» не открываются {names} — ставлю «Всё через VPN, российское напрямую».")
+            self.settings["mode"] = "vpn"
+            self.settings["ru_direct"] = True
+            self.save()
+            self.reconnect(urgent=True)
+            results = self.check_services()
+            bad = self._bad_services(results)
+            steps.append("маршрутизация: всё через VPN, российское напрямую")
+        if not self.settings.get("auto_routes", True):
+            self.settings["auto_routes"] = True  # новые сайты сами пробуются через VPN или другой сервер
+            self.save()
+            steps.append("включён автоподбор для сайтов")
         steps.append("все сервисы работают" if not bad else "не открываются: " + ", ".join(bad))
-        dpi_step = self._auto_setup_dpi()
-        if dpi_step:
-            steps.append(dpi_step)
+        if self.settings.get("dpi_bg_pick", True):
+            self._dpi_pick_later()  # стратегии zapret и ByeDPI — в фоне, автонастройка их не ждёт
+        else:
+            dpi_step = self._auto_setup_dpi()
+            if dpi_step:
+                steps.append(dpi_step)
         text = "Автонастройка готова — " + "; ".join(steps) + "."
         self.log(text)
         self.notify("summary", text=text)
+
+    @staticmethod
+    def _bad_services(results: dict) -> list[str]:
+        return [n for n, x in results.items() if x.get("current", {}).get("state") in (services.BLOCKED, services.REGION)]
+
+    def _dpi_pick_later(self) -> None:
+        """Подбор обхода замедлений — отдельной фоновой задачей сразу после автонастройки (когда очередь
+        освободится). Нужен только если стратегий ещё нет или обход не запущен."""
+        if not self.dpi_supported:
+            return
+        s = self.settings
+        need = (s.get("zapret_enabled") and not s.get("zapret_strategy")) or \
+            (s.get("byedpi_role") != "off" and not s.get("byedpi_strategy")) or \
+            (not self.dpi_mode and (s.get("zapret_strategy") or s.get("byedpi_strategy")))
+        if not need:
+            return
+
+        def waiter():
+            for _ in range(600):  # до 10 минут ждём, пока освободится очередь фоновых задач
+                if self._closing:
+                    return
+                if not self.bg_busy() and self.run_task("Подбираю обход замедлений (в фоне)", self._dpi_pick_bg):
+                    return
+                time.sleep(1)
+
+        threading.Thread(target=waiter, daemon=True).start()
+
+    def _dpi_pick_bg(self) -> None:
+        done = self._auto_setup_dpi()
+        if done:
+            self.log(f"Обход замедлений подобран в фоне: {done}.")
 
     # ---------- обход замедлений: zapret и ByeDPI ----------
 

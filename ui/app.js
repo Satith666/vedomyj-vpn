@@ -824,6 +824,7 @@ function quickOnCount() {
   const st = S.settings || {};
   const d = S.dpi || {};
   return [!!d.supported && (dpiOn("zapret") || dpiOn("byedpi")), !!(S.wl || {}).on, !!st.dns_encrypted, !!st.kill_switch,
+    st.auto_routes !== false,
     (S.method || "auto") === "auto", !!st.multi_enabled].filter(Boolean).length;
 }
 
@@ -855,7 +856,10 @@ function toggleRows() {
       sw(st.dns_encrypted, `data-act="tile_set" data-key="dns_encrypted" aria-label="${esc(t("i_dns_name"))}"`))
     + row(t("i_autopilot_name"), autoSub, sw(autoOn, `data-act="home_autopilot" aria-label="${esc(t("i_autopilot_name"))}"`))
     + row(t("i_multi_name"), multiSub,
-      sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`));
+      sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`))
+    // автоподбор для сайтов: новый сайт не грузится — сам пробует через VPN, напрямую или через другой сервер
+    + row(t("i_auto_routes_name"), st.auto_routes !== false ? t("auto_routes_sub_on") : t("off"),
+      sw(st.auto_routes !== false, `data-act="tile_auto_routes" aria-label="${esc(t("i_auto_routes_name"))}"`), true);
 }
 
 /* Маршрут, подключение (прокси или TUN) и движок — три выпадающих списка: на главном и в «Ещё → Подключение». */
@@ -1289,6 +1293,7 @@ const FEATURES = [
     { id: "ru_direct", get: () => !!S.ru_direct, set: saveSetting("ru_direct") },
     { id: "whitelist", get: () => S.settings.whitelist_auto !== false, set: saveSetting("whitelist_auto") },
     { id: "nodpi", nav: "zapret" },
+    { id: "dpi_bg", get: () => S.settings.dpi_bg_pick !== false, set: autoFlag("dpi_bg_pick") },
     { id: "mask", get: () => S.settings.mask_auto !== false, set: saveSetting("mask_auto") },
     { id: "quic", get: () => S.settings.block_quic !== false, set: saveSetting("block_quic") },
   ] },
@@ -3588,6 +3593,12 @@ const ACTIONS = {
   },
   nw_open: () => modalNotWorking(),
   quick_toggle: () => openQuick(),
+  tile_auto_routes: () => {
+    const v = S.settings.auto_routes === false;
+    S.settings.auto_routes = v;
+    renderHero();
+    autoFlag("auto_routes")(v);
+  },
   unload: async () => {
     if (!await confirmModal(t("unload_btn"), t("unload_text"), t("unload_go"))) return;
     act("unload").then(r => r.ok && scheduleRefresh(300));
