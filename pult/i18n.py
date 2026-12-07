@@ -1751,6 +1751,23 @@ RULES: list[tuple[str, str]] = [
     (r"^Белые списки: обычный выбор серверов\.", "Whitelists: regular server choice."),
     (r" Пока не сменится сеть, сама галочка не включится\.", " Until the network changes, the box won't turn on by itself."),
     # 1.32: WARP для ускорения и ускорение без VPN
+    # 1.32.1: «Не работает» → сайт: сам ищет рабочий сервер
+    (r"^Сервер «(.+?)» открывает то, что не открывал прежний, — переключился на него \(прежний на 6 часов ниже в списке\)\. Обнови страницу сайта\.$",
+     r"Server “\1” opens what the previous one didn't — switched to it (the previous one is lower in the list for 6 hours). Reload the site page."),
+    (r"^Проверяю без Zapret$", "Checking without Zapret"),
+    (r"^Мешал Zapret: без него сайт открывается\. Zapret выключен на 6 часов, YouTube и Discord ускоряет другой способ \(если он есть\)\. Обнови страницу сайта\.$",
+     "Zapret was in the way: the site opens without it. Zapret is off for 6 hours, YouTube and Discord are sped up by another method (if there is one). Reload the site page."),
+    (r"^Починка: без Zapret (.+) открывается — Zapret мешает, ускорение переключаю на другой способ\.$",
+     r"Repair: \1 opens without Zapret — Zapret is in the way, switching the boost to another method."),
+    (r"^Починка сайта (.+?): «(.+?)» не открывает (\d+) адр\., «(.+?)» открывает все — переключился на него\.$",
+     r"Site repair \1: “\2” doesn't open \3 addresses, “\4” opens them all — switched to it."),
+    (r"; есть своё правило", "; has your own rule"),
+    (r"^есть своё правило$", "has your own rule"),
+    (r"^Починка сайта (.+?): переключиться не вышло \((.+)\)\.$", r"Site repair \1: couldn't switch (\2)."),
+    (r"^(.+?) открывается (.+?), но у него своё правило в «Маршрутах» — я его не меняю\. Поставь там «Авто» или нужный путь\.$",
+     r"\1 opens \2, but it has your own rule in “Routes” — I'm not changing it. Set “Auto” or the path you need there."),
+    (r"^Не открывается ни одним путём: проверил текущий сервер, другие серверы \((\d+)\) и напрямую\. Скорее всего, сломан сам сайт или его закрыли для всех VPN — попробуй позже\.$",
+     r"Doesn't open by any path: checked the current server, other servers (\1) and directly. Most likely the site itself is broken or closed to all VPNs — try later."),
     (r"^Zapret: сеть сменилась — перезапущен на новом адаптере\.$", "Zapret: the network changed — restarted on the new adapter."),
     (r"^Zapret: новый VPN-сервер добавлен в исключения — zapret его не трогает\.$",
      "Zapret: the new VPN server was added to exclusions — zapret doesn't touch it."),
@@ -1777,6 +1794,12 @@ RULES: list[tuple[str, str]] = [
     (r"^Ускорение без VPN$", "Boost without VPN"),
     (r"^WARP для ускорения: (.+)\.$", r"WARP for the boost: \1."),
     (r"^Включаю WARP для YouTube и Discord$", "Turning on WARP for YouTube and Discord"),
+    # 1.32.1: строки «Что проверено» (адрес: что с ним → что сделано)
+    (r"открывается через «(.+?)» — переключился на него", r"opens via “\1” — switched to it"),
+    (r"теперь через VPN", "now via VPN"),
+    (r"теперь напрямую", "now directly"),
+    (r"теперь через «(.+?)»", r"now via “\1”"),
+    (r" → открывается ", " → opens "),
 ]
 
 # Длинные фразы заменяем раньше коротких: иначе «Автонастройка» испортит предложение, где это слово — часть.

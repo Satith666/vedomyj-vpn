@@ -1018,7 +1018,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             v = base(r)
             if v is None:
                 return None
-            return v + float((r or {}).get("hour_penalty", 0)) + (ladder.CUT_PENALTY if (r or {}).get("cut") else 0.0)
+            bad_sites = float((r or {}).get("site_fail_until") or 0) > time.time()  # «Не работает» нашёл сервер лучше
+            return v + float((r or {}).get("hour_penalty", 0)) + (ladder.CUT_PENALTY if (r or {}).get("cut") else 0.0) \
+                + (ladder.CUT_PENALTY if bad_sites else 0.0)
         return key
 
     def backup_server(self) -> Server | None:
@@ -2457,6 +2459,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         direct_fixes = 0
         other_ports: list | None = None
         proc = None
+        okk = lambda st: st["state"] in (services.STALL_OK, services.STALL_SMALL)  # noqa: E731
+        opened: dict[str, list[str]] = {}   # 1.32.1: ключ сервера → какие из сломанных адресов он открыл
+        fail_cur: list[str] = []            # адреса, которые не открываются через текущий сервер
+        pending: list[tuple[dict, str, bool, str]] = []  # (item, entry, своё правило, что сломано)
+        switched = None
         try:
             for h, route in related:
                 self.check_stop()
@@ -2471,63 +2478,116 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     continue
                 direct = route == "direct" or (not route and not routing.user_rule(h, self.settings)
                                                and self._route_of(h) == "direct")
-                if direct:
-                    st = services.stall_test(h, self._direct_http())
-                else:
-                    st = services.stall_test(h, self.ports["health"])
+                st = services.stall_test(h, self._direct_http() if direct else self.ports["health"])
                 item.update(state=st["state"], detail=st["detail"])
-                if st["state"] in (services.STALL_OK, services.STALL_SMALL):
+                if okk(st):
                     continue
                 entry = self._auto_entry(h)
-                if self._auto_covered(h):
-                    item["detail"] = (item["detail"] + "; " if item["detail"] else "") + "есть своё правило — не меняю"
-                    continue  # своё правило главнее — только показываем
+                covered = self._auto_covered(h)
+                if covered:
+                    item["detail"] = (item["detail"] + "; " if item["detail"] else "") + "есть своё правило"
                 if direct:
                     sv = services.stall_test(h, self.ports["health"])
-                    if sv["state"] in (services.STALL_OK, services.STALL_SMALL):
-                        self._auto_add(entry, {"via": "proxy", "why": f"чинил «{site}»: напрямую {st['detail'] or 'не открывается'}"})
-                        item["fix"] = "proxy"
-                        fixes += 1
+                    if okk(sv):
+                        if covered:
+                            item["works"] = "proxy"
+                        else:
+                            self._auto_add(entry, {"via": "proxy", "why": f"чинил «{site}»: напрямую {st['detail'] or 'не открывается'}"})
+                            item["fix"] = "proxy"
+                            fixes += 1
                         continue
-                # через этот сервер не работает — пробуем другие серверы
+                else:
+                    fail_cur.append(h)
+                # через этот сервер не работает — пробуем другие серверы (все, что поднялись, — чтобы найти лучший)
                 if other_ports is None:
                     other_ports, proc = self._repair_servers()
                 for srv, p in other_ports or []:
                     self.check_stop()
-                    so = services.stall_test(h, p)
-                    if so["state"] in (services.STALL_OK, services.STALL_SMALL):
-                        self._auto_add(entry, {"via": "server", "server": srv.key, "server_name": srv.name,
-                                               "why": f"чинил «{site}»: через «{self.current.name if self.current else '?'}» "
-                                                      f"{st['detail'] or 'не открывается'}"})
-                        item.update(fix="server", server=srv.name)
-                        fixes += 1
-                        break
-                else:
-                    if not direct:
-                        # ни через один сервер не качается. Человек сам попросил починить — пробуем и без VPN
-                        sd = services.stall_test(h, self._direct_http())
-                        if sd["state"] in (services.STALL_OK, services.STALL_SMALL):
-                            self._add_to_list("direct_list", [entry])
-                            item["fix"] = "direct"
-                            fixes += 1
-                            direct_fixes += 1
-                            continue
-                    bad_others.append(h)
+                    if okk(services.stall_test(h, p)):
+                        opened.setdefault(srv.key, []).append(h)
+                pending.append((item, entry, covered, st["detail"] or "не открывается"))
         finally:
             if proc:
                 proc.stop()
+        # 1.32.1: текущий сервер не открывает несколько адресов (или сам сайт), а другой открывает их все —
+        # переключаемся на него целиком, а текущий уходит вниз списка на 6 часов. Так программа сама находит
+        # рабочий сервер, даже если у сайта есть своё правило.
+        by_key = {x.key: x for x in self.servers}
+        best_key = max(opened, key=lambda k: len(opened[k]), default="")
+        main_bad = any(h == host or h == site or h == "www." + site for h in fail_cur)
+        if best_key and fail_cur and len(opened[best_key]) == len(fail_cur) and (len(fail_cur) >= 2 or main_bad) \
+                and best_key in by_key:
+            old = self.current
+            if old and isinstance(old.result, dict):
+                old.result["site_fail_until"] = time.time() + 6 * 3600
+            try:
+                self.connect(by_key[best_key])
+                switched = by_key[best_key]
+                for item, *_ in pending:
+                    if item["host"] in opened[best_key]:
+                        item.update(fix="switch", server=switched.name)
+                        fixes += 1
+                self.log(f"Починка сайта {site}: «{old.name if old else '?'}» не открывает {len(fail_cur)} адр., "
+                         f"«{switched.name}» открывает все — переключился на него.")
+            except Cancelled:
+                raise
+            except Exception as exc:
+                self.log(f"Починка сайта {site}: переключиться не вышло ({exc}).")
+        if not switched:
+            for item, entry, covered, why in pending:
+                h = item["host"]
+                srv_key = next((k for k, hs in opened.items() if h in hs and k in by_key), "")
+                if srv_key:
+                    if covered:
+                        item["works"] = "server"
+                        item["server"] = by_key[srv_key].name
+                        continue
+                    srv = by_key[srv_key]
+                    self._auto_add(entry, {"via": "server", "server": srv.key, "server_name": srv.name,
+                                           "why": f"чинил «{site}»: через «{self.current.name if self.current else '?'}» {why}"})
+                    item.update(fix="server", server=srv.name)
+                    fixes += 1
+                    continue
+                if item["route"] != "direct":
+                    # ни через один сервер не качается. Человек сам попросил починить — пробуем и без VPN
+                    sd = services.stall_test(h, self._direct_http())
+                    if okk(sd):
+                        if covered:
+                            item["works"] = "direct"
+                            continue
+                        self._add_to_list("direct_list", [entry])
+                        item["fix"] = "direct"
+                        fixes += 1
+                        direct_fixes += 1
+                        continue
+                bad_others.append(h)
+        zapret_note = ""
+        if not fixes and bad_others and self.dpi_mode == "zapret":
+            zapret_note = self._repair_try_without_zapret(bad_others[0])
         if direct_fixes:
             self.save()
             self.notify("settings")
             self.reconnect()
         broken = [x for x in out if x["state"] in (services.STALL_STALL, services.STALL_FAIL)]
         blocked = [x for x in out if x["state"] == "blocked"]
-        if fixes:
+        hint = [x for x in out if x.get("works")]
+        tried = len(other_ports or [])
+        if switched:
+            verdict = (f"Сервер «{switched.name}» открывает то, что не открывал прежний, — переключился на него "
+                       "(прежний на 6 часов ниже в списке). Обнови страницу сайта.")
+        elif zapret_note:
+            verdict = zapret_note
+        elif fixes:
             verdict = (f"Починил {fixes} из {len(broken)}: эти адреса теперь идут туда, где работают. Обнови страницу сайта."
                        + (" Те, что работают только без VPN, — в «Всегда напрямую»." if direct_fixes else ""))
+        elif hint:
+            x = hint[0]
+            where = {"proxy": "через VPN", "direct": "напрямую"}.get(x["works"]) or f"через сервер «{x.get('server', '?')}»"
+            verdict = (f"{x['host']} открывается {where}, но у него своё правило в «Маршрутах» — я его не меняю. "
+                       "Поставь там «Авто» или нужный путь.")
         elif broken:
-            verdict = ("Нашёл неработающие адреса, но рабочего пути для них нет ни напрямую, ни через другие серверы. "
-                       "Возможно, сломан сам сайт.")
+            verdict = (f"Не открывается ни одним путём: проверил текущий сервер, другие серверы ({tried}) и напрямую. "
+                       "Скорее всего, сломан сам сайт или его закрыли для всех VPN — попробуй позже.")
         elif blocked:
             verdict = ("Все адреса качаются. Часть закрыта твоим правилом «Блокировать» — если сайт без них не работает, "
                        "убери правило в «Маршрутах».")
@@ -2547,8 +2607,34 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         c = self.connections.get(host)
         return c["route"] if c else ""
 
+    def _repair_try_without_zapret(self, h: str) -> str:
+        """Ничего не открывает ни одним путём, а работает zapret: на минуту без него — вдруг мешает он.
+        Мешает — zapret на 6 часов в сторону, ускорение — следующим способом (ByeDPI или WARP)."""
+        strat = self._zapret_by_name(self.settings.get("zapret_strategy", ""))
+        if not strat:
+            return ""
+        self.progress("Проверяю без Zapret")
+        self.zapret.stop()
+        try:
+            st = services.stall_test(h, self.ports["health"])
+        except Exception:
+            st = {"state": services.STALL_FAIL}
+        if st["state"] in (services.STALL_OK, services.STALL_SMALL):
+            self._dpi_pause["zapret"] = time.time() + 6 * 3600
+            self.log(f"Починка: без Zapret {h} открывается — Zapret мешает, ускорение переключаю на другой способ.")
+            self._set_dpi_mode("")
+            if self.dpi_fallback():
+                self.start_dpi(verify=True, skip=("zapret",))
+            return ("Мешал Zapret: без него сайт открывается. Zapret выключен на 6 часов, YouTube и Discord ускоряет "
+                    "другой способ (если он есть). Обнови страницу сайта.")
+        try:
+            self._start_zapret(strat["name"])  # не он — возвращаем как было
+        except (dpi.DpiError, RuntimeError, OSError):
+            pass
+        return ""
+
     def _repair_servers(self):
-        """До трёх других серверов (сначала других стран) во временном ядре → ([(сервер, порт)], процесс)."""
+        """До пяти других серверов (сначала других стран) во временном ядре → ([(сервер, порт)], процесс)."""
         if not self.current or not self.proc.alive():
             return [], None
         exe = self.proc.exe
@@ -2556,7 +2642,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         cands = [x for x in tester.ranked(self.servers, key=self._rank_key())
                  if x.key != self.current.key and x.supported and self.paths.exe_for(x) == exe and x.engine == "xray"]
         cands.sort(key=lambda x: countries.detect(x.name)[0] == cur_cc)
-        cands = cands[:3]
+        cands = cands[:5]
         if not cands:
             return [], None
         ports = netutil.find_free_ports(len(cands), avoid=tester.RESERVED_PORTS)

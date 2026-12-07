@@ -1961,7 +1961,7 @@ def t_repair_site():
                 return {"state": services.STALL_STALL, "bytes": 16000, "detail": "соединение замирает после 15 КБ", "ms": 4000}
             if host == "video.region2.example" and how == "vpn":
                 return {"state": services.STALL_FAIL, "bytes": 0, "detail": "сайт не отвечает", "ms": None}
-            if host == "dead.example":
+            if host == "dead.example" or (host.endswith("cov.example") and how == "vpn"):
                 return {"state": services.STALL_FAIL, "bytes": 0, "detail": "сайт не отвечает", "ms": None}
             return {"state": services.STALL_OK, "bytes": 70000, "detail": "68 КБ за 300 мс", "ms": 300}
         services.stall_test = fake_stall
@@ -1990,6 +1990,23 @@ def t_repair_site():
         r2 = e.repair_site("fresh.example")
         check(not r2["seen"] and r2["hosts"][0]["host"] == "fresh.example" and "Открой его" in r2["verdict"],
               f"сайт не открывали: {r2['verdict']}")
+        # 1.32.1: у сайта своё правило, а текущий сервер не открывает ни его, ни его адреса — другой сервер открывает:
+        # программа сама переключается на него (прежний — ниже в списке), а не пишет «рабочего пути нет»
+        e.settings["proxy_list"] = "cov.example"
+        now = time.time()
+        for dt, h in ((-20, "www.cov.example"), (-19, "api.cov.example")):
+            e._host_log.append((now + dt, h, "proxy"))
+            e.connections[h] = {"host": h, "count": 1, "route": "proxy", "last": "", "port": 443}
+        old_srv = e.current
+        r3 = e.repair_site("https://www.cov.example/")
+        h3 = {x["host"]: x for x in r3["hosts"]}
+        check(e.connected and e.current.key != old_srv.key and h3["www.cov.example"]["fix"] == "switch",
+              f"своё правило не мешает: переключился на рабочий сервер: {r3['verdict']}")
+        check(old_srv.result.get("site_fail_until", 0) > time.time() and e._rank_key()(old_srv.result) >= 3000,
+              "прежний сервер — ниже в списке на 6 часов")
+        check("переключился" in r3["verdict"] and "рабочего пути" not in r3["verdict"], f"итог: {r3['verdict']}")
+        nw = engmod.notworking.NotWorkingMixin._repair_step(h3["www.cov.example"])
+        check("переключился" in nw, f"строка «Что проверено»: {nw}")
         try:
             e.disconnect()
             e.repair_site("site.example")

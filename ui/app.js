@@ -2091,6 +2091,7 @@ function repairHtml() {
     if (x.fix === "proxy") return `<span class="state ok">${t("repair_fix_vpn")}</span>`;
     if (x.fix === "direct") return `<span class="state ok">${t("repair_fix_direct")}</span>`;
     if (x.fix === "server") return `<span class="state ok">${esc(t("repair_fix_server", { name: x.server || "?" }))}</span>`;
+    if (x.fix === "switch") return `<span class="state ok">${esc(t("repair_fix_switch", { name: x.server || "?" }))}</span>`;
     const cls = { ok: "ok", small: "ok", stall: "slow", fail: "blocked", blocked: "blocked", skip: "skip" }[x.state] || "skip";
     return `<span class="state ${cls}">${esc(t("repair_s_" + (x.state || "skip")))}</span>`;
   };

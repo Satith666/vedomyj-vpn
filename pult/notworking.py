@@ -234,6 +234,18 @@ class NotWorkingMixin:
 
     # ---------- сайт ----------
 
+    @staticmethod
+    def _repair_step(x: dict) -> str:
+        """Строка «Что проверено»: адрес, что с ним и что сделано (или где он работает)."""
+        line = f"{x['host']}: {x.get('detail') or x.get('state')}"
+        srv = x.get("server", "?")
+        done = {"proxy": "теперь через VPN", "direct": "теперь напрямую", "server": f"теперь через «{srv}»",
+                "switch": f"открывается через «{srv}» — переключился на него"}.get(x.get("fix", ""))
+        if done:
+            return f"{line} → {done}"
+        works = {"proxy": "через VPN", "direct": "напрямую", "server": f"через «{srv}»"}.get(x.get("works", ""))
+        return f"{line} → открывается {works}" if works else line
+
     def _nw_site(self, raw: str) -> dict:
         r = self.check_site(raw)
         steps: list[str] = []
@@ -246,5 +258,5 @@ class NotWorkingMixin:
                 verdict += " " + rep["verdict"]
             elif not rep.get("seen"):
                 verdict += (" Чтобы проверить картинки и видео, открой сайт в браузере и нажми «Проверить» ещё раз.")
-            steps = [f"{x['host']}: {x.get('detail') or x.get('state')}" for x in rep.get("hosts") or []][:12]
+            steps = [self._repair_step(x) for x in rep.get("hosts") or []][:12]
         return {"name": r["site"], "verdict": verdict, "steps": steps, "route": r.get("route", "")}
