@@ -136,7 +136,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.admin = elevated.AdminHelper(app_dir, self.paths.data_dir, {
             "winws": self.dpi_paths.winws1, "winws2": self.dpi_paths.winws2, "singbox": self.tun_paths.singbox, "tun2proxy": self.tun_paths.tun2proxy,
             "xray": self.paths.xray, "xray_legacy": self.paths.legacy_xray})
-        self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin)
+        self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin, iface=tun.physical_ifindex)
         self.byedpi = dpi.ByeDpiRunner(self.dpi_paths)
         self.dpi_mode = ""  # кто сейчас ведёт YouTube и Discord: "zapret", "byedpi", "warp" или "" (как всё остальное)
         self.dpi_errors: dict[str, str] = {}
@@ -3609,6 +3609,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.dpi_errors.pop("zapret", None)
         return True
 
+    def _zapret_iface_check(self) -> None:
+        """Сменилась сеть (Wi-Fi ↔ кабель): zapret привязан к номеру адаптера — перезапустить на новом."""
+        idx = tun.physical_ifindex()
+        if idx and self.dpi_mode == "zapret" and self.zapret.running_iface and idx != self.zapret.running_iface:
+            try:
+                self._start_zapret(self.settings.get("zapret_strategy", ""))
+                self.log("Zapret: сеть сменилась — перезапущен на новом адаптере.")
+            except (dpi.DpiError, RuntimeError, OSError) as exc:
+                self.log(f"Zapret: {exc}")
+
     def _start_byedpi(self, args: str) -> bool:
         if not args:
             return False
@@ -5368,6 +5378,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self._net_cache = None  # другая сеть — у неё может быть другой провайдер
             self._way_saved = ""
             net_moved = True
+            if self.dpi_mode == "zapret" and self.zapret.running_iface:
+                threading.Thread(target=self._zapret_iface_check, daemon=True).start()
         else:
             net_moved = False
         self._net_sig = sig

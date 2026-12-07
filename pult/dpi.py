@@ -558,11 +558,21 @@ class ZapretRunner:
 
     NAME = "zapret"
 
-    def __init__(self, paths: DpiPaths, helper):
+    def __init__(self, paths: DpiPaths, helper, iface=None):
         self.paths = paths
         self.helper = helper  # elevated.AdminHelper
+        self.iface = iface  # () -> номер настоящего адаптера (0 — неизвестен); см. with_iface
         self.running_name = ""
+        self.running_iface = 0
         self._lock = threading.Lock()
+
+    @staticmethod
+    def with_iface(args: list[str], index: int) -> list[str]:
+        """1.32.1: zapret — только на настоящем адаптере. Иначе winws «чинит» и пакеты на адаптере VPN (TUN):
+        соединения внутри туннеля ломаются (Google — «неподдерживаемый протокол»). Свой фильтр сборки не трогаем."""
+        if index <= 0 or any(a.startswith(("--wf-iface", "--wf-raw")) for a in args):
+            return list(args)
+        return [f"--wf-iface={int(index)}"] + list(args)  # общая настройка — до первого профиля (--new)
 
     def start(self, strategy: dict) -> None:
         from .elevated import AdminError
@@ -570,13 +580,21 @@ class ZapretRunner:
             if not self.paths.zapret_installed():
                 raise DpiError("zapret ещё не скачан")
             ensure_list_files(strategy["args"])
+            index = 0
+            if self.iface:
+                try:
+                    index = int(self.iface() or 0)
+                except (OSError, ValueError, TypeError):
+                    index = 0
+            args = self.with_iface(strategy["args"], index)
             try:
-                r = self.helper.start(self.NAME, self.paths.winws_kind, strategy["args"], os.path.dirname(self.paths.winws))
+                r = self.helper.start(self.NAME, self.paths.winws_kind, args, os.path.dirname(self.paths.winws))
             except AdminError as exc:
                 raise DpiAdminError(str(exc)) from exc
             if not r.get("ok"):
                 raise DpiError(f"zapret не запустился: {r.get('error') or 'неизвестная ошибка'}")
             self.running_name = strategy["name"]
+            self.running_iface = index
 
     def alive(self) -> bool:
         return bool(self.running_name) and bool(self.helper.status(self.NAME).get("running"))

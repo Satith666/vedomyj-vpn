@@ -2680,6 +2680,54 @@ def t_zapret2():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Zapret не трогает адаптер VPN (TUN): только настоящий адаптер; режим для игр не берёт сервер без данных")
+def t_zapret_iface():
+    W = engmod.dpi.ZapretRunner.with_iface
+    args = ["--wf-tcp=80,443", "--wf-udp=443", "--filter-tcp=443", "--hostlist=list-google.txt", "--new", "--x"]
+    got = W(args, 12)
+    check(got[0] == "--wf-iface=12" and got[1:] == args, f"номер адаптера — первым, до профилей: {got[:2]}")
+    check(W(args, 0) == args, "адаптер неизвестен — как было (лучше, чем угадывать)")
+    check(W(["--wf-raw=@x.txt"] + args, 7) == ["--wf-raw=@x.txt"] + args, "свой фильтр сборки не трогаем")
+    check(W(["--wf-iface=3"] + args, 7)[0] == "--wf-iface=3", "уже указан — не дублируем")
+
+    class Helper:
+        def __init__(self):
+            self.calls = []
+
+        def start(self, name, kind, a, cwd):
+            self.calls.append(list(a))
+            return {"ok": True}
+
+        def status(self, name):
+            return {"running": True}
+
+        def stop(self, name):
+            pass
+
+    class P:
+        winws_kind, winws = "winws", "/x/bin/winws.exe"
+
+        def zapret_installed(self):
+            return True
+    h = Helper()
+    z = engmod.dpi.ZapretRunner(P(), h, iface=lambda: 9)
+    z.start({"name": "general", "args": ["--wf-tcp=443"]})
+    check(h.calls[-1][0] == "--wf-iface=9" and z.running_iface == 9, f"запуск — на адаптере 9: {h.calls[-1]}")
+
+    def broken():
+        raise OSError("нет PowerShell")
+    z = engmod.dpi.ZapretRunner(P(), h, iface=broken)
+    z.start({"name": "general", "args": ["--wf-tcp=443"]})
+    check(h.calls[-1] == ["--wf-tcp=443"] and z.running_iface == 0, "номер не узнать — zapret всё равно запускается")
+    if sys.platform == "win32":
+        v = tun.physical_ifindex()
+        check(isinstance(v, int) and v >= 0, f"номер настоящего адаптера в Windows: {v!r}")
+    # режим для игр: сервер с низким пингом, но без данных — назад
+    fast_dead = {"ok": True, "ping_ms": 5, "jitter_ms": 1, "speed_ok": False}
+    slow_ok = {"ok": True, "ping_ms": 40, "jitter_ms": 3, "speed_ok": True}
+    check(tester.game_score(slow_ok) < tester.game_score(fast_dead), "для игр: рабочий сервер лучше «быстрого» без данных")
+
+
 @case("Ускорение 1.32: главный способ (Zapret / ByeDPI / WARP), «переключаться при неудаче», WARP для YouTube, без VPN")
 def t_accel_warp():
     from pult import links, warp

@@ -1751,6 +1751,7 @@ RULES: list[tuple[str, str]] = [
     (r"^Белые списки: обычный выбор серверов\.", "Whitelists: regular server choice."),
     (r" Пока не сменится сеть, сама галочка не включится\.", " Until the network changes, the box won't turn on by itself."),
     # 1.32: WARP для ускорения и ускорение без VPN
+    (r"^Zapret: сеть сменилась — перезапущен на новом адаптере\.$", "Zapret: the network changed — restarted on the new adapter."),
     (r"^Без VPN: ускорение YouTube и Discord$", "No VPN: YouTube and Discord boost"),
     (r"ядро Xray старое — обнови его на странице «Обновления»", "the Xray core is old — update it on the “Updates” page"),
     (r"^Создаю бесплатный WARP для ускорения$", "Creating free WARP for the boost"),

@@ -56,9 +56,14 @@ def score(r: dict) -> float | None:
 
 
 def game_score(r: dict) -> float | None:
+    """Режим для игр: низкий и ровный пинг. Но сервер, через который данные не прошли (скорость не замерилась),
+    отодвигается назад, как и в обычном выборе: пинг у него есть, а сайты не открываются."""
     if not r or not r.get("ok") or r.get("ping_ms") is None:
         return None
-    return float(r["ping_ms"]) + float(r.get("jitter_ms") or 0)
+    s = float(r["ping_ms"]) + float(r.get("jitter_ms") or 0)
+    if r.get("speed_ok") is False:
+        s += 1000
+    return s
 
 
 INSECURE_PENALTY = 40.0  # мс: сервер без шифрования выбираем, только если он заметно лучше

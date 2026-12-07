@@ -239,6 +239,26 @@ def default_interface() -> str:
     return out.strip().splitlines()[0].strip() if out.strip() else ""
 
 
+def physical_ifindex() -> int:
+    """Номер основного настоящего адаптера (Ethernet, Wi-Fi) — для zapret: без него winws обрабатывает пакеты
+    на всех адаптерах, в том числе на адаптере VPN (TUN), и ломает соединения внутри туннеля (Google — «неподдерживаемый
+    протокол»). 0 — не удалось узнать."""
+    if not IS_WINDOWS:
+        return 0
+    cmd = ("$p = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | "
+           "ForEach-Object { $_.ifIndex }); "
+           "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | "
+           f"Where-Object {{ $_.InterfaceAlias -ne '{ADAPTER}' }} | Sort-Object {{ $_.RouteMetric + $_.InterfaceMetric }}; "
+           "$best = $r | Where-Object { $p -contains $_.InterfaceIndex } | Select-Object -First 1; "
+           "if ($best) { $best.InterfaceIndex } else { 0 }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
+                             text=True, timeout=15, creationflags=0x08000000).stdout
+        return int(out.strip().splitlines()[0]) if out.strip() else 0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
 def ipv6_available() -> bool:
     """Есть ли у компьютера IPv6 — без него адаптер TUN с IPv6-адресом не запустится."""
     import socket
