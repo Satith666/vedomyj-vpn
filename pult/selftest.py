@@ -500,6 +500,9 @@ def make_engine(tmp: str):
     e._net_local = lambda: ""
     e.flush_dns = lambda: False
     e.settings["awg_auto_engine"] = False  # не качать настоящий движок AmneziaWG в проверках (t_awg_engine включает сам)
+    # 1.32: подбор обхода после автонастройки — не отдельной фоновой задачей (на Windows она качает настоящий zapret
+    # и держит очередь занятой дольше, чем ждут проверки); t_auto_quick включает сам
+    e.settings["dpi_bg_pick"] = False
     return e
 
 
