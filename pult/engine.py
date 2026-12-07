@@ -2534,8 +2534,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             except Exception as exc:
                 self.log(f"Починка сайта {site}: переключиться не вышло ({exc}).")
         if not switched:
+            done_entries: dict[str, dict] = {}  # одна запись на сайт: www.x и x чинятся одним правилом
             for item, entry, covered, why in pending:
                 h = item["host"]
+                if entry in done_entries:
+                    item.update(done_entries[entry])
+                    continue
                 srv_key = next((k for k, hs in opened.items() if h in hs and k in by_key), "")
                 if srv_key:
                     if covered:
@@ -2546,6 +2550,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     self._auto_add(entry, {"via": "server", "server": srv.key, "server_name": srv.name,
                                            "why": f"чинил «{site}»: через «{self.current.name if self.current else '?'}» {why}"})
                     item.update(fix="server", server=srv.name)
+                    done_entries[entry] = {"fix": "server", "server": srv.name}
                     fixes += 1
                     continue
                 if item["route"] != "direct":
@@ -2557,6 +2562,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                             continue
                         self._add_to_list("direct_list", [entry])
                         item["fix"] = "direct"
+                        done_entries[entry] = {"fix": "direct"}
                         fixes += 1
                         direct_fixes += 1
                         continue
