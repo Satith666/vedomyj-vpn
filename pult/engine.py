@@ -1281,6 +1281,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             if server.key != warpauto.WARP_KEY:
                 s["last_server_key"] = server.key
             self.save()
+        if self.dpi_mode == "zapret":
+            threading.Thread(target=self._zapret_exclude_update, daemon=True).start()
         mode = routing.MODES.get(s.get("mode"), "")
         geo_note = "" if self.geo_in_use else " (без списков runetfreedom — работает встроенный список)"
         self.log(f"Подключено: {server.name}. Режим: {mode}{geo_note}.")
@@ -3605,9 +3607,57 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.dpi_errors["zapret"] = f"стратегия «{name}» не найдена — нажми «Подобрать лучшую»"
             return False
         dpi.add_custom_domains(self.dpi_paths.zapret_dir, self.dpi_domains())
+        dpi.ensure_list_files(strat["args"])
+        dpi.set_exclude_ips(strat["args"], self._vpn_server_ips())
         self.zapret.start(strat)
         self.dpi_errors.pop("zapret", None)
         return True
+
+    def _vpn_server_ips(self, limit: int = 12) -> set[str]:
+        """Адреса VPN-серверов, к которым программа подключается (текущий, лучшие из пула и свои), — чтобы zapret
+        их не трогал. Имена — через DNS (по 3 с на имя, параллельно)."""
+        servers = []
+        if self.current:
+            servers.append(self.current)
+        try:
+            servers += self.ranked_pool()[:limit]
+        except Exception:
+            pass
+        ips, names = set(), set()
+        for srv in servers:
+            h = (srv.address or "").strip("[]")
+            if not h or srv.stub or is_private_host(h):
+                continue
+            if srv.pinned_ip:
+                ips.add(srv.pinned_ip)
+            try:
+                ipaddress.ip_address(h)
+                ips.add(h)
+            except ValueError:
+                names.add(h)
+
+        def look(h):
+            try:
+                return {i[4][0] for i in socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM)}
+            except (OSError, UnicodeError):
+                return set()
+        if names:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                for got in pool.map(look, sorted(names)):
+                    ips |= {ip for ip in got if not self._bogus_ip(ip)}
+        return {ip for ip in ips if ":" not in ip}
+
+    def _zapret_exclude_update(self) -> None:
+        """Подключились к серверу, которого нет в исключениях zapret, — дописать и перезапустить zapret."""
+        if self.dpi_mode != "zapret" or not self.zapret.running_name:
+            return
+        strat = self._zapret_by_name(self.settings.get("zapret_strategy", ""))
+        if strat and dpi.set_exclude_ips(strat["args"], self._vpn_server_ips()):
+            try:
+                self.zapret.start(strat)
+                self.log("Zapret: новый VPN-сервер добавлен в исключения — zapret его не трогает.")
+            except (dpi.DpiError, RuntimeError, OSError) as exc:
+                self.log(f"Zapret: {exc}")
 
     def _zapret_iface_check(self) -> None:
         """Сменилась сеть (Wi-Fi ↔ кабель): zapret привязан к номеру адаптера — перезапустить на новом."""

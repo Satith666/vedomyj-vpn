@@ -202,6 +202,54 @@ def ensure_list_files(args: list[str]) -> None:
                 pass
 
 
+EXCLUDE_BEGIN = "# VEDOMYJ VPN: vpn servers, zapret must not touch them (written by the app)"  # метки в файле zapret
+EXCLUDE_END = "# VEDOMYJ VPN: end"
+
+
+def exclude_file(args: list[str]) -> str:
+    """Куда писать адреса, которые zapret не должен трогать: свой список сборки (…-user.txt), иначе общий."""
+    files = []
+    for a in args:
+        key, _, value = a.partition("=")
+        if key == "--ipset-exclude" and value:
+            files.append(value.strip('"'))
+    user = [f for f in files if "user" in os.path.basename(f).lower()]
+    return (user or files or [""])[0]
+
+
+def set_exclude_ips(args: list[str], ips) -> bool:
+    """1.32.1: адреса VPN-серверов — в список исключений zapret. В сборке есть профили «IP TLS» и «IP Quic»
+    по огромному списку зарубежных адресов (ipset-all): без исключения zapret «чинит» и само соединение с
+    VPN-сервером — VPN работает криво, сайты обрываются. Возвращает True, если список поменялся."""
+    path = exclude_file(args)
+    if not path:
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    keep, inside = [], False
+    for ln in lines:
+        if ln.strip() == EXCLUDE_BEGIN:
+            inside = True
+        elif ln.strip() == EXCLUDE_END:
+            inside = False
+        elif not inside:
+            keep.append(ln)
+    ours = sorted({ip.strip() for ip in ips if ip and ip.strip()})
+    new = keep + ([EXCLUDE_BEGIN] + ours + [EXCLUDE_END] if ours else [])
+    if new == lines:
+        return False
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(new) + "\n")
+    except OSError:
+        return False
+    return True
+
+
 def add_custom_domains(root: str, domains: list[str]) -> None:
     """Свои сайты пользователя дописываются в общий список zapret (после обновления — снова)."""
     path = os.path.join(root, "lists", "list-general.txt")

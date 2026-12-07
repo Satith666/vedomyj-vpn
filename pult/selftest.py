@@ -2719,6 +2719,24 @@ def t_zapret_iface():
     z = engmod.dpi.ZapretRunner(P(), h, iface=broken)
     z.start({"name": "general", "args": ["--wf-tcp=443"]})
     check(h.calls[-1] == ["--wf-tcp=443"] and z.running_iface == 0, "номер не узнать — zapret всё равно запускается")
+    # адреса VPN-серверов — в исключения zapret (своя часть файла; строки пользователя остаются)
+    d = tempfile.mkdtemp(prefix="pult-selftest-")
+    try:
+        ex = os.path.join(d, "ipset-exclude-user.txt")
+        with open(ex, "w", encoding="utf-8") as f:
+            f.write("10.0.0.0/8\n")
+        a2 = [f"--ipset-exclude={os.path.join(d, 'ipset-exclude.txt')}", f"--ipset-exclude={ex}", "--new"]
+        check(engmod.dpi.exclude_file(a2) == ex, "пишем в свой список сборки (…-user.txt)")
+        check(engmod.dpi.set_exclude_ips(a2, {"203.0.113.7", "198.51.100.2"}), "список поменялся")
+        txt = open(ex, encoding="utf-8").read()
+        check("10.0.0.0/8" in txt and "203.0.113.7" in txt and "198.51.100.2" in txt, "строки пользователя остались, серверы добавлены")
+        check(not engmod.dpi.set_exclude_ips(a2, {"198.51.100.2", "203.0.113.7"}), "те же адреса — файл не трогаем (без лишних перезапусков)")
+        engmod.dpi.set_exclude_ips(a2, {"192.0.2.1"})
+        txt = open(ex, encoding="utf-8").read()
+        check("203.0.113.7" not in txt and "192.0.2.1" in txt and txt.count(engmod.dpi.EXCLUDE_BEGIN) == 1, "своя часть заменяется, не копится")
+        check(not engmod.dpi.set_exclude_ips(["--new"], {"192.0.2.1"}), "в сборке нет исключений — ничего не пишем")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     if sys.platform == "win32":
         v = tun.physical_ifindex()
         check(isinstance(v, int) and v >= 0, f"номер настоящего адаптера в Windows: {v!r}")
