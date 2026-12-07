@@ -77,7 +77,7 @@ def open_window(url: str, profile_dir: str) -> subprocess.Popen | None:
     """Окно-приложение без вкладок и адресной строки. Если подходящего браузера нет — обычная вкладка."""
     for exe in browser_candidates():
         try:
-            return subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={profile_dir}", "--window-size=820,920",
+            return subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={profile_dir}", "--window-size=1180,760",
                                      "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
                                      "--disable-sync"], creationflags=NO_WINDOW)
         except OSError:

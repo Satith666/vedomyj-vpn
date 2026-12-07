@@ -548,6 +548,8 @@ function updateHeroLive() {
   if (dl && dl._html !== stats) { dl.innerHTML = stats; dl._html = stats; dl.hidden = !stats; }
 }
 
+const capFirst = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+
 function renderHero() {
   queueMicrotask(syncPopover);  // открытое меню остаётся у своей (новой) кнопки
   const box = $("#hero");
@@ -610,10 +612,10 @@ function renderHero() {
         </div>
         <div class="selects home-selects">${connSelects("h")}</div>
         <div class="con-foot">
-          <button type="button" class="link-btn con-health" data-nav="status"><i class="dot ${hv.cls}"></i>${esc(hv.short)}</button>
-          <span class="hint">${esc(t("journal_auto_short", { h: J.auto_hour || 0 }))}</span>
-          <button type="button" class="btn btn-small nw-btn" data-act="nw_open">${icon("alert")}${t("nw_btn")}</button>
-          <button type="button" class="link-btn con-more" data-nav="more">${t("all_settings")}</button>
+          <button type="button" class="foot-health" data-nav="status" title="${esc(t("rail_status"))}"><i class="dot ${hv.cls}"></i>
+            <span class="fh-text"><b>${esc(capFirst(hv.short))}</b><small>${esc(t("foot_reconn", { h: J.auto_hour || 0 }))}</small></span>${icon("right")}</button>
+          <button type="button" class="btn nw-btn" data-act="nw_open">${icon("alert")}${t("nw_btn")}</button>
+          <button type="button" class="btn foot-all" data-nav="more" title="${esc(t("all_settings"))}">${icon("sliders")}${t("foot_all")}</button>
         </div>
       </div>
     </div>${whatWorksHtml()}`;

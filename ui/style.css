@@ -1221,7 +1221,7 @@ textarea.input { height: auto; }
    С 1120 px: слева узкая панель (значок + подпись), на главной — две колонки: серверы и карточка подключения,
    которая не уезжает при прокрутке списка. Уже 1120 px — всё как раньше: одна колонка, кнопки разделов сверху. */
 .rail { display: none; }
-@media (min-width: 1120px) {
+@media (min-width: 1000px) {
   .app { display: grid; grid-template-columns: 76px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .app > .topbar { grid-column: 1 / -1; }
   .rail { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 8px; grid-column: 1; grid-row: 2;
@@ -1251,3 +1251,102 @@ textarea.input { height: auto; }
   display: inline-grid; place-items: center; }
 .dd-check.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .dd-check svg { width: 13px; height: 13px; stroke-width: 2.6; }
+
+/* ---------- 1.33: панель подключения закреплена, как в настольных программах ----------
+   С 1000 px: слева разделы, по центру серверы (их список листается внутри своей рамки), справа — панель
+   подключения постоянной ширины (400 px) во всю высоту окна. Окно растягивают — растёт только список серверов,
+   панель не меняется; низ панели и низ списка — по краю окна. Окно невысокое — панель листается сама. */
+@media (min-width: 1000px) {
+  .main:has(> .page > .console) { overflow: hidden; }
+  .page:has(> .console) { max-width: none; height: 100%; padding: 16px 20px 16px; display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: minmax(0, 1fr); align-items: stretch; gap: 16px; }
+  .page:has(> .console) > .console { grid-column: 2; grid-row: 1; position: static; min-height: 0;
+    display: flex; flex-direction: column; gap: 12px; }
+  .page:has(> .console) > #srvSection { grid-column: 1; grid-row: 1; min-height: 0; display: flex; flex-direction: column; }
+  #srvSection > #subs { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; scrollbar-gutter: stable; }
+  #srvSection > #subs > * { flex-shrink: 0; }  /* группы не сжимаются под высоту окна — список листается */
+  #hero > .con-grid { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  #hero > .con-grid > .con-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+  #hero .con-main > * { flex-shrink: 0; }  /* невысокое окно: панель листается, а не сплющивает полосы */
+  #hero .con-main > .con-foot { margin-top: auto; }
+  #hero > .what-works { flex: none; max-height: 40%; overflow-y: auto; }
+}
+
+/* ---------- 1.33: кнопки и поля карточки — видимые рамки, одна высота, ровные края ----------
+   Поля и кнопки чуть светлее фона карточки и с заметной рамкой, чтобы не сливались с текстом вокруг.
+   Все элементы управления на карточке — 38 px, скругление 10 px, подписи над списками — светлее и плотнее. */
+:root, html[data-theme="dark"] { --ctl: #1A2540; --ctl-hover: #22304F; --ctl-line: #35466D; --ctl-line-hover: #4A5D8A; }
+html[data-theme="light"] { --ctl: #F4F6FB; --ctl-hover: #E9EDF6; --ctl-line: #C3CCDF; --ctl-line-hover: #A4B0CA; }
+
+.con-main .btn, .con-main .dd-btn, .con-main .auto-split {
+  height: 38px; border-radius: 10px; border: 1px solid var(--ctl-line); background: var(--ctl); }
+.con-main .btn { padding: 0 14px; font: 500 13.5px var(--font); color: var(--text); }
+.con-main .btn:hover:not(:disabled), .con-main .dd-btn:hover { background: var(--ctl-hover); border-color: var(--ctl-line-hover); }
+.con-main .btn:focus-visible, .con-main .dd-btn:focus-visible, .con-main .m-dd:focus-visible, .foot-health:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; }
+.con-main .dd-btn b { font-weight: 600; }
+.con-main .hero-server .btn { height: 30px; padding: 0 10px; font-size: 13px; }
+.con-main .sel-label { color: var(--soft); font-size: 12.5px; font-weight: 500; }
+.con-main .sel-wrap { gap: 6px; }
+.con-main .home-selects { row-gap: 12px; }
+
+/* «Автонастройка ▾» — одна кнопка с отделённой стрелкой; подпись подписки обрезается, а не выталкивает соседей */
+.con-main .auto-split { display: flex; align-items: stretch; padding: 0; overflow: hidden; min-width: 0; }
+.con-main .auto-split > .hero-auto { height: 100%; border: 0; border-radius: 0; background: transparent; min-width: 0; flex: 1 1 auto;
+  overflow: hidden; }
+.con-main .auto-split > .hero-auto small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: 11.5px; }
+.con-main .auto-split > .m-dd { flex: none; width: 34px; height: 100%; border: 0; border-left: 1px solid var(--ctl-line);
+  background: transparent; color: var(--muted); display: grid; place-items: center; border-radius: 0; }
+.con-main .auto-split > .m-dd:hover { background: var(--ctl-hover); color: var(--text); }
+.con-main .hero-actions .btn, .con-main .hero-actions .auto-split { height: 38px; }
+.con-main .quick-btn { height: 38px; padding: 0 14px; min-width: 0; overflow: hidden; }
+.con-main .quick-btn > span { overflow: hidden; text-overflow: ellipsis; }
+@container card (max-width: 520px) {
+  .con-main .auto-split > .hero-auto small { display: none; }  /* подписка — в подсказке и в меню стрелки */
+}
+
+/* «Способ»: та же высота, что у кнопки «Сменить сервер» рядом */
+.con-main .method-row { align-items: stretch; }
+.con-main .method-row > .btn { height: auto; min-height: 38px; }
+
+/* живые цифры и путь трафика — рамки той же яркости, что у полей */
+.con-main .live-strip, .con-main .route { border-color: var(--ctl-line); }
+.con-main .live-strip .lv + .lv { border-left-color: var(--ctl-line); }
+
+/* подвал: состояние во всю ширину (нажми — «Статус»), под ним две равные кнопки — «Не работает» и «Все настройки» */
+.con-main .con-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: stretch;
+  padding-top: 12px; border-top: 1px solid var(--line); }
+.foot-health { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-width: 0; height: auto; min-height: 44px; padding: 6px 10px 6px 12px;
+  border-radius: 10px; border: 1px solid var(--ctl-line); background: var(--ctl); color: var(--text); text-align: left; cursor: pointer; }
+.foot-health:hover { background: var(--ctl-hover); border-color: var(--ctl-line-hover); }
+.foot-health .dot { flex: none; }
+.foot-health .fh-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; line-height: 1.25; }
+.foot-health .fh-text b { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.foot-health .fh-text small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.foot-health > .i { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.con-main .con-foot .nw-btn { margin: 0; min-width: 0; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--ctl-line));
+  background: var(--warn-soft); }
+.con-main .con-foot .nw-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 22%, transparent); border-color: var(--warn); }
+.con-main .con-foot .nw-btn .i { color: var(--warn); }
+.con-main .con-foot .foot-all { justify-content: center; min-width: 0; }
+.con-main .con-foot .foot-all .i { color: var(--accent); }
+.con-main .method-row .con-title { align-self: center; }
+
+/* 1.33: по всей программе — у кнопок и полей заметная рамка (раньше она почти совпадала с фоном карточек).
+   Только цвет рамки: заливка, главные (оранжевые) и «Стоп» остаются как были. */
+.btn:where(:not(.btn-primary, .btn-stop)), .icon-btn:where(:not(.plain, .accent, .stop)), .dd-btn, .search, .input {
+  border-color: var(--ctl-line); }
+.btn:where(:not(.btn-primary, .btn-stop)):hover:not(:disabled), .icon-btn:where(:not(.plain, .accent, .stop)):hover:not(:disabled),
+.dd-btn:hover, .search:focus-within, .input:hover { border-color: var(--ctl-line-hover); }
+.input:focus { border-color: var(--accent-line); }
+
+/* 1.33: невысокое окно — подписи слева от списков и плотнее отступы, чтобы низ панели помещался без прокрутки */
+@media (min-width: 1000px) and (max-height: 720px) {
+  #hero .con-main { gap: 8px; padding-top: 12px; padding-bottom: 12px; }
+  #hero .con-main .home-selects { row-gap: 8px; }
+  #hero .con-main .sel-wrap { flex-direction: row; align-items: center; gap: 10px; }
+  #hero .con-main .sel-wrap > .sel-label { flex: 0 0 104px; }
+  #hero .con-main .sel-wrap > :not(.sel-label) { flex: 1 1 auto; min-width: 0; }
+  #hero .con-main .con-foot { padding-top: 8px; gap: 8px; }
+}
