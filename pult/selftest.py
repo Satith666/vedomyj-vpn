@@ -494,6 +494,7 @@ def make_engine(tmp: str):
                       stall_check=False,   # фоновая проверка «16 КБ» включается только в своём тесте
                       warp_fallback=False)  # запасной WARP (регистрация у Cloudflare) — только в своём тесте
     e.events = events
+    e.hot_apply_on = False  # 1.34: правка ядра на лету — в своём тесте (поддельное ядро не меняет поведение по API)
     e._fam_dht_loop_on = False  # «Семья» через сеть торрентов — без настоящей сети (свой тест зовёт family_dht_tick сам)
     # 1.29: роутер настоящей сети (на Windows в GitHub он есть) и настоящая очистка DNS — только в своём тесте:
     # остальные проверки памяти сети подменяют провайдера и ждут «другую сеть» именно от него
@@ -2520,6 +2521,85 @@ def t_update_file():
               "в программу попадает только открытая часть ключа")
     finally:
         update.PUBLIC_KEY, update.download_dirs = old_key, old_dirs
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Настройки ядра меняются на лету: ускорение, свой маршрут, блок — без переподключения; порты и TUN — с ним")
+def t_hot_apply():
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    old_api = xray.api_command
+    calls: list = []
+    try:
+        # план: только правила и выходы меняются на лету; входы, DNS, первый выход — только перезапуском
+        base = {"inbounds": [{"tag": "socks"}], "dns": {"servers": ["1.1.1.1"]},
+                "outbounds": [{"tag": "proxy", "protocol": "vless"}, {"tag": "direct", "protocol": "freedom"}],
+                "routing": {"domainStrategy": "IPIfNonMatch", "rules": [{"outboundTag": "proxy"}]}}
+        same = xray.hot_plan(base, json.loads(json.dumps(base)))
+        check(same and same["same"], "ничего не поменялось")
+        b2 = json.loads(json.dumps(base))
+        b2["outbounds"].append({"tag": "warpaccel", "protocol": "wireguard"})
+        b2["routing"]["rules"].insert(0, {"domain": ["domain:youtube.com"], "outboundTag": "warpaccel"})
+        plan = xray.hot_plan(base, b2)
+        check(plan and plan["add"][0]["tag"] == "warpaccel" and not plan["rm"] and len(plan["routing"]["rules"]) == 2,
+              f"новый выход и правило: {plan}")
+        b3 = json.loads(json.dumps(base))
+        b3["dns"] = {"servers": ["8.8.8.8"]}
+        check(xray.hot_plan(base, b3) is None, "DNS поменялся — перезапуск")
+        b4 = json.loads(json.dumps(base))
+        b4["outbounds"][0]["protocol"] = "trojan"
+        check(xray.hot_plan(base, b4) is None, "основной выход поменялся — перезапуск")
+        check(xray.is_bridge_outbound({"protocol": "socks", "tag": "mb1", "settings": {"servers": [{"address": "127.0.0.1"}]}})
+              and not xray.is_bridge_outbound({"protocol": "socks", "tag": "byedpi", "settings": {"servers": [{"address": "127.0.0.1"}]}}),
+              "мост sing-box узнаётся, ByeDPI — нет")
+
+        def rec_api(paths, port, args, exe=None):
+            body = ""
+            if len(args) > 1 and os.path.isfile(args[-1]):
+                body = open(args[-1], encoding="utf-8").read()
+            calls.append((args[0], body))
+            return True
+        xray.api_command = rec_api
+        e = make_engine(tmp)
+        e.hot_apply_on = True
+        e.startup()
+        e.add_subscription(f"http://127.0.0.1:{WEB}/sub")
+        e.test_all()
+        e.connect(e.best())
+        starts = []
+        real_start = e.proc.start
+
+        def count_start(*a, **kw):
+            starts.append(1)
+            return real_start(*a, **kw)
+        e.proc.start = count_start
+        # свой маршрут «блок» для сайта — правило меняется на лету, ядро не перезапускается
+        e.route_site("hot-apply-test.example", "block", main_domain=False)
+        e.reconnect()
+        rules = [c for c in calls if c[0] == "adrules"]
+        check(not starts and rules and "hot-apply-test.example" in rules[-1][1] and '"-append"' not in rules[-1][1],
+              f"правило на лету: запусков {len(starts)}, вызовы {[c[0] for c in calls]}")
+        check(any("без переподключения" in m for m in list(e.logs)[-5:]), "в журнале видно")
+        # повторно то же самое — в ядре нечего менять, вызовов нет
+        n = len(calls)
+        e.reconnect()
+        check(len(calls) == n and not starts, "ничего не поменялось — ядро не трогаем")
+        # смена порта — только перезапуском
+        calls.clear()
+        e.settings["http_port"] = int(e.settings["http_port"])  # то же значение — не считается
+        e.settings["dns_encrypted"] = not e.settings.get("dns_encrypted")
+        e.reconnect()
+        check(starts, "DNS туннеля поменялся — ядро перезапущено")
+        # ядро не приняло команду — переподключаемся по-старому
+        starts.clear()
+        xray.api_command = lambda *a, **kw: False
+        e.route_site("hot-apply-test2.example", "block", main_domain=False)
+        e.reconnect()
+        check(starts and e.connected, "API не сработал — обычное переподключение")
+    finally:
+        xray.api_command = old_api
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

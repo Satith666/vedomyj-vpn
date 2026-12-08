@@ -242,6 +242,28 @@ def probe(proxy_port: int | None) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {str(exc)[:120]}"
 
 
+def hot_check(e) -> bool:
+    """1.34: свой маршрут «блок» для сайта проверки меняется в работающем ядре через его API — ядро то же
+    (тот же процесс), сайт закрывается; правило убрали — сайт снова открывается, ядро опять не перезапускалось."""
+    port = e.settings["http_port"]
+    pid0 = e.proc.proc.pid if getattr(e.proc, "proc", None) else None
+    ok0, _ = probe(port)
+    e.route_site("gstatic.com", "block")
+    e.reconnect()
+    pid1 = e.proc.proc.pid if getattr(e.proc, "proc", None) else None
+    blocked, d1 = probe(port)
+    e.reset_site("gstatic.com")
+    e.reconnect()
+    pid2 = e.proc.proc.pid if getattr(e.proc, "proc", None) else None
+    time.sleep(1)
+    ok2, d2 = probe(port)
+    good = ok0 and not blocked and ok2 and pid0 == pid1 == pid2
+    say(f"Правка на лету (без перезапуска ядра): до {'да' if ok0 else 'нет'}, с блоком {'открылся' if blocked else 'закрыт'} "
+        f"({d1}), после {'да' if ok2 else 'нет'} ({d2}); ядро {'то же' if pid0 == pid1 == pid2 else 'ПЕРЕЗАПУСКАЛОСЬ'} — "
+        f"{'ПРОШЛА' if good else 'НЕ ПРОШЛА'}")
+    return good
+
+
 def run_round(name: str, folder: str, links: list[str], seconds: int, failover: bool = True, discord: bool = True) -> bool:
     tun_engine = name[4:] if name.startswith("tun-") else ""
     title = f"{name} | ядро {core_version(folder)} | мгновенное переключение: {'да' if failover else 'нет'}" \
@@ -262,6 +284,8 @@ def run_round(name: str, folder: str, links: list[str], seconds: int, failover: 
         say(f"Подключено: {best.name}; TUN: {e.tun_active or 'нет'}; запасной: {e._failover_tag or 'нет'}")
         if tun_engine and e.tun_active != tun_engine:
             say(f"ОШИБКА: TUN не включился движком {tun_engine}: {e.tun_error}")
+            ok_round = False
+        if not tun_engine and not hot_check(e):
             ok_round = False
         good = bad = 0
         deaths = []

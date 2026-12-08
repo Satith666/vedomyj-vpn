@@ -855,6 +855,45 @@ def api_command(paths: Paths, api_port: int, args: list[str], exe: str | None = 
     return proc.returncode == 0
 
 
+HOT_KEYS = ("routing", "outbounds")
+
+
+def hot_plan(old: dict, new: dict) -> dict | None:
+    """1.34: как перевести работающее ядро с настроек old на new через его API, без перезапуска.
+    None — нельзя (поменялись входы, DNS, наблюдатель, основной выход и т. п.) — нужен перезапуск.
+    {"same": True} — ничего менять не нужно. Иначе {"rm": [теги], "add": [выходы], "routing": {...} | None}."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return None
+    for key in set(old) | set(new):
+        if key not in HOT_KEYS and old.get(key) != new.get(key):
+            return None
+    ro, rn = old.get("routing") or {}, new.get("routing") or {}
+    if {k: v for k, v in ro.items() if k not in ("rules", "balancers")} != \
+            {k: v for k, v in rn.items() if k not in ("rules", "balancers")}:
+        return None
+    oo, on = old.get("outbounds") or [], new.get("outbounds") or []
+    if not oo or not on or oo[0] != on[0]:
+        return None  # первый выход — «по умолчанию»; его замена — только перезапуском
+    old_by, new_by = {o.get("tag"): o for o in oo}, {o.get("tag"): o for o in on}
+    if None in old_by or None in new_by or len(old_by) != len(oo) or len(new_by) != len(on):
+        return None  # выход без тега или два с одним тегом — через API не заменить
+    rm = [t for t in old_by if t not in new_by or old_by[t] != new_by[t]]
+    add = [o for o in on if o["tag"] not in old_by or old_by[o["tag"]] != o]
+    rules_same = (ro.get("rules"), ro.get("balancers")) == (rn.get("rules"), rn.get("balancers"))
+    if not rm and not add and rules_same:
+        return {"same": True, "rm": [], "add": [], "routing": None}
+    routing = None if rules_same else dict(rn, rules=rn.get("rules") or [], balancers=rn.get("balancers") or [])
+    return {"same": False, "rm": rm, "add": add, "routing": routing}
+
+
+def is_bridge_outbound(ob: dict) -> bool:
+    """Выход на мост sing-box (TUIC, AnyTLS): socks на 127.0.0.1."""
+    st = ob.get("settings") or {}
+    lst = st.get("servers") or []
+    return ob.get("protocol") == "socks" and bool(lst) and lst[0].get("address") == "127.0.0.1" \
+        and "byedpi" not in str(ob.get("tag", ""))  # ByeDPI — тоже socks на 127.0.0.1, но он запущен отдельно
+
+
 def kill_stale(paths: Paths) -> bool:
     """Если программа в прошлый раз закрылась аварийно, гасим оставшийся процесс Xray."""
     if not os.path.isfile(paths.pid_file):

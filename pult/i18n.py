@@ -1766,6 +1766,10 @@ RULES: list[tuple[str, str]] = [
     (r"^Файл обновления (.+?): (.+)$", r"Update file \1: \2"),
     (r"Файл обновления не найден\. Скачай Enigma-…-update\.zip из канала или нажми «Выбрать файл»\.$",
      "No update file found. Download Enigma-…-update.zip from the channel or press “Choose file”."),
+    # 1.34.1: настройки на лету
+    (r"^Настройки применены без переподключения\.$", "Settings applied without reconnecting."),
+    (r"^Ядро не приняло новые настройки на лету — переподключаюсь\.$", "The core didn't take the new settings on the fly — reconnecting."),
+    (r"^Применение без переподключения не вышло \((.+)\) — переподключаюсь\.$", r"Applying without reconnecting failed (\1) — reconnecting."),
     # 1.34: списки сайтов файлом из Telegram
     (r"Ставлю списки сайтов из файла", "Installing site lists from a file"),
     (r"^Файл списков (.+?) не подписан автором программы — пропускаю\.$",

@@ -100,6 +100,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.just_updated = ""  # main.py: только что поставлено обновление
         self.update_file: dict | None = None  # 1.33: найденный в «Загрузках» файл обновления (из Telegram)
         self._update_file_told = ""
+        self.hot_apply_on = True  # 1.34: менять настройки ядра на лету (_hot_apply); в самопроверке — в своём тесте
         self.geo_file: dict | None = None  # 1.34: найденный в «Загрузках» файл списков сайтов (из Telegram)
         self._geo_file_told = ""
         self._failover_off = False  # ядро не поняло балансировщик — без запасного сервера внутри ядра
@@ -1550,29 +1551,39 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             variants.append(dict(tun_cfg, ipv6=False))  # если IPv6 в системе выключен, адаптер с ним не запустится
         last_exc: Exception | None = None
         skip = self._bridge_for(server, exe)
+
+        def build(variant, geo, geo_ru_ip):
+            """Настройки ядра из текущих настроек программы. 1.34: та же функция собирает их заново для «применить
+            без переподключения» (_hot_apply) — поэтому всё читается здесь, а не заранее."""
+            st = self.settings
+            s_cfg = dict(st, mode=self.net_profile["mode"]) if self.net_profile.get("mode") else st
+            bare = server is self.ACCEL  # без VPN: ни своих серверов, ни мультисервера — только обход
+            if bare:
+                s_cfg = dict(s_cfg, mode="smart")
+            return xray.build_run_config(server, s_cfg, self.ports, self.paths.access_log, geo, geo_ru_ip,
+                                         dpi=self._dpi_route(), tun=variant, mask=self._use_mask(server),
+                                         core_version=self._version_for(exe),
+                                         multi=[] if bare else [m for m in self._multi_routes(server, exe)
+                                                                if m["server"].key not in skip],
+                                         routes=[] if bare else [r for r in self._route_plan(server, exe)
+                                                                 if not (r.get("server") and r["server"].key in skip)],
+                                         failover=[] if bare else [f for f in self._failover_for(server, exe)
+                                                                   if f["server"].key not in skip])
+
         for variant in variants:
             for geo, geo_ru_ip in attempts:
                 retry_geo = False
-                s_cfg = dict(s, mode=self.net_profile["mode"]) if self.net_profile.get("mode") else s
-                bare = server is self.ACCEL  # без VPN: ни своих серверов, ни мультисервера — только обход
-                if bare:
-                    s_cfg = dict(s_cfg, mode="smart")
                 for _ in range(4):  # каждая неудача может выключить одну необязательную возможность ядра
-                    cfg = xray.build_run_config(server, s_cfg, self.ports, self.paths.access_log, geo, geo_ru_ip,
-                                                dpi=self._dpi_route(), tun=variant, mask=self._use_mask(server),
-                                                core_version=self._version_for(exe),
-                                                multi=[] if bare else [m for m in self._multi_routes(server, exe)
-                                                                       if m["server"].key not in skip],
-                                                routes=[] if bare else [r for r in self._route_plan(server, exe)
-                                                                        if not (r.get("server") and r["server"].key in skip)],
-                                                failover=[] if bare else [f for f in self._failover_for(server, exe)
-                                                                          if f["server"].key not in skip])
+                    cfg = build(variant, geo, geo_ru_ip)
                     try:
                         self.proc.start(cfg, self.paths.run_config, wait_for=wait, exe=exe)
                         self.geo_in_use = geo
                         self._proxy_tags = [o["tag"] for o in cfg["outbounds"]
                                             if o["tag"] == "proxy" or o["tag"].endswith("@proxy")]
                         self._failover_tag = next((o["tag"] for o in cfg["outbounds"] if o["tag"] == "bk1"), "")
+                        self._run_cfg = cfg
+                        self._cfg_maker = (server.key, exe, lambda v=variant, g=geo, r=geo_ru_ip: build(v, g, r))
+                        self._run_keys = self._restart_keys()
                         last_exc = None
                         break
                     except XrayError as exc:
@@ -1739,7 +1750,84 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.defer_reconnect(getattr(self._lane, "task", "") or "новые настройки")
             return
         if self.connected and self.current:
+            with self._conn_lock:  # не вперемешку с подключением в другом потоке
+                if self._hot_apply():
+                    return
             self.connect(self.current)
+
+    # 1.34: настройки, при смене которых ядро нужно запускать заново (порты, TUN, системный прокси, DNS туннеля).
+    # Остальное — правила и выходы ядра — меняется в работающем ядре через его API, без переподключения.
+    RESTART_KEYS = ("tun_enabled", "tun_engine", "system_proxy", "allow_lan", "socks_port", "http_port",
+                    "lan_socks_port", "lan_http_port", "dns_encrypted", "leak_protection", "lan_user", "lan_pass")
+
+    def _restart_keys(self) -> tuple:
+        s = self.settings
+        return tuple(repr(s.get(k)) for k in self.RESTART_KEYS) + (repr(self._tun_apps()) if self.tun_active else "",)
+
+    def _hot_apply(self) -> bool:
+        """Применить новые настройки к работающему ядру без перезапуска: VPN не рвётся, TUN не пересоздаётся.
+        Получается, если поменялись только правила маршрутов и выходы ядра (ускорение, свои маршруты, мультисервер,
+        WARP, блок рекламы…). Иначе — False, и программа переподключается как раньше."""
+        maker, old = getattr(self, "_cfg_maker", None), getattr(self, "_run_cfg", None)
+        if not self.hot_apply_on or not maker or not old or self.awg_active or not self.current \
+                or maker[0] != self.current.key or self.proc.exe != maker[1] or not self.proc.alive() \
+                or getattr(self, "_run_keys", None) != self._restart_keys():
+            return False
+        try:
+            new = maker[2]()
+        except Exception as exc:  # собрать не вышло — пусть разбирается обычный путь
+            self.log(f"Применение без переподключения не вышло ({exc}) — переподключаюсь.")
+            return False
+        plan = xray.hot_plan(old, new)
+        if plan is None:
+            return False
+        if plan["same"]:
+            return True  # в ядре ничего не меняется (например, переключатель, который ядра не касается)
+        if any(xray.is_bridge_outbound(o) for o in plan["add"]):
+            return False  # новому выходу нужен мост sing-box — его поднимает только полный запуск
+        if not self._hot_exec(plan, maker[1]):
+            self.log("Ядро не приняло новые настройки на лету — переподключаюсь.")
+            return False
+        self._run_cfg = new
+        self._auto_live = {}  # автоправила — уже в самих настройках ядра
+        self._proxy_tags = [o["tag"] for o in new["outbounds"] if o["tag"] == "proxy" or o["tag"].endswith("@proxy")]
+        self._failover_tag = next((o["tag"] for o in new["outbounds"] if o["tag"] == "bk1"), "")
+        self._after_path_change()
+        self.log("Настройки применены без переподключения.")
+        self.notify("status")
+        return True
+
+    def _hot_exec(self, plan: dict, exe: str) -> bool:
+        """Порядок: новые выходы → заменённые выходы → правила целиком → лишние выходы."""
+        api = self.ports.get("api")
+        if not api:
+            return False
+
+        def put(name: str, obj: dict) -> str:
+            path = os.path.join(self.paths.data_dir, name)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(obj, f, ensure_ascii=False)
+            return path
+
+        def call(args: list[str]) -> bool:
+            return xray.api_command(self.paths, api, args, exe=exe)
+        try:
+            added = {o["tag"] for o in plan["add"]}
+            fresh = [o for o in plan["add"] if o["tag"] not in plan["rm"]]
+            if fresh and not call(["ado", put("hot-outbounds.json", {"outbounds": fresh})]):
+                return False
+            for o in plan["add"]:
+                if o["tag"] in plan["rm"] and not (call(["rmo", o["tag"]])
+                                                    and call(["ado", put("hot-outbounds.json", {"outbounds": [o]})])):
+                    return False
+            if plan["routing"] is not None and not call(["adrules", put("hot-rules.json", {"routing": plan["routing"]})]):
+                return False
+            gone = [t for t in plan["rm"] if t not in added]
+            if gone and not call(["rmo", *gone]):
+                return False
+            return True
+        except OSError:
+            return False
 
     @property
     def core_running(self) -> bool:
