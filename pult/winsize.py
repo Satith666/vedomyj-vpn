@@ -15,6 +15,8 @@ import time
 from . import APP_NAME
 
 MIN_W, MIN_H = 440, 520  # в точках интерфейса (при масштабе Windows 100 %), рамка окна — внутри
+COMPACT_W, COMPACT_H = 470, 860  # 1.34.3: компактный вид (кнопка в шапке) — одна колонка, листается вниз
+FULL_W, FULL_H = 1180, 760       # полный вид по умолчанию (если прежний размер не запомнен)
 BROWSERS = ("msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe", "browser.exe", "chromium.exe")
 
 
@@ -26,11 +28,36 @@ def needed(w: int, h: int, scale: float, min_w: int = MIN_W, min_h: int = MIN_H)
     return max(w, mw), max(h, mh)
 
 
+def target_rect(mode: str, rect: tuple[int, int, int, int], work: tuple[int, int, int, int], scale: float,
+                full: tuple[int, int] | None) -> tuple[int, int, int, int]:
+    """Куда поставить окно (x, y, ширина, высота) для «compact» или «full»: левый верхний угол прежний,
+    но окно целиком в рабочей области экрана (без панели задач)."""
+    x, y = rect[0], rect[1]
+    wl, wt, wr, wb = work
+    if mode == "compact":
+        w, h = round(COMPACT_W * scale), round(COMPACT_H * scale)
+    else:
+        w, h = full or (round(FULL_W * scale), round(FULL_H * scale))
+    w, h = min(w, wr - wl), min(h, wb - wt)
+    w, h = max(w, min(round(MIN_W * scale), wr - wl)), max(h, min(round(MIN_H * scale), wb - wt))
+    x = min(max(x, wl), wr - w)
+    y = min(max(y, wt), wb - h)
+    return x, y, w, h
+
+
 class MinSize:
     def __init__(self, title: str = APP_NAME, interval: float = 0.4):
         self.title = title
         self.interval = interval
         self._stop = threading.Event()
+        self._req = ""            # «compact» / «full» — просьба из окна (кнопка в шапке)
+        self._full: tuple[int, int] | None = None  # размер окна до компактного вида — чтобы вернуть
+
+    def request(self, mode: str) -> bool:
+        if mode not in ("compact", "full") or os.name != "nt":
+            return False
+        self._req = mode
+        return True
 
     def start(self) -> bool:
         if os.name != "nt":
@@ -87,7 +114,9 @@ class MinSize:
 
         def check(hwnd, _lparam):
             try:
-                if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+                if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                    return True
+                if user32.IsZoomed(hwnd) and not self._req:
                     return True
                 n = user32.GetWindowTextLengthW(hwnd)
                 if n != len(self.title):
@@ -100,6 +129,26 @@ class MinSize:
                 if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
                     return True
                 scale = (get_dpi(hwnd) / 96.0) if get_dpi else 1.0
+                req, self._req = self._req, ""
+                if req and user32.IsZoomed(hwnd):
+                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE: развёрнутое на весь экран — сначала в обычное
+                    if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+                        return True
+                if req:
+                    mi = MONITORINFO()
+                    mi.cbSize = ctypes.sizeof(MONITORINFO)
+                    mon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+                    if mon and user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+                        work = (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
+                    else:
+                        work = (r.left, r.top, r.left + 4000, r.top + 3000)
+                    w0, h0 = r.right - r.left, r.bottom - r.top
+                    if req == "compact" and w0 > round(COMPACT_W * scale) + 40:
+                        self._full = (w0, h0)  # запомнить широкий размер — кнопкой вернём его
+                    x, y, w, h = target_rect(req, (r.left, r.top, w0, h0), work, scale or 1.0,
+                                             None if req == "compact" else self._full)
+                    user32.SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+                    return True
                 want = needed(r.right - r.left, r.bottom - r.top, scale or 1.0)
                 if want:
                     user32.SetWindowPos(hwnd, None, 0, 0, want[0], want[1], SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
@@ -107,10 +156,16 @@ class MinSize:
                 pass
             return True
 
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
         callback = enum_proc(check)
-        while not self._stop.wait(self.interval):
+        while not self._stop.wait(0.1 if self._req else self.interval):
             # пока человек тянет край окна — не мешаем; поправим, когда отпустит
-            if user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
+            if not self._req and user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
                 continue
             try:
                 user32.EnumWindows(callback, 0)

@@ -1528,3 +1528,8 @@ select.input option { background: var(--panel); color: var(--text); }
 
 /* 1.34: шапка списка серверов ровно по правому краю карточек (место под полосу прокрутки меряет app.js) */
 #srvSection > .srv-head { padding-right: var(--list-gutter, 0px); }
+
+/* 1.34.3: кнопка «Компактный вид» рядом с EN — значок того же размера, что текст кнопки языка */
+.size-btn { display: inline-grid; place-items: center; padding: 0; width: 34px; min-width: 34px; }
+.size-btn .i { width: 16px; height: 16px; }
+.size-btn[hidden] { display: none; }

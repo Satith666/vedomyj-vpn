@@ -1766,6 +1766,7 @@ RULES: list[tuple[str, str]] = [
     (r"^Файл обновления (.+?): (.+)$", r"Update file \1: \2"),
     (r"Файл обновления не найден\. Скачай Enigma-…-update\.zip из канала или нажми «Выбрать файл»\.$",
      "No update file found. Download Enigma-…-update.zip from the channel or press “Choose file”."),
+    (r"^Размер окна меняется только в программе для Windows\.$", "The window size can only be changed in the Windows app."),
     # 1.34.1: настройки на лету
     (r"^Настройки применены без переподключения\.$", "Settings applied without reconnecting."),
     (r"^Ядро не приняло новые настройки на лету — переподключаюсь\.$", "The core didn't take the new settings on the fly — reconnecting."),

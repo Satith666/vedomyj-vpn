@@ -2616,6 +2616,44 @@ def t_winsize():
     started = m.start()
     m.stop()
     check(started == (os.name == "nt"), "следит только в Windows")
+    # 1.34.3: компактный вид — узкое высокое окно с прежним левым верхним углом, целиком на экране
+    work = (0, 0, 1920, 1040)
+    check(winsize.target_rect("compact", (300, 100, 1180, 760), work, 1.0, None) == (300, 100, 470, 860),
+          "компактный: 470 × 860, угол на месте")
+    check(winsize.target_rect("compact", (1800, 600, 1180, 760), work, 1.0, None) == (1450, 180, 470, 860),
+          "у края экрана — сдвигается, чтобы влезть")
+    check(winsize.target_rect("compact", (0, 0, 1180, 760), (0, 0, 1366, 728), 1.0, None)[3] == 728,
+          "низкий экран — по высоте рабочей области")
+    check(winsize.target_rect("full", (300, 100, 470, 860), work, 1.0, (1300, 800)) == (300, 100, 1300, 800),
+          "широкий: прежний размер")
+    check(winsize.target_rect("full", (300, 100, 470, 860), work, 1.5, None) == (150, 0, 1770, 1040),
+          "широкий по умолчанию с масштабом 150 % — не больше экрана")
+    check(not winsize.MinSize().request("huge"), "неизвестный вид не принимается")
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        e = make_engine(tmp)
+        ui = UIServer(os.path.join(APP_DIR, "ui"), "tok")
+        ui.engine = e
+        check(e.state()["window_ctl"] is False, "окно без управления размером — кнопки нет")
+        try:
+            ui.dispatch("window_size", {"mode": "compact"})
+            check(False, "без управления размером — понятная ошибка")
+        except Exception as exc:
+            check("только в программе для Windows" in str(exc), f"ошибка: {exc}")
+        asked = []
+
+        class Sizer:
+            def request(self, mode):
+                asked.append(mode)
+                return True
+        e.window_sizer = Sizer()
+        ui.dispatch("window_size", {"mode": "compact"})
+        check(asked == ["compact"] and e.state()["window_ctl"], "кнопка просит компактный вид")
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 @case("Списки сайтов файлом из Telegram: подпись, суммы, «Загрузки», установка, подделка и «бомба» не ставятся")

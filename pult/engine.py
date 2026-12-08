@@ -100,6 +100,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.just_updated = ""  # main.py: только что поставлено обновление
         self.update_file: dict | None = None  # 1.33: найденный в «Загрузках» файл обновления (из Telegram)
         self._update_file_told = ""
+        self.window_sizer = None  # 1.34.3: размер окна программы (pult/winsize.py; есть только в Windows)
         self.hot_apply_on = True  # 1.34: менять настройки ядра на лету (_hot_apply); в самопроверке — в своём тесте
         self.geo_file: dict | None = None  # 1.34: найденный в «Загрузках» файл списков сайтов (из Telegram)
         self._geo_file_told = ""
@@ -6187,6 +6188,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                            "version": APP_VERSION, "just_updated": self.just_updated,
                            "file": self.update_file, "signed_builds": update.key_configured(),
                            "geo_file": self.geo_file},
+            "window_ctl": self.window_sizer is not None,
             "pin": {"set": bool(s.get("pin_hash")), "minutes": int(s.get("pin_lock_minutes") or 0)},
             "secure": {"on": bool(s.get("encrypt_data", True)), "available": secure.available()},
             "leaks": self.last_leaks,

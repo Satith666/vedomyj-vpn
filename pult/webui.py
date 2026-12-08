@@ -552,6 +552,12 @@ class UIServer:
             e.update_file_scan()
             e.geo_file_scan()
             return True
+        if action == "window_size":
+            # 1.34.3: кнопка в шапке — компактный вид (узкое окно, одна колонка) или обратно широкий
+            mode = str(a.get("mode", ""))
+            if not e.window_sizer or not e.window_sizer.request(mode):
+                raise ActionError("Размер окна меняется только в программе для Windows.")
+            return True
         if action == "geo_file":
             # как с обновлением: путь из окна не принимаем — только найденный файл
             return task("Ставлю списки сайтов из файла", lambda: e.geo_from_file(""))

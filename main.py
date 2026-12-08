@@ -189,7 +189,8 @@ def main() -> None:
     background = lambda: bool(engine.settings.get("background")) and tray.ok  # noqa: E731
     if not ("--autostart" in sys.argv and background()):
         open_window(url, profile_dir)
-    MinSize().start()  # 1.34: окно не сжимается уже 440 × 520 — панель подключения не ломается
+    sizer = MinSize()  # 1.34: окно не сжимается уже 440 × 520 — панель подключения не ломается
+    engine.window_sizer = sizer if sizer.start() else None  # 1.34.3: кнопка «Компактный вид» в шапке
 
     hotkey = None  # применённая горячая клавиша; меняется в «Функциях» — подхватываем на лету
     started = time.monotonic()

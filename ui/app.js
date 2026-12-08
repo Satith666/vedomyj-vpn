@@ -56,6 +56,8 @@ function esc(v) {
 const ICON_PATHS = {
   wifi: '<path d="M2 9a15 15 0 0 1 20 0"/><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M12 19.5h.01"/>',
   qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2.5v2.5M20 14v.01M14 20h.01M17 20h3v-3"/>',
+  compact: '<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>',
+  expand: '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>',
   download: '<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>',
   power: '<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
   sliders: '<path d="M4 7h9"/><path d="M18 7h2"/><circle cx="15.5" cy="7" r="2.2"/><path d="M4 17h3"/><path d="M12 17h8"/><circle cx="9.5" cy="17" r="2.2"/>',
@@ -393,6 +395,7 @@ function renderTop() {
   $("#topTitle").hidden = !meta.title;
   $("#topTitle").textContent = meta.title ? t(meta.title) : "";
   $("#brandName").textContent = t("app");
+  renderSizeBtn();
   const lb = $("#langBtn");
   lb.textContent = LANG === "ru" ? "EN" : "RU";
   lb.title = t("lang_switch");
@@ -1105,6 +1108,23 @@ function renderHome(full) {
   renderSrvTools();
   if (!(document.activeElement && document.activeElement.id === "emptyUrl")) renderSubs();
   syncListGutter();
+}
+
+/* 1.34.3: кнопка «Компактный вид» у EN: широкое окно → узкое (одна колонка, листается вниз), узкое → широкое.
+   Окно меняет сама программа (pult/winsize.py), поэтому кнопка есть только в программе для Windows. */
+const COMPACT_BELOW = 760;  // уже этого — одна колонка (как в style.css)
+function renderSizeBtn() {
+  const b = $("#sizeBtn");
+  if (!b) return;
+  b.hidden = !(S && S.window_ctl);
+  if (b.hidden) return;
+  const compact = innerWidth < COMPACT_BELOW;
+  const key = compact ? "size_full" : "size_compact";
+  if (b._k === key + LANG) return;
+  b._k = key + LANG;
+  b.innerHTML = icon(compact ? "expand" : "compact");
+  b.title = t(key);
+  b.setAttribute("aria-label", t(key));
 }
 
 /* 1.34: шапка списка («Серверы», поиск, кнопки) — ровно по правому краю карточек под ней. Список листается
@@ -4114,6 +4134,10 @@ $("#backBtn").addEventListener("click", () => go((PAGES[page] || {}).back || "ho
 $("#moreBtn").addEventListener("click", () => go("more"));
 $("#familyBtn").addEventListener("click", () => go("family"));
 $("#langBtn").addEventListener("click", () => setLang(LANG === "ru" ? "en" : "ru"));
+$("#sizeBtn").addEventListener("click", () => {
+  act("window_size", { mode: innerWidth < COMPACT_BELOW ? "full" : "compact" });
+});
+addEventListener("resize", () => renderSizeBtn());
 $("#problemsBtn").addEventListener("click", problemsModal);
 $("#updChip").addEventListener("click", () => go("updates"));
 $("#busyStop").addEventListener("click", () => ACTIONS.stop());

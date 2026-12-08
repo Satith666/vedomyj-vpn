@@ -249,6 +249,20 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   ok(wide === narrow && wide.endsWith("|false") && rgap >= 0 && rgap <= 12,
     "Узкое окно: текст того же размера, окно не уменьшается целиком, список открывается у своей кнопки", `${wide} / ${narrow} / ${rgap}`);
 
+  // 1.34.3: кнопка «Компактный вид» у EN — только когда программа умеет менять размер окна (Windows)
+  const sz0 = await page.evaluate(() => $("#sizeBtn").hidden);
+  await page.evaluate(() => { S.window_ctl = true; renderSizeBtn(); });
+  const szWide = await page.evaluate(() => [$("#sizeBtn").hidden, $("#sizeBtn").title]);
+  await page.setViewportSize({ width: 520, height: 760 });
+  await page.waitForTimeout(300);
+  const szNarrow = await page.evaluate(() => [$("#sizeBtn").hidden, $("#sizeBtn").title,
+    Math.round($("#langBtn").getBoundingClientRect().left - $("#sizeBtn").getBoundingClientRect().right)]);
+  await page.setViewportSize({ width: 1180, height: 760 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { S.window_ctl = false; renderSizeBtn(); });
+  ok(sz0 && !szWide[0] && /Компактный/.test(szWide[1]) && !szNarrow[0] && /Широкий/.test(szNarrow[1]) && szNarrow[2] >= 4,
+    "Кнопка «Компактный вид» у EN: в широком окне — сжать, в узком — развернуть", `${sz0} ${szWide} / ${szNarrow}`);
+
   // 5в. «Не работает» — кнопка внизу карточки; «Белые списки» — переключатель в панели
   if (!(await page.evaluate(() => !!document.querySelector("#quickBox")))) await page.click('#hero [data-act="quick_toggle"]');
   await page.waitForSelector("#quickBox .tg-grid");
