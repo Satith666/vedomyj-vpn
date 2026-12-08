@@ -165,7 +165,7 @@ public final class PultVpnService extends VpnService {
         if (tun == null || !excluded.equals(tunExcluded)) {
             ParcelFileDescriptor old = tun;
             Builder b = new Builder();
-            b.setSession("VEDOMYJ VPN");
+            b.setSession("Enigma");
             b.setMtu(XrayConfig.MTU);
             b.addAddress(XrayConfig.TUN_V4, XrayConfig.TUN_V4_PREFIX);
             b.addRoute("0.0.0.0", 0);
@@ -348,7 +348,7 @@ public final class PultVpnService extends VpnService {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, App.CHANNEL)
                 : new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("VEDOMYJ VPN")
+                .setContentTitle("Enigma")
                 .setContentText(text)
                 .setContentIntent(openPi)
                 .setOngoing(true)

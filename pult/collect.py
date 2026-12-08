@@ -179,7 +179,7 @@ class CollectMixin:
         auto = [it for it in jitems if it.get("who") != "user" and it.get("kind") in ("switch", "hotswap", "reconnect", "fail")]
         important = [it for it in logs if _IMPORTANT.search(it.get("text", ""))]
         hours = max(0.0, (now - started) / 3600) if started else 0.0
-        lines = [f"VEDOMYJ VPN {APP_VERSION} — сбор ошибок",
+        lines = [f"Enigma {APP_VERSION} — сбор ошибок",
                  f"С {fmt(started) if started else '?'} по {fmt(now)} ({hours:.1f} ч); закончен: {reason}.", "",
                  "Итого:",
                  f"- новых проблем (жёлтый «!»): {len(probs)}",

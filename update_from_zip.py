@@ -1,4 +1,4 @@
-"""Обновление VEDOMYJ VPN из архива поверх старой версии. Запуск: «Обновить.bat» (можно перетащить архив на него).
+"""Обновление Enigma из архива поверх старой версии. Запуск: «Обновить.bat» (можно перетащить архив на него).
 
 Что остаётся как было: папка data (подписки, настройки, вход в аккаунт подписки, свои серверы и правила),
 bin (ядро Xray и списки сайтов), python (встроенный Python сборки). Заменяется только код программы.
@@ -42,7 +42,7 @@ def current_version() -> str:
 
 
 def find_zip(args: list[str]) -> str:
-    """Архив: перетащенный на «Обновить.bat» или самый новый VedomyjVPN-*.zip в Загрузках, на рабочем столе,
+    """Архив: перетащенный на «Обновить.bat» или самый новый Enigma-*.zip (или старый VedomyjVPN-*.zip) в Загрузках, на рабочем столе,
     рядом с программой."""
     for a in args:
         if a.lower().endswith(".zip") and os.path.isfile(a):
@@ -52,8 +52,10 @@ def find_zip(args: list[str]) -> str:
               os.path.join(home, "OneDrive", "Desktop"), os.path.dirname(APP_DIR), APP_DIR]
     found = []
     for place in places:
-        found += glob.glob(os.path.join(place, "VedomyjVPN*.zip"))
-    found = [f for f in set(found) if os.path.isfile(f)]
+        found += glob.glob(os.path.join(place, "VedomyjVPN*.zip")) + glob.glob(os.path.join(place, "Enigma*.zip"))
+    # файлы для Telegram (обновление …-update.zip и списки Enigma-lists-…) — не архивы программы
+    found = [f for f in set(found) if os.path.isfile(f) and "-update" not in os.path.basename(f)
+             and "-lists-" not in os.path.basename(f)]
     return max(found, key=os.path.getmtime) if found else ""
 
 
@@ -65,7 +67,7 @@ def read_zip(path: str) -> tuple[zipfile.ZipFile, str, str]:
              and n.count("/") <= 2]
     roots = [r for r in roots if r + "main.py" in names]
     if not roots:
-        raise RuntimeError("это не архив VEDOMYJ VPN (внутри нет main.py и pult)")
+        raise RuntimeError("это не архив Enigma (внутри нет main.py и pult)")
     root = min(roots, key=len)
     version = version_of(z.read(root + "pult/__init__.py").decode("utf-8", "replace"))
     return z, root, version
@@ -183,12 +185,12 @@ def main(args: list[str]) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ask = "--yes" not in args
     no_start = "--no-start" in args
-    say("Обновление VEDOMYJ VPN поверх старой версии")
+    say("Обновление Enigma поверх старой версии")
     say("Подписки, настройки и вход в аккаунт подписки остаются — папка data не трогается.")
     say()
     path = find_zip([a for a in args if not a.startswith("--")])
     if not path:
-        say("Не нашёл архив с новой версией (VedomyjVPN-….zip) в Загрузках, на рабочем столе и рядом с программой.")
+        say("Не нашёл архив с новой версией (Enigma-….zip) в Загрузках, на рабочем столе и рядом с программой.")
         say("Перетащи архив мышкой на файл «Обновить.bat».")
         return 1
     try:

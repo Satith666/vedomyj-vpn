@@ -1,4 +1,4 @@
-/* VEDOMYJ VPN для Android — тот же язык, что у программы для Windows: тёмно-синяя приборная панель,
+/* Enigma для Android — тот же язык, что у программы для Windows: тёмно-синяя приборная панель,
    янтарь для действий, зелёный / жёлтый / красный — только для состояния связи. */
 
 :root, html[data-theme="dark"] {
@@ -464,7 +464,7 @@ details.card-pad .btns { margin-top: 10px; }
 .nw-res.busy { color: var(--muted); }
 .nw-res p { margin: 0; }
 .nw-steps { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
-@media (max-width: 340px) { .nw-row { grid-template-columns: 1fr; } }
+@media (max-width: 340px) { .nw-row { grid-template-columns: minmax(0, 1fr); } }
 .dns-recs { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; font-size: 13px; }
 .dns-recs > div { display: grid; grid-template-columns: 34px 1fr auto 1fr; gap: 6px; align-items: center; padding: 8px 10px;
   border-radius: 10px; border: 1px solid var(--line); }

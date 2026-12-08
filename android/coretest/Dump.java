@@ -57,6 +57,23 @@ public class Dump {
                 out.println(Json.canonical(names));
             }
         }
+        if (mode.equals("listsinstall")) {
+            // 1.34: a[1] — папка с файлами из dump.py listspkg, a[2] — открытый ключ (модуль)
+            File dir = new File(a[1]);
+            StringBuilder res = new StringBuilder();
+            String[][] cases = {{"good.zip", a[2]}, {"unsigned.zip", a[2]}, {"tampered.zip", ""}, {"unsigned.zip", ""}};
+            for (String[] c : cases) {
+                File assets = new File(dir, "assets-" + c[0] + "-" + c[1].length());
+                try {
+                    GeoFile.Info i = GeoFile.install(new File(dir, c[0]), assets, c[1], 65537);
+                    long n = new File(assets, "geosite.dat").length();
+                    res.append(c[0]).append(":ok ").append(i.date).append(i.trusted ? " signed " : " ").append(n).append("; ");
+                } catch (Engine.UserError e) {
+                    res.append(c[0]).append(":no; ");
+                }
+            }
+            out.println(res.toString().trim());
+        }
         if (mode.equals("updateverify")) {
             Map<String, Object> v = Json.parseObject(updIn.toString());
             Map<String, Object> ok = Update.unpack(Json.map(v, "signed"), Json.str(v, "n"), Json.num(v, "e", 65537));

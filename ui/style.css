@@ -1,4 +1,4 @@
-/* VEDOMYJ VPN — компактное окно: тёмно-синяя приборная панель, янтарь для действий,
+/* Enigma — компактное окно: тёмно-синяя приборная панель, янтарь для действий,
    зелёный / жёлтый / красный — только для состояния связи. */
 
 :root, html[data-theme="dark"] {
@@ -405,7 +405,7 @@ button.list-row:hover { background: var(--panel-2); }
   .page { padding: 12px 12px 24px; }
   .hero-top { flex-wrap: wrap; }
   .hero-act { align-self: auto; }
-  .selects, .dpi { grid-template-columns: 1fr; }
+  .selects, .dpi { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .srv { grid-template-columns: 34px minmax(0, 1fr) 80px 32px; }
   .srv .proto { display: none; }
@@ -413,7 +413,7 @@ button.list-row:hover { background: var(--panel-2); }
   .svc-row > .route-cell { grid-column: 1 / -1; }
   .svc-row.t-head > :nth-child(5) { display: none; }
   .svc-row > :nth-child(4) { display: none; }
-  .lists, .form-grid, .feat-more { grid-template-columns: 1fr; }
+  .lists, .form-grid, .feat-more { grid-template-columns: minmax(0, 1fr); }
   .more-nav span { display: none; }
   .search { max-width: none; }
   .srv-head { flex-wrap: wrap; }
@@ -429,7 +429,7 @@ button.list-row:hover { background: var(--panel-2); }
 .soon.rec { background: var(--good-soft); color: var(--good); }
 .addr { font: 13px Consolas, "Cascadia Mono", monospace; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; white-space: nowrap; }
 .site-res { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); font-size: 13.5px; }
-@media (max-width: 640px) { .tips { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .tips { grid-template-columns: minmax(0, 1fr); } }
 
 .lang-btn { height: 30px; min-width: 38px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent;
   color: var(--soft); font: 600 12px var(--font-num); letter-spacing: .03em; flex: none; }
@@ -501,7 +501,7 @@ button.list-row:hover { background: var(--panel-2); }
 .dns-recs td { padding: 6px; border-bottom: 1px solid var(--line); color: var(--text); overflow-wrap: anywhere; }
 .dns-recs th:first-child, .dns-recs td:first-child { width: 44px; }
 .dns-recs code { font-size: 12.5px; user-select: all; }
-@media (max-width: 640px) { .qr-wrap { grid-template-columns: 1fr; } .qr-view { order: -1; } }
+@media (max-width: 640px) { .qr-wrap { grid-template-columns: minmax(0, 1fr); } .qr-view { order: -1; } }
 
 /* свой сервер */
 .vps-item { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
@@ -520,7 +520,7 @@ button.list-row:hover { background: var(--panel-2); }
 .hs-row > span { min-width: 64px; color: var(--soft); font-size: 13px; }
 .hs-qr { width: 180px; height: 180px; }
 .warn-text { color: var(--warn); }
-@media (max-width: 640px) { .hs-grid { grid-template-columns: 1fr; } .hs-qr { order: -1; } }
+@media (max-width: 640px) { .hs-grid { grid-template-columns: minmax(0, 1fr); } .hs-qr { order: -1; } }
 .inline-ico.soft { color: var(--soft); }
 .hint:has(> .inline-ico) { display: flex; gap: 6px; align-items: flex-start; }
 
@@ -573,7 +573,7 @@ button.list-row:hover { background: var(--panel-2); }
 @media (max-width: 640px) {
   .route-add { flex-wrap: wrap; }
   .route-add select.input { width: 100%; }
-  .proxy-form { grid-template-columns: 1fr; }
+  .proxy-form { grid-template-columns: minmax(0, 1fr); }
   .proxy-form .px-chain-new { grid-column: auto; }
   .site-row { grid-template-columns: minmax(0, 1fr) 150px 32px; }
   .px-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -591,7 +591,7 @@ button.list-row:hover { background: var(--panel-2); }
   .feat-row:has(.seg) { flex-wrap: wrap; }
   .feat-row .seg { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: 12px; }
   .feat-row .seg button { padding: 6px 4px; font-size: 12px; border-radius: 9px; }
-  .lists.two { grid-template-columns: 1fr; }
+  .lists.two { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 460px) { .feat-row .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -712,7 +712,7 @@ button.list-row:hover { background: var(--panel-2); }
 /* ---------- главный экран: «Пульт» (связь слева, способ и переключатели справа) ---------- */
 .page:has(> .console) { max-width: 1060px; }
 .con-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 860px) { .con-grid { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .con-grid { grid-template-columns: minmax(0, 1fr); } }
 .con-card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
 .con-main { display: flex; flex-direction: column; gap: 18px; padding: 22px; }
 .con-main .hero-top { align-items: center; }
@@ -778,7 +778,7 @@ button.list-row:hover { background: var(--panel-2); }
 
 /* «Ещё» → «Подключение»: маршрутизация, вход, движок */
 .more-selects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 4px 14px 14px; }
-@media (max-width: 760px) { .more-selects { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .more-selects { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- Семья ---------- */
 #familyBtn { position: relative; }
@@ -801,7 +801,7 @@ button.list-row:hover { background: var(--panel-2); }
 .con-main { padding: 26px; }
 .con-main .hero-top { gap: 18px; }
 .con-main .power { margin: 4px; }                       /* свечение кнопки не упирается в край карточки */
-@media (max-width: 1040px) { .con-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1040px) { .con-grid { grid-template-columns: minmax(0, 1fr); } }
 .con-main .hero-top { flex-wrap: wrap; row-gap: 10px; }
 .m-opt .m-text small { white-space: normal; overflow: hidden; text-overflow: clip; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
@@ -818,9 +818,9 @@ button.list-row:hover { background: var(--panel-2); }
   .route-add { flex-wrap: wrap; }
   .route-add select.input { width: 100%; }
   .route-add .btn { flex: 1 1 auto; }
-  .proxy-form { grid-template-columns: 1fr; }
+  .proxy-form { grid-template-columns: minmax(0, 1fr); }
   .proxy-form .px-chain-new { grid-column: auto; }
-  .lists, .lists.two { grid-template-columns: 1fr; }
+  .lists, .lists.two { grid-template-columns: minmax(0, 1fr); }
   .site-row { grid-template-columns: minmax(0, 1fr) 150px 32px; }
   .px-row { grid-template-columns: minmax(0, 1fr) auto; }
   .px-check { grid-column: 1 / -1; }
@@ -838,7 +838,7 @@ button.list-row:hover { background: var(--panel-2); }
 }
 .tg-row { padding: 12px 10px; }
 .proxy-form { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(190px, max-content); }
-@media (max-width: 860px) { .proxy-form { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .proxy-form { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- Компактные кнопки (1.16.2): ниже кнопки, плитки способов и рамки; отступы текста не меньше 9 px ---------- */
 .topbar { height: 50px; }
@@ -899,7 +899,7 @@ textarea.input { height: auto; }
 .nw-res p { margin: 0; }
 .nw-steps summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .nw-steps ul { margin: 6px 0 0; padding-left: 18px; color: var(--soft); font-size: 13px; }
-@media (max-width: 380px) { .nw-row { grid-template-columns: 1fr; } }
+@media (max-width: 380px) { .nw-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* 1.19: проверка блокировки рекламы и «Монстр» */
 .chk-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
@@ -1056,7 +1056,7 @@ textarea.input { height: auto; }
 .tg-grid .tg-text small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tg-grid .tg-ctl { gap: 8px; }
 .tg-grid .tg-dd { width: 28px; height: 28px; }
-@media (max-width: 520px) { .tg-grid { grid-template-columns: 1fr; } .opt-head { flex-wrap: wrap; } }
+@media (max-width: 520px) { .tg-grid { grid-template-columns: minmax(0, 1fr); } .opt-head { flex-wrap: wrap; } }
 
 /* «Путь трафика»: бегущий огонёк рисуется фоном самой линии (без отдельного слоя — он съезжал с линии) */
 .rt-line, .con-main .rt-line { overflow: visible; height: 2px; align-self: center; }
@@ -1144,7 +1144,7 @@ textarea.input { height: auto; }
 /* 1.31.1: «Настройки» — окно, как «Что не работает?»: переключатели по две в ряд */
 .quick-modal { max-width: 620px; }
 .quick-modal .tg-grid .tg-row { background: var(--panel-2); }
-@media (max-width: 560px) { .quick-modal .tg-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .quick-modal .tg-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* 1.31.1: окна не прыгают — стоят у верха экрана (а не по центру), меняется только их низ; у «Что не работает?»
    место под вкладку постоянное, поэтому при переключении «Сервис / Программа / Сайт» окно не меняет размер */
@@ -1205,7 +1205,7 @@ textarea.input { height: auto; }
 @container card (max-width: 520px) {
   .con-main .rt-text { display: none; }
   .con-main .route .rt-row { justify-content: space-between; }
-  .con-main .home-selects { grid-template-columns: 1fr; }
+  .con-main .home-selects { grid-template-columns: minmax(0, 1fr); }
   .con-main .method-row { grid-template-columns: minmax(0, 1fr) auto; }
   .con-main .method-row .con-title { display: none; }
   .live-strip .lv { padding: 8px 10px; }
@@ -1341,15 +1341,8 @@ html[data-theme="light"] { --ctl: #F4F6FB; --ctl-hover: #E9EDF6; --ctl-line: #C3
 .dd-btn:hover, .search:focus-within, .input:hover { border-color: var(--ctl-line-hover); }
 .input:focus { border-color: var(--accent-line); }
 
-/* 1.33 → 1.34: подписи слева от списков и плотные отступы — всегда, а не только в невысоком окне:
-   панель одного вида при любом размере окна; высокое окно — лишнее место между списками и подвалом */
-#hero .con-main { gap: 10px; padding: 18px; }
-#hero .con-main .home-selects { row-gap: 8px; }
-#hero .con-main .sel-wrap { flex-direction: row; align-items: center; gap: 10px; }
-#hero .con-main .sel-wrap > .sel-label { flex: 0 0 104px; }
-#hero .con-main .sel-wrap > :not(.sel-label) { flex: 1 1 auto; min-width: 0; }
-#hero .con-main .con-foot { padding-top: 10px; gap: 8px; }
-@media (max-height: 640px) and (min-width: 760px) { #hero .con-main { gap: 8px; padding-top: 12px; padding-bottom: 12px; } }
+/* 1.34: подписи — над списками, как было (так хотел владелец), и это не меняется от высоты окна.
+   Невысокое окно — панель листается внутри себя, раскладка та же. */
 
 /* 1.33: обновление из Telegram-файла — значок в шапке и кнопки в «Обновлениях» */
 .upd-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px;
@@ -1532,3 +1525,6 @@ select.input option { background: var(--panel); color: var(--text); }
 #hero .con-main .method-row { gap: 8px; }
 #hero .con-main .m-pick { padding-left: 10px; padding-right: 10px; gap: 7px; }
 #hero .con-main .method-row > .btn { padding: 0 11px; }
+
+/* 1.34: шапка списка серверов ровно по правому краю карточек (место под полосу прокрутки меряет app.js) */
+#srvSection > .srv-head { padding-right: var(--list-gutter, 0px); }

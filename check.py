@@ -1,4 +1,4 @@
-"""Полная проверка VEDOMYJ VPN на этом компьютере. Запуск: Проверка.bat (или python check.py).
+"""Полная проверка Enigma на этом компьютере. Запуск: Проверка.bat (или python check.py).
 
 Проверяет код (самопроверка на имитации серверов), ядро Xray, списки сайтов, порты, системный прокси,
 интернет, подписки, серверы и сервисы. Ничего не меняет в настройках. Отчёт сохраняется в data/reports.
@@ -35,7 +35,7 @@ def main() -> None:
     i18n.set_lang(engine.settings.get("lang", "ru"))
     engine.load_cached()  # без запуска фоновых задач и без изменения системных настроек
     running = app_running()
-    print(diagnostics.T("Проверяю VEDOMYJ VPN… Это займёт до пары минут.", "Checking VEDOMYJ VPN… This takes up to a couple of minutes."))
+    print(diagnostics.T("Проверяю Enigma… Это займёт до пары минут.", "Checking Enigma… This takes up to a couple of minutes."))
     report = diagnostics.run(engine, progress=lambda text: print("  " + text), app_running=running)
     print("\n" + report["text"].split("\n\n")[0] + "\n")
     for item in report["items"]:

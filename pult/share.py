@@ -133,7 +133,7 @@ def export(settings: dict, with_subs: bool = False, with_servers: bool = False) 
 def parse(data) -> dict:
     """Проверяет чужой файл. Возвращает {settings, subscriptions, servers, skipped}. Ничего не меняет."""
     if not isinstance(data, dict) or data.get("format") != FORMAT:
-        raise ValueError("Это не файл настроек VEDOMYJ VPN.")
+        raise ValueError("Это не файл настроек Enigma.")
     raw = data.get("settings")
     raw = raw if isinstance(raw, dict) else {}
     settings, skipped = {}, []

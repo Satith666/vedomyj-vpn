@@ -1,4 +1,4 @@
-"""Полная проверка VEDOMYJ VPN («Полная проверка.bat»): всё, что можно проверить на этом компьютере, — в одном отчёте.
+"""Полная проверка Enigma («Полная проверка.bat»): всё, что можно проверить на этом компьютере, — в одном отчёте.
 
 1. Код программы — самопроверка на имитации серверов (pult.selftest).
 2. Установка и настройки — ядро, списки, порты, интернет, подписки, серверы, сервисы (diagnostics.run).
@@ -431,7 +431,7 @@ def finish(c: Collector, engine, seconds: float) -> dict:
     warnings = sum(1 for i in c.items if i["level"] == "warn")
     marks = {"ok": "[OK]", "info": "[i]", "warn": "[!]", "skip": "[-]",
              "error": "[ОШИБКА]" if i18n.lang() == "ru" else "[ERROR]"}
-    lines = [f"VEDOMYJ VPN {APP_VERSION} — {T('полная проверка', 'full check')} {time.strftime('%Y-%m-%d %H:%M')}",
+    lines = [f"Enigma {APP_VERSION} — {T('полная проверка', 'full check')} {time.strftime('%Y-%m-%d %H:%M')}",
              f"{platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}",
              T(f"Ошибок: {errors}, предупреждений: {warnings}, заняло {round(seconds)} с",
                f"Errors: {errors}, warnings: {warnings}, took {round(seconds)} s")]

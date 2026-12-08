@@ -38,7 +38,7 @@
         android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="VEDOMYJ VPN"
+        android:label="Enigma"
         android:supportsRtl="true"
         android:theme="@style/Theme.Pult"
         android:usesCleartextTraffic="true"
@@ -59,6 +59,15 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- 1.34: файл списков сайтов из Telegram («Открыть с помощью» → Enigma) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <!-- нажатие на ссылку сервера -->
             <intent-filter>
@@ -93,7 +102,7 @@
             android:name=".phone.QuickTile"
             android:exported="true"
             android:icon="@drawable/ic_stat"
-            android:label="VEDOMYJ VPN"
+            android:label="Enigma"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -103,7 +112,7 @@
         <receiver
             android:name=".phone.VpnWidget"
             android:exported="false"
-            android:label="VEDOMYJ VPN">
+            android:label="Enigma">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

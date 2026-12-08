@@ -1,0 +1,70 @@
+# Списки заблокированных сайтов для Telegram-канала (1.34): раз в неделю и по кнопке.
+# Скачивает свежие geosite.dat и geoip.dat (runetfreedom/russia-v2ray-rules-dat), собирает файл
+# Enigma-lists-<дата>.zip (подписан секретом RELEASE_KEY, если он есть) и текст поста. Итог — ЧЕРНОВИК выпуска
+# «Списки <дата>» на GitHub (его видит только владелец) и раздел Artifacts этого запуска. В канал — руками.
+name: Списки сайтов
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"   # понедельник, 09:17 по Москве
+
+permissions:
+  contents: write
+
+jobs:
+  lists:
+    name: Файл списков для Telegram
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Скачать списки
+        run: |
+          mkdir -p geo
+          base=https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download
+          for f in geosite.dat geoip.dat; do
+            curl -fsSL --retry 3 -o "geo/$f" "$base/$f"
+          done
+          ls -la geo
+          tag=$(curl -fsSL https://api.github.com/repos/runetfreedom/russia-v2ray-rules-dat/releases/latest | python3 -c "import json,sys;print(json.load(sys.stdin).get('tag_name',''))" || true)
+          echo "SOURCE=runetfreedom/russia-v2ray-rules-dat ${tag}" >> "$GITHUB_ENV"
+
+      - name: Файл для Telegram
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          python build/release_files.py lists geo out "$SOURCE"
+          if [ -z "$RELEASE_KEY" ]; then
+            echo "::warning::Секрета RELEASE_KEY нет — файл списков без подписи."
+          fi
+
+      - name: Проверка файла
+        run: |
+          python - <<'PY'
+          import glob, sys
+          sys.path.insert(0, ".")
+          from pult import geofile
+          path = glob.glob("out/Enigma-lists-*.zip")[0]
+          info = geofile.inspect(path, key={})
+          print(path, info)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Списки-для-Telegram
+          path: out/
+
+      - name: Черновик выпуска
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=$(date -u +%Y-%m-%d)
+          tag="lists-$d"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --title "Списки $d" --notes-file out/lists-post.txt
+          gh release upload "$tag" out/Enigma-lists-*.zip out/lists-post.txt --clobber

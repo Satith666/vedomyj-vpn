@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
         handleIntent(intent);
     }
 
-    /** Ссылка или текст, присланные из другого приложения («Поделиться» → VEDOMYJ VPN), и кнопка в шторке. */
+    /** Ссылка или текст, присланные из другого приложения («Поделиться» → Enigma), и кнопка в шторке. */
     private String pendingPage;
 
     private void handleIntent(Intent intent) {
@@ -164,6 +164,14 @@ public final class MainActivity extends Activity {
             flushIncoming();
             return;
         }
+        android.net.Uri data = intent.getData();
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && data != null
+                && ("content".equals(data.getScheme()) || "file".equals(data.getScheme()))) {
+            // 1.34: файл из Telegram («Открыть с помощью» → Enigma) — списки сайтов Enigma-lists-….zip
+            intent.setAction(Intent.ACTION_MAIN);
+            importFile(data);
+            return;
+        }
         String text = null;
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
             text = intent.getStringExtra(Intent.EXTRA_TEXT);
@@ -175,6 +183,56 @@ public final class MainActivity extends Activity {
             intent.setAction(Intent.ACTION_MAIN);
             flushIncoming();
         }
+    }
+
+    /** Копия файла во временную папку (у приложения нет доступа к чужим папкам) — и в движок. */
+    private void importFile(final android.net.Uri uri) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.io.File tmp = new java.io.File(getCacheDir(), "incoming-lists.zip");
+                long max = com.pultvpn.app.core.GeoFile.MAX_FILE;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                     java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
+                    if (in == null) {
+                        throw new java.io.IOException("no stream");
+                    }
+                    byte[] buf = new byte[1 << 16];
+                    long got = 0;
+                    for (int r; (r = in.read(buf)) > 0; ) {
+                        got += r;
+                        if (got > max) {
+                            throw new java.io.IOException("too big");
+                        }
+                        out.write(buf, 0, r);
+                    }
+                } catch (Exception e) {
+                    tmp.delete();
+                    toast(com.pultvpn.app.core.Text.t("Не получилось открыть файл.", "Could not open the file."));
+                    return;
+                }
+                if (!com.pultvpn.app.core.GeoFile.isListsFile(tmp)) {
+                    tmp.delete();
+                    toast(com.pultvpn.app.core.Text.t("Это не файл списков Enigma. Обновление приложения — файл .apk.",
+                            "This isn't an Enigma lists file. App updates come as an .apk file."));
+                    return;
+                }
+                if (App.engine() == null || !App.engine().importListsFile(tmp)) {
+                    tmp.delete();
+                    toast(com.pultvpn.app.core.Text.t("Подожди: сейчас идёт другое обновление — открой файл ещё раз чуть позже.",
+                            "Wait: another update is running — open the file again a bit later."));
+                }
+            }
+        }, "import-file").start();
+    }
+
+    private void toast(final String text) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.widget.Toast.makeText(MainActivity.this, text, android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void flushIncoming() {
@@ -323,7 +381,7 @@ public final class MainActivity extends Activity {
             web.setVisibility(View.VISIBLE);
             return;
         }
-        Intent i = km.createConfirmDeviceCredentialIntent("VEDOMYJ VPN",
+        Intent i = km.createConfirmDeviceCredentialIntent("Enigma",
                 Text.t("Подтверди, что это ты", "Confirm it's you"));
         if (i == null) {
             unlocked = true;
@@ -671,7 +729,7 @@ public final class MainActivity extends Activity {
                         Intent i = new Intent(Intent.ACTION_SEND);
                         i.setType("text/plain");
                         i.putExtra(Intent.EXTRA_TEXT, Json.str(a, "text"));
-                        startActivity(Intent.createChooser(i, "VEDOMYJ VPN"));
+                        startActivity(Intent.createChooser(i, "Enigma"));
                     }
                 });
                 return true;
@@ -710,14 +768,14 @@ public final class MainActivity extends Activity {
                         } else {
                             i.putExtra(Intent.EXTRA_TEXT, Json.str(a, "text"));
                         }
-                        startActivity(Intent.createChooser(i, "VEDOMYJ VPN"));
+                        startActivity(Intent.createChooser(i, "Enigma"));
                     }
                 });
                 return true;
             }
             case "copy": {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("VEDOMYJ VPN", Json.str(a, "text")));
+                cm.setPrimaryClip(ClipData.newPlainText("Enigma", Json.str(a, "text")));
                 return true;
             }
             case "paste": {

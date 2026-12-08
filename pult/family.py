@@ -142,7 +142,7 @@ def parse_invite(text: str) -> dict | None:
     except (ValueError, KeyError, TypeError, UnicodeDecodeError):
         raise FamilyError("Приглашение повреждено — попроси прислать его заново.") from None
     if d.get("v") != 1 or len(secret) != 32:
-        raise FamilyError("Приглашение от другой версии программы — обнови VEDOMYJ VPN.")
+        raise FamilyError("Приглашение от другой версии программы — обнови Enigma.")
     return {"helper": str(d.get("h") or "")[:40] or "Помощник", "device": str(d.get("d") or "")[:40], "secret": secret}
 
 

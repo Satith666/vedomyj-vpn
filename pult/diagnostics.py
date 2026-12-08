@@ -125,20 +125,20 @@ def run(e, include_selftest: bool = True, stop=None, progress=None, app_running:
         if netutil.is_port_free(port):
             r.ok(T(f"Порт {port} свободен", f"Port {port} is free"))
         elif e.core_running or app_running:
-            r.ok(T(f"Порт {port} занят самой программой", f"Port {port} is used by VEDOMYJ VPN itself"))
+            r.ok(T(f"Порт {port} занят самой программой", f"Port {port} is used by Enigma itself"))
         else:
             r.error(T(f"Порт {port} занят другой программой", f"Port {port} is used by another program"),
                     T("Закрой Happ, v2rayN и другие VPN-клиенты или поменяй порт.", "Close other VPN clients or change the port."))
     if sysproxy.IS_WINDOWS:
         ours = sysproxy.is_ours(int(e.settings["http_port"]))
         if e.core_running and e.settings.get("system_proxy"):
-            (r.ok if ours else r.warn)(T("Системный прокси Windows указывает на программу", "Windows system proxy points to VEDOMYJ VPN") if ours
+            (r.ok if ours else r.warn)(T("Системный прокси Windows указывает на программу", "Windows system proxy points to Enigma") if ours
                                        else T("Системный прокси Windows перехватила другая программа",
                                               "Another program took over the Windows system proxy"))
         elif ours and not (e.core_running or app_running):
             r.error(T("Системный прокси остался включённым, хотя программа не подключена",
                       "System proxy is still on while Pult is not connected"),
-                    T("Запусти программу — она сама восстановит настройки.", "Start VEDOMYJ VPN — it restores the settings itself."))
+                    T("Запусти программу — она сама восстановит настройки.", "Start Enigma — it restores the settings itself."))
         else:
             r.ok(T("Системный прокси в порядке", "System proxy is fine"))
 
@@ -239,7 +239,7 @@ def run(e, include_selftest: bool = True, stop=None, progress=None, app_running:
         res = services.check_all({"direct": None, "vpn": False, "current": int(e.settings["http_port"])}, stop_event=stop)
         _report_services(r, res)
     else:
-        r.warn(T("Программа не подключена — сервисы через VPN не проверены", "VEDOMYJ VPN is not connected — services via VPN were not checked"),
+        r.warn(T("Программа не подключена — сервисы через VPN не проверены", "Enigma is not connected — services via VPN were not checked"),
                T("Подключись и запусти проверку ещё раз.", "Connect and run the check again."))
 
     # --- режим TUN ---
@@ -521,7 +521,7 @@ def finish(r: Report, e) -> dict:
     warnings = sum(1 for i in r.items if i["level"] == "warn")
     marks = {"ok": "[OK]", "info": "[i]", "warn": "[!]", "error": "[ОШИБКА]" if i18n.lang() == "ru" else "[ERROR]"}
     state = T("подключено", "connected") if e.connected else T("не подключено", "not connected")
-    lines = [f"VEDOMYJ VPN {APP_VERSION} — {T('проверка программы', 'program check')} {time.strftime('%Y-%m-%d %H:%M')}",
+    lines = [f"Enigma {APP_VERSION} — {T('проверка программы', 'program check')} {time.strftime('%Y-%m-%d %H:%M')}",
              f"{platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}, "
              f"Xray {getattr(e, 'xray_ver', '') or '?'}",
              T("Состояние: ", "Status: ") + state,

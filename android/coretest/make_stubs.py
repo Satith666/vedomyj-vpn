@@ -14,6 +14,7 @@ S["android.content.Context"] = """public abstract class Context {
   public abstract Context getApplicationContext();
   public android.content.pm.ApplicationInfo getApplicationInfo() { return null; }
   public abstract java.io.File getFilesDir();
+  public java.io.File getCacheDir() { return null; }
   public abstract ContentResolver getContentResolver();
   public abstract Object getSystemService(String name);
   public abstract String getPackageName();
@@ -356,6 +357,11 @@ S["android.view.WindowInsets"] = """public final class WindowInsets {
 S["android.view.WindowInsetsController"] = """public interface WindowInsetsController {
   int APPEARANCE_LIGHT_STATUS_BARS = 8, APPEARANCE_LIGHT_NAVIGATION_BARS = 16;
   void setSystemBarsAppearance(int appearance, int mask);
+}"""
+S["android.widget.Toast"] = """public class Toast {
+  public static final int LENGTH_SHORT = 0, LENGTH_LONG = 1;
+  public static Toast makeText(android.content.Context c, CharSequence text, int duration) { return new Toast(); }
+  public void show() {}
 }"""
 S["android.widget.FrameLayout"] = """public class FrameLayout extends android.view.ViewGroup {
   public FrameLayout(android.content.Context c) { super(c); }

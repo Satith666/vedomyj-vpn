@@ -59,7 +59,7 @@ public final class QuickTile extends TileService {
         }
         String st = App.engine().status();
         t.setState("off".equals(st) ? Tile.STATE_INACTIVE : Tile.STATE_ACTIVE);
-        t.setLabel("VEDOMYJ VPN");
+        t.setLabel("Enigma");
         t.updateTile();
     }
 }

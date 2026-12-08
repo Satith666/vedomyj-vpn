@@ -76,7 +76,7 @@ jobs:
           AVER=$(grep -oP "versionName '\K[^']+" android/app/build.gradle)
           mkdir -p out
           cp art/VedomyjVPN-PC/* out/
-          cp art/VedomyjVPN-Android/*universal*.apk "out/VedomyjVPN-$AVER.apk"
+          cp art/VedomyjVPN-Android/*universal*.apk "out/Enigma-$AVER.apk"
           python3 build/release_files.py post out "$AVER"
           python3 build/changelog_notes.py "$VER" > notes.md
           echo "TAG=v$VER" >> "$GITHUB_ENV"
@@ -86,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "VEDOMYJ VPN $TAG" --notes-file notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "Enigma $TAG" --notes-file notes.md
           gh release upload "$TAG" out/* --clobber
 
       - uses: actions/upload-artifact@v4

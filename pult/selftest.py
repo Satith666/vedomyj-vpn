@@ -459,7 +459,7 @@ def install_fakes():
     tester.DATA_TIMEOUT = 3.0
     netutil.DOH_SERVERS = [(f"http://127.0.0.1:{WEB}/doh", "", "")]  # защищённый DNS — местный, без интернета
     netutil.CAPTIVE_URL = f"http://127.0.0.1:{WEB}/captive"  # «страница входа» Wi-Fi — по команде теста
-    # системный прокси Windows (например, работающий VEDOMYJ VPN) не должен влиять на самопроверку
+    # системный прокси Windows (например, работающий Enigma) не должен влиять на самопроверку
     netutil.system_proxy_url = lambda: None
     services.exit_info = lambda port: {"ip": "203.0.113.5", "loc": "NL", "error": ""}
 
@@ -2446,7 +2446,7 @@ def t_update_file():
         os.makedirs(dl)
         good = os.path.join(dl, "VedomyjVPN-99.1.0-update (1).zip")  # Telegram при повторе добавляет « (1)»
         update.make_package(app, good, "99.1.0", "Что нового", rel)
-        unsigned = os.path.join(dl, "VedomyjVPN-99.2.0-update.zip")
+        unsigned = os.path.join(dl, "Enigma-99.2.0-update.zip")  # 1.34: новое имя; старое (выше) тоже находится
         update.make_package(app, unsigned, "99.2.0", "Подделка", None)
         update.make_package(app, os.path.join(dl, "VedomyjVPN-0.1.0-update.zip"), "0.1.0", "старая", rel)
         found = update.find_files([dl])
@@ -2501,8 +2501,8 @@ def t_update_file():
             pass
         # пост для канала и ключ в сборку
         post = release_files.post_text(engmod.APP_VERSION, "1.30.0")
-        check(engmod.APP_VERSION in post and f"VedomyjVPN-{engmod.APP_VERSION}-setup.exe" in post
-              and f"VedomyjVPN-{engmod.APP_VERSION}-update.zip" in post, f"текст поста: {post[:120]}")
+        check(engmod.APP_VERSION in post and f"Enigma-{engmod.APP_VERSION}-setup.exe" in post
+              and f"Enigma-{engmod.APP_VERSION}-update.zip" in post, f"текст поста: {post[:120]}")
         src = os.path.join(tmp, "src")
         os.makedirs(os.path.join(src, "pult"))
         _sh.copy(os.path.join(APP_DIR, "pult", "update.py"), os.path.join(src, "pult", "update.py"))
@@ -2518,6 +2518,110 @@ def t_update_file():
         text = open(os.path.join(src, "pult", "update.py"), encoding="utf-8").read()
         check(f'PUBLIC_KEY: dict = {{"n": {rel["n"]}, "e": 65537}}' in text and '"d"' not in text.split("PUBLIC_KEY: dict")[1][:200],
               "в программу попадает только открытая часть ключа")
+    finally:
+        update.PUBLIC_KEY, update.download_dirs = old_key, old_dirs
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Окно не сжимается меньше 440 × 520 (с учётом масштаба Windows), большое окно не трогается")
+def t_winsize():
+    from pult import winsize
+    check(winsize.needed(1180, 760, 1.0) is None, "большое окно не трогается")
+    check(winsize.needed(210, 470, 1.0) == (440, 520), "узкое и низкое — до наименьшего")
+    check(winsize.needed(300, 900, 1.5) == (660, 900), "масштаб 150 %: ширина в пикселях экрана, высота своя")
+    check(winsize.needed(440, 520, 1.0) is None, "ровно наименьшее — не трогаем")
+    m = winsize.MinSize()
+    started = m.start()
+    m.stop()
+    check(started == (os.name == "nt"), "следит только в Windows")
+
+
+@case("Списки сайтов файлом из Telegram: подпись, суммы, «Загрузки», установка, подделка и «бомба» не ставятся")
+def t_geo_file():
+    import zipfile as _zf
+    from pult import geofile, update
+    sys.path.insert(0, os.path.join(APP_DIR, "build"))
+    import release_files
+    import release_keys
+    rel = release_keys.generate(1024)
+    pub = {"n": int(rel["n"]), "e": int(rel["e"])}
+    old_key, old_dirs = dict(update.PUBLIC_KEY), update.download_dirs
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        src = os.path.join(tmp, "geo")
+        os.makedirs(src)
+        for name, fill in (("geosite.dat", b"S"), ("geoip.dat", b"I")):
+            with open(os.path.join(src, name), "wb") as f:
+                f.write(fill * 20_000 + name.encode())
+        dl = os.path.join(tmp, "Downloads")
+        os.makedirs(dl)
+        good = os.path.join(dl, "Enigma-lists-2099-01-05 (1).zip")
+        geofile.make_package(src, good, "2099-01-05", "runetfreedom test", rel)
+        fake = os.path.join(dl, "Enigma-lists-2099-02-01.zip")
+        geofile.make_package(src, fake, "2099-02-01", "чужой", None)
+        old = os.path.join(dl, "Enigma-lists-2001-01-01.zip")
+        geofile.make_package(src, old, "2001-01-01", "старый", rel)
+        check(geofile.is_lists_file(good) and not geofile.is_lists_file(os.path.join(tmp, "nope.zip")), "файл списков узнаётся по содержимому")
+        info = geofile.inspect(good, pub)
+        check(info["trusted"] and info["date"] == "2099-01-05" and not geofile.inspect(fake, pub)["trusted"], f"подпись: {info}")
+        # подменённый список внутри (размер тот же) — контрольная сумма не сходится
+        bad = os.path.join(dl, "bad.zip")
+        with _zf.ZipFile(good) as zi, _zf.ZipFile(bad, "w") as zo:
+            for n in zi.namelist():
+                data = zi.read(n)
+                zo.writestr(n, data if n != "geoip.dat" else b"X" * len(data))
+        for path, word in ((bad, "контрольная сумма"),):
+            try:
+                geofile.inspect(path, pub)
+                check(False, "испорченный файл списков не должен проходить")
+            except geofile.ListsError as exc:
+                check(word in str(exc), f"испорченный: {exc}")
+        # «бомба»: в описании маленький размер, а внутри — огромный файл
+        bomb = os.path.join(dl, "bomb.zip")
+        with _zf.ZipFile(good) as zi, _zf.ZipFile(bomb, "w", _zf.ZIP_DEFLATED) as zo:
+            zo.writestr("lists.json", zi.read("lists.json"))
+            zo.writestr("geosite.dat", b"\0" * (geofile.MAX_FILE + 1))
+            zo.writestr("geoip.dat", zi.read("geoip.dat"))
+        try:
+            geofile.inspect(bomb, pub)
+            check(False, "«бомба» не должна проходить")
+        except geofile.ListsError:
+            pass
+        # программа с ключом автора: в «Загрузках» находится подписанный и новее стоящих, подделка пропускается
+        update.PUBLIC_KEY = pub
+        update.download_dirs = lambda: [dl]
+        e = make_engine(tmp)
+        e.startup()
+        f = e.geo_file_scan()
+        check(f and f["date"] == "2099-01-05" and f["trusted"], f"найден подписанный файл, подделка и старый пропущены: {f}")
+        check(e.state()["app_update"]["geo_file"]["date"] == "2099-01-05", "окно видит файл списков")
+        ui = UIServer(os.path.join(APP_DIR, "ui"), "tok")
+        ui.engine = e
+        ui.dispatch("geo_file", {"path": fake})  # путь из окна не принимается — ставится найденный
+        wait_idle(e)
+        site = open(os.path.join(e.paths.bin_dir, "geosite.dat"), "rb").read()
+        check(site.endswith(b"geosite.dat") and len(site) == 20_011, "списки поставлены")
+        mark = open(os.path.join(e.paths.bin_dir, engmod.xray.GEO_MARK), encoding="utf-8").read()
+        check("Enigma-lists-2099-01-05" in mark and e.paths.geo_ready(), f"отметка об источнике: {mark!r}")
+        check(e.geo_file is None and e.geo_file_scan() is None, "поставленный файл больше не предлагается (свежее нет)")
+        try:
+            e.geo_from_file(fake)
+            check(False, "неподписанный файл в сборке с ключом не ставится")
+        except RuntimeError as exc:
+            check("не подписан" in str(exc), f"подделка: {exc}")
+        # выбранный в окне Windows файл списков (общая кнопка «Выбрать файл») уходит в установку списков
+        e._pick_update_file = lambda: good
+        check(e.update_from_file("pick")["date"] == "2099-01-05", "«Выбрать файл» узнаёт файл списков")
+        # сборка файла для канала и текст поста
+        out = os.path.join(tmp, "out")
+        made = release_files.make_lists(src, out, "runetfreedom test")
+        check(os.path.basename(made).startswith("Enigma-lists-") and geofile.inspect(made, {})["date"],
+              f"файл для канала: {os.path.basename(made)}")
+        post = open(os.path.join(out, "lists-post.txt"), encoding="utf-8").read()
+        check("Enigma-lists-" in post and "«Обновления»" in post, f"пост: {post[:80]}")
     finally:
         update.PUBLIC_KEY, update.download_dirs = old_key, old_dirs
         if e:
@@ -3703,7 +3807,7 @@ def t_whitelist():
 def t_background():
     check("--autostart" in autostart.command("/opt/pult"), "автозапуск должен запускать программу тихо, у часов")
     t = tray.Tray("x.ico", lambda: None, lambda: None, lambda: None, lambda k: k)
-    t.update(True, "VEDOMYJ VPN")
+    t.update(True, "Enigma")
     t.balloon("a", "b")
     t.stop()
     check(sys.platform == "win32" or not t.ok, "не в Windows значок не создаётся и ничего не ломает")
@@ -4963,7 +5067,7 @@ def t_i18n_static():
     skip_funcs = {"problem_report", "_busy_kind", "status_code", "human_bytes", "describe", "_collect_report",
                   "_hours_text"}
     skip_strings = set(links.STUB_WORDS) | {s["name"] for s in services.SERVICES} | {
-        "VEDOMYJ VPN", "работает", "не отвечает", "не поддерживается", "сообщение провайдера", "ошибка настроек",
+        "Enigma", "работает", "не отвечает", "не поддерживается", "сообщение провайдера", "ошибка настроек",
         "ошибка ядра", "медленно/обрыв", "проверяю…", "замер скорости…", "перестал отвечать", "<ссылка на подписку>",
         "Провайдер:", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
         *subscription.BLOCK_PAGE_MARKS, "страницу блокировки", *xray.VIRUS_WORDS,
@@ -6993,7 +7097,7 @@ def t_protect():
             time.sleep(0.05)
         check(not e.settings.get("collect_until") and e.collect_state()["report_ok"], "время вышло — отчёт готов сам")
         txt = ui.dispatch("collect_text", {})
-        check(txt.startswith("VEDOMYJ VPN") and "SECRETTOKEN123" not in txt, "текст отчёта для «Скопировать»")
+        check(txt.startswith("Enigma") and "SECRETTOKEN123" not in txt, "текст отчёта для «Скопировать»")
         e.settings["subscriptions"] = [m for m in e.settings["subscriptions"] if m["id"] != "x1"]
         # --- безопасный запуск ---
         e.shutdown()

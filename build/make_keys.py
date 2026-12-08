@@ -1,6 +1,6 @@
-"""Ключи подписи VEDOMYJ VPN — один раз, на своём компьютере («Создать ключи.bat»). Только стандартная библиотека.
+"""Ключи подписи Enigma — один раз, на своём компьютере («Создать ключи.bat»). Только стандартная библиотека.
 
-Создаёт в папке «Документы/VEDOMYJ VPN — ключи»:
+Создаёт в папке «Документы/Enigma — ключи»:
   • release_key.json   — ключ подписи обновлений для ПК: программа ставит файл обновления, только если он
                          подписан этим ключом (подделку из чужого канала не поставит);
   • android_key.pk8    — ключ подписи APK (PKCS#8) и android_cert.der — его сертификат (X.509): с ними каждая
@@ -115,7 +115,7 @@ def public_key_info(k: dict) -> bytes:
     return der_seq(RSA_ALG, _tlv(0x03, b"\x00" + der_seq(der_int(k["n"]), der_int(k["e"]))))
 
 
-def self_signed_cert(k: dict, cn: str = "VEDOMYJ VPN", org: str = "VEDOMYJ VPN", years: int = 30,
+def self_signed_cert(k: dict, cn: str = "Enigma", org: str = "Enigma", years: int = 30,
                      now: datetime.datetime | None = None) -> bytes:
     """Самоподписанный сертификат X.509 v3 для подписи APK (apksigner --cert)."""
     now = (now or datetime.datetime.now(datetime.timezone.utc)).replace(microsecond=0, tzinfo=None)
@@ -134,7 +134,7 @@ def self_signed_cert(k: dict, cn: str = "VEDOMYJ VPN", org: str = "VEDOMYJ VPN",
 def default_folder() -> str:
     home = os.path.expanduser("~")
     docs = os.path.join(home, "Documents")
-    return os.path.join(docs if os.path.isdir(docs) else home, "VEDOMYJ VPN — ключи")
+    return os.path.join(docs if os.path.isdir(docs) else home, "Enigma — ключи")
 
 
 def make(folder: str, release_bits: int = 3072, android_bits: int = 3072) -> dict:
@@ -178,7 +178,7 @@ def main() -> int:
         except (AttributeError, ValueError):
             pass
     folder = sys.argv[1] if len(sys.argv) > 1 else default_folder()
-    print("VEDOMYJ VPN — создаю ключи подписи (это займёт до минуты)…", flush=True)
+    print("Enigma — создаю ключи подписи (это займёт до минуты)…", flush=True)
     try:
         info = make(folder)
     except FileExistsError:

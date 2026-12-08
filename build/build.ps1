@@ -1,4 +1,4 @@
-﻿# VEDOMYJ VPN — сборка: установщик (.exe), портативная версия и версия с исходниками для нейросети.
+﻿# Enigma — сборка: установщик (.exe), портативная версия и версия с исходниками для нейросети.
 # Запуск: двойной щелчок по «Собрать.bat» в папке программы. Нужен интернет (скачивается Python с python.org).
 # Всё складывается в папку dist. Ничего не устанавливает в систему.
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ $dist = Join-Path $root 'dist'
 $cache = Join-Path $dist 'cache'
 $stage = Join-Path $dist 'VedomyjVPN'
 $source = Join-Path $dist 'source\VedomyjVPN'
-Write-Host "VEDOMYJ VPN $ver — сборка" -ForegroundColor Cyan
+Write-Host "Enigma $ver — сборка" -ForegroundColor Cyan
 
 function Step($text) { Write-Host "  - $text" }
 
@@ -81,7 +81,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Не собралась запускалка V
 
 # ---------- портативная версия ----------
 Step 'Упаковываю портативную версию'
-$portable = Join-Path $dist "VedomyjVPN-$ver-portable.zip"
+$portable = Join-Path $dist "Enigma-$ver-portable.zip"
 Remove-Item $portable -Force -ErrorAction SilentlyContinue
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $portable, [IO.Compression.CompressionLevel]::Optimal, $true)
 
@@ -92,19 +92,19 @@ Copy-Item -Path $portable -Destination $appZip -Force
 $code = (Get-Content -Path (Join-Path $PSScriptRoot 'installer.cs') -Raw -Encoding UTF8).Replace('%VERSION%', $ver)
 $codeFile = Join-Path $cache 'installer.cs'
 Set-Content -Path $codeFile -Value $code -Encoding UTF8
-$setup = Join-Path $dist "VedomyjVPN-$ver-setup.exe"
+$setup = Join-Path $dist "Enigma-$ver-setup.exe"
 & $csc @common "/out:$setup" "/resource:$appZip,app.zip" '/r:System.Windows.Forms.dll' '/r:System.Drawing.dll' `
     '/r:System.IO.Compression.dll' '/r:System.IO.Compression.FileSystem.dll' '/r:Microsoft.CSharp.dll' '/r:System.Core.dll' $codeFile
 if ($LASTEXITCODE -ne 0) { throw 'Не собрался установщик.' }
 
 # ---------- версия с исходниками ----------
 Step 'Упаковываю версию с исходниками'
-$srcZip = Join-Path $dist "VedomyjVPN-$ver-source.zip"
+$srcZip = Join-Path $dist "Enigma-$ver-source.zip"
 Remove-Item $srcZip -Force -ErrorAction SilentlyContinue
 [IO.Compression.ZipFile]::CreateFromDirectory($source, $srcZip, [IO.Compression.CompressionLevel]::Optimal, $true)
 
 Write-Host ''
 Write-Host 'Готово. В папке dist:' -ForegroundColor Green
-Write-Host "  VedomyjVPN-$ver-setup.exe     — установщик (без прав администратора)"
-Write-Host "  VedomyjVPN-$ver-portable.zip  — портативная версия: распакуй и запусти VedomyjVPN.exe"
-Write-Host "  VedomyjVPN-$ver-source.zip    — исходники для нейросети (без Python и без папки data)"
+Write-Host "  Enigma-$ver-setup.exe     — установщик (без прав администратора)"
+Write-Host "  Enigma-$ver-portable.zip  — портативная версия: распакуй и запусти VedomyjVPN.exe"
+Write-Host "  Enigma-$ver-source.zip    — исходники для нейросети (без Python и без папки data)"

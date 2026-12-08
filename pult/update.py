@@ -155,7 +155,7 @@ def _extract(z: zipfile.ZipFile, files: str) -> int:
 # в «Загрузках» и ставит. Если в сборке есть открытый ключ (её собрал GitHub с ключом владельца) — ставится
 # только файл, подписанный этим ключом: подделку из чужого канала программа не поставит.
 
-FILE_PREFIX, FILE_SUFFIX = "VedomyjVPN-", "-update.zip"
+FILE_PREFIX, FILE_SUFFIX = "Enigma-", "-update.zip"  # 1.34: было «VedomyjVPN-» — такие файлы тоже находятся
 MAX_FILE = 80 * 1024 * 1024
 
 
@@ -201,9 +201,9 @@ def inspect_file(path: str, key: dict | None = None) -> dict:
     except UpdateError:
         raise
     except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
-        raise UpdateError("это не файл обновления VEDOMYJ VPN (или он повреждён)") from exc
+        raise UpdateError("это не файл обновления Enigma (или он повреждён)") from exc
     if not isinstance(signed, dict) or not isinstance(signed.get("payload"), str):
-        raise UpdateError("это не файл обновления VEDOMYJ VPN (или он повреждён)")
+        raise UpdateError("это не файл обновления Enigma (или он повреждён)")
     trusted = bool(key.get("n")) and unpack(signed, key) is not None
     try:
         manifest = json.loads(signed["payload"])
@@ -253,8 +253,8 @@ def find_files(dirs: list[str] | None = None) -> list[dict]:
         except OSError:
             continue
         for name in names:
-            # «VedomyjVPN-1.33.0-update.zip», Telegram при повторе добавляет « (1)»
-            m = re.fullmatch(r"VedomyjVPN-(\d+(?:\.\d+){1,3})-update(?: \(\d+\))?\.zip", name)
+            # «Enigma-1.34.0-update.zip» (до 1.34 — «VedomyjVPN-…»), Telegram при повторе добавляет « (1)»
+            m = re.fullmatch(r"(?:Enigma|VedomyjVPN)-(\d+(?:\.\d+){1,3})-update(?: \(\d+\))?\.zip", name)
             if m and newer(m.group(1), APP_VERSION):
                 out.append({"path": os.path.join(d, name), "version": m.group(1)})
     out.sort(key=lambda x: tuple(int(p) for p in x["version"].split(".")), reverse=True)

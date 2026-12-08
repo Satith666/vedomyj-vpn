@@ -1,4 +1,4 @@
-# Сборка VEDOMYJ VPN для Android в облаке GitHub. Запуск: вкладка Actions → «Android APK» → Run workflow,
+# Сборка Enigma для Android в облаке GitHub. Запуск: вкладка Actions → «Android APK» → Run workflow,
 # или сам — при изменениях в папке android. Готовые APK — внизу страницы запуска, в разделе Artifacts.
 name: Android APK
 
@@ -107,6 +107,11 @@ jobs:
           unzip -Z1 "$f" | grep "^jni/arm64-v8a/.*\.so$" | xargs -n1 basename > /tmp/awg_libs.txt
           cat /tmp/awg_libs.txt
 
+      - name: Открытый ключ подписи — в приложение (если есть секрет RELEASE_KEY)
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: python3 build/release_files.py key .
+
       - name: Сборка APK
         working-directory: android
         run: |
@@ -120,10 +125,10 @@ jobs:
           for f in android/app/build/outputs/apk/release/*.apk; do
             n=$(basename "$f" .apk)
             case "$n" in
-              *universal*) cp "$f" "out/VedomyjVPN-$VER-universal.apk" ;;
-              *arm64*) cp "$f" "out/VedomyjVPN-$VER-arm64.apk" ;;
-              *armeabi*) cp "$f" "out/VedomyjVPN-$VER-arm32.apk" ;;
-              *x86_64*) cp "$f" "out/VedomyjVPN-$VER-x86_64.apk" ;;
+              *universal*) cp "$f" "out/Enigma-$VER-universal.apk" ;;
+              *arm64*) cp "$f" "out/Enigma-$VER-arm64.apk" ;;
+              *armeabi*) cp "$f" "out/Enigma-$VER-arm32.apk" ;;
+              *x86_64*) cp "$f" "out/Enigma-$VER-x86_64.apk" ;;
             esac
           done
           ls -la out

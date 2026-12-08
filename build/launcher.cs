@@ -1,4 +1,4 @@
-// VEDOMYJ VPN — запускалка VedomyjVPN.exe: открывает программу встроенным Python без чёрного окна.
+// Enigma — запускалка VedomyjVPN.exe: открывает программу встроенным Python без чёрного окна.
 // Собирается build.ps1 штатным компилятором Windows (csc из .NET Framework 4), язык C# 5.
 using System;
 using System.Diagnostics;
@@ -7,8 +7,8 @@ using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("VEDOMYJ VPN")]
-[assembly: AssemblyProduct("VEDOMYJ VPN")]
+[assembly: AssemblyTitle("Enigma")]
+[assembly: AssemblyProduct("Enigma")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 static class Launcher
@@ -23,9 +23,9 @@ static class Launcher
         if (!File.Exists(python) || !File.Exists(script))
         {
             MessageBox.Show(ru
-                ? "Не найдены файлы программы. Переустанови VEDOMYJ VPN или распакуй архив заново."
-                : "Program files are missing. Reinstall VEDOMYJ VPN or unpack the archive again.",
-                "VEDOMYJ VPN", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ? "Не найдены файлы программы. Переустанови Enigma или распакуй архив заново."
+                : "Program files are missing. Reinstall Enigma or unpack the archive again.",
+                "Enigma", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         string line = Quote(script);

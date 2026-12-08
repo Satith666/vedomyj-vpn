@@ -1,4 +1,4 @@
-﻿# VEDOMYJ VPN — сборка установочных файлов на этом компьютере: Windows (.exe), Android (.apk) или всё сразу.
+﻿# Enigma — сборка установочных файлов на этом компьютере: Windows (.exe), Android (.apk) или всё сразу.
 # Запуск: двойной щелчок по «Собрать.bat». Готовые файлы — в папке dist.
 param([ValidateSet('ask', 'windows', 'android', 'all')][string]$What = 'ask')
 $ErrorActionPreference = 'Stop'
@@ -7,7 +7,7 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 if ($What -eq 'ask') {
-    Write-Host 'VEDOMYJ VPN — что собрать?' -ForegroundColor Cyan
+    Write-Host 'Enigma — что собрать?' -ForegroundColor Cyan
     Write-Host '  1 — Windows: установщик .exe и портативная версия (1–2 минуты)'
     Write-Host '  2 — Android: APK для телефона (первый раз 10–20 минут, потом 2–5)'
     Write-Host '  3 — всё сразу'

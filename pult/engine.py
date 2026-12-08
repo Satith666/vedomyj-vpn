@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, quote
 
 from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
-from . import links
+from . import geofile, links
 from .links import Server, is_private_host, parse_link
 from .settings import Settings
 from .xray import Paths, XrayError, XrayProcess
@@ -100,6 +100,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.just_updated = ""  # main.py: только что поставлено обновление
         self.update_file: dict | None = None  # 1.33: найденный в «Загрузках» файл обновления (из Telegram)
         self._update_file_told = ""
+        self.geo_file: dict | None = None  # 1.34: найденный в «Загрузках» файл списков сайтов (из Telegram)
+        self._geo_file_told = ""
         self._failover_off = False  # ядро не поняло балансировщик — без запасного сервера внутри ядра
         self._failover_tag = ""
         self._host_log: collections.deque = collections.deque(maxlen=20000)  # (время, адрес, куда пошёл) — для «починить сайт»
@@ -234,7 +236,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def problem_report(self) -> str:
         """Отчёт для нейросети или разработчика: что сломалось, окружение, журнал. Без ссылок и ключей."""
         import platform
-        lines = [f"VEDOMYJ VPN {APP_VERSION} — отчёт о проблемах", f"Время: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        lines = [f"Enigma {APP_VERSION} — отчёт о проблемах", f"Время: {time.strftime('%Y-%m-%d %H:%M:%S')}",
                  f"Система: {platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}",
                  f"Xray: {self.xray_ver or 'нет'}; совместимое ядро: {'есть' if self.paths.legacy_exists() else 'нет'}",
                  f"Подключено: {self.connected}; сервер: {self.current.name if self.current else '-'}; "
@@ -4409,7 +4411,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.progress("Открываю окно для входа на сервер — введи там пароль")
         self.log("Мастер своего сервера: подключаюсь к серверу.")
         try:
-            hint = i18n.tr("VEDOMYJ VPN: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
+            hint = i18n.tr("Enigma: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
                            "так и должно быть.")
             proc = vps.start(host, port, user, script_path, out_path, hint, body)
             result = vps.wait(proc, out_path, self.progress, self.stop_event.is_set)
@@ -4481,7 +4483,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         script_path = os.path.join(self.paths.data_dir, "vps_task.sh")
         out_path = os.path.join(self.paths.data_dir, "vps_task.log")
         self.progress("Открываю окно для входа на сервер — введи там пароль")
-        hint = i18n.tr("VEDOMYJ VPN: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
+        hint = i18n.tr("Enigma: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
                        "так и должно быть.")
         try:
             proc = vps.start(h["host"], int(h.get("port", 22)), h.get("user", "root"), script_path, out_path,
@@ -5117,8 +5119,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._vpn_timer()
         if self._net_due(tick):
             self._net_watch()
-        if tick % 600 == 20:  # раз в 10 минут — есть ли в «Загрузках» файл обновления (просто список файлов)
+        if tick % 600 == 20:  # раз в 10 минут — есть ли в «Загрузках» файл обновления или списков (список файлов)
             threading.Thread(target=self.update_file_scan, daemon=True).start()
+            threading.Thread(target=self.geo_file_scan, daemon=True).start()
         if tick % 3600 == 90:
             threading.Thread(target=self._clock_check, daemon=True).start()
         if tick % 21600 == 240 and self.settings.get("cert_watch", True):
@@ -5356,7 +5359,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if not self.settings.get("smart_notices", True):
             return
         self.notify("info", text=text)
-        self.tray_queue.append(("VEDOMYJ VPN", i18n.tr(text) if self.settings.get("lang") == "en" else text))
+        self.tray_queue.append(("Enigma", i18n.tr(text) if self.settings.get("lang") == "en" else text))
 
     # ---------- VPN на время ----------
 
@@ -5405,7 +5408,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self._fetch_any(lambda p: update.stage(manifest, self.paths.data_dir, p), "Обновление программы")
             info["staged"] = True
             self.log(f"Обновление {ver} скачано и проверено — установится при следующем запуске программы.")
-            self.tray_queue.append(("VEDOMYJ VPN", i18n.tr(f"Обновление {ver} установится при следующем запуске.")
+            self.tray_queue.append(("Enigma", i18n.tr(f"Обновление {ver} установится при следующем запуске.")
                                     if s.get("lang") == "en" else f"Обновление {ver} установится при следующем запуске."))
         s["app_update_info"] = info
         self.save()
@@ -5450,9 +5453,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         elif not path:
             f = self.update_file or self.update_file_scan()
             if not f:
-                raise RuntimeError("Файл обновления не найден. Скачай VedomyjVPN-…-update.zip из канала "
+                raise RuntimeError("Файл обновления не найден. Скачай Enigma-…-update.zip из канала "
                                    "или нажми «Выбрать файл».")
             path = f["path"]
+        if geofile.is_lists_file(path):  # в окне выбрали файл списков сайтов — ставим его
+            return self.geo_from_file(path)
         self.progress("Проверяю файл обновления")
         try:
             info = update.stage_file(path, self.paths.data_dir)
@@ -5470,13 +5475,74 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.notify("settings")
         return info
 
+    def geo_file_scan(self) -> dict | None:
+        """1.34: найти в «Загрузках» файл списков сайтов новее тех, что стоят, и проверить его."""
+        found = None
+        for f in geofile.find_files(self.paths):
+            try:
+                info = geofile.inspect(f["path"])
+            except geofile.ListsError as exc:
+                self.log(f"Файл списков {os.path.basename(f['path'])}: {exc}")
+                continue
+            if update.key_configured() and not info["trusted"]:
+                self.log(f"Файл списков {os.path.basename(f['path'])} не подписан автором программы — пропускаю.")
+                continue
+            found = {"path": f["path"], "name": os.path.basename(f["path"]), "date": info["date"], "trusted": info["trusted"]}
+            break
+        changed = (found or {}).get("path") != (self.geo_file or {}).get("path")
+        self.geo_file = found
+        if changed:
+            self.notify("settings")
+        if found and self._geo_file_told != found["date"]:
+            self._geo_file_told = found["date"]
+            self.tell(f"Найдены списки сайтов от {found['date']} в «Загрузках» — открой «Обновления», чтобы поставить.")
+        return found
+
+    def geo_from_file(self, path: str = "") -> dict:
+        """Поставить списки сайтов из файла: найденного в «Загрузках» или выбранного в окне Windows."""
+        if path == "pick":
+            path = self._pick_update_file()
+            if not path:
+                return {"cancelled": True}
+        elif not path:
+            f = self.geo_file or self.geo_file_scan()
+            if not f:
+                raise RuntimeError("Файл списков не найден. Скачай Enigma-lists-….zip из канала или нажми «Выбрать файл».")
+            path = f["path"]
+        self.progress("Ставлю списки сайтов из файла")
+        try:
+            try:
+                info = geofile.install(path, self.paths)
+            except PermissionError:
+                with self._conn_lock:  # файлы держит ядро — как в update_geo: отключиться, заменить, подключиться
+                    server = self.current if self.connected else None
+                    self.disconnect(quiet=True)
+                    info = geofile.install(path, self.paths)
+                    if server:
+                        self.connect(server)
+        except geofile.ListsError as exc:
+            raise RuntimeError(f"Списки не поставлены: {exc}.") from exc
+        self.settings["last_geo_check"] = time.time()
+        self.save()
+        self.resolve("geo_old")
+        self.geo_file = None
+        if info["trusted"]:
+            self.log(f"Списки заблокированных сайтов от {info['date']} поставлены из файла (подпись автора верна).")
+        else:
+            self.log(f"Списки заблокированных сайтов от {info['date']} поставлены из файла.")
+        if self.core_running:
+            self.reconnect()
+        self.notify("status")
+        self.notify("settings")
+        return info
+
     def _pick_update_file(self) -> str:
         """Окно Windows «Открыть файл» (без лишних библиотек — через PowerShell)."""
         if os.name != "nt":
             raise RuntimeError("Выбор файла работает в Windows. Положи файл в «Загрузки» — программа найдёт его сама.")
         script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; "
                   "$d=New-Object System.Windows.Forms.OpenFileDialog; "
-                  "$d.Filter='VEDOMYJ VPN update|VedomyjVPN-*-update*.zip|ZIP|*.zip'; "
+                  "$d.Filter='Enigma (update, lists)|Enigma-*.zip;VedomyjVPN-*-update*.zip|ZIP|*.zip'; "
                   "$d.InitialDirectory=Join-Path $env:USERPROFILE 'Downloads'; "
                   "if($d.ShowDialog() -eq 'OK'){$d.FileName}")
         try:
@@ -5598,7 +5664,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             if not self.net_profile.get("captive") or sig != self._net_sig:
                 self.log(f"Сеть «{name}» просит войти (страница входа). Открой браузер и войди — "
                          "после этого VPN включится сам.")
-                self.tray_queue.append(("VEDOMYJ VPN", i18n.tr(f"Сеть «{name}» просит войти: открой браузер.")
+                self.tray_queue.append(("Enigma", i18n.tr(f"Сеть «{name}» просит войти: открой браузер.")
                                         if s.get("lang") == "en" else f"Сеть «{name}» просит войти: открой браузер."))
             self._net_sig = sig
             self.net_profile = dict(net, profile=kind, kill=False, mode="", captive=True)
@@ -5625,7 +5691,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                          "kill switch включён.")
             else:
                 self.log(f"Сеть «{name}» — чужая: VPN включается сам, весь трафик — через VPN, kill switch включён.")
-            self.tray_queue.append(("VEDOMYJ VPN", i18n.tr(f"Чужая сеть «{name}»: весь трафик — через VPN.")
+            self.tray_queue.append(("Enigma", i18n.tr(f"Чужая сеть «{name}»: весь трафик — через VPN.")
                                     if s.get("lang") == "en" else f"Чужая сеть «{name}»: весь трафик — через VPN."))
         elif not first and name:
             self.log(f"Сеть «{name}» — своя: обычные настройки.")
@@ -5781,7 +5847,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 if now - float(sent.get(mark, 0)) > 86400:
                     sent[mark] = now
                     en = s.get("lang") == "en"
-                    self.tray_queue.append(("VEDOMYJ VPN", i18n.tr(title) if en else title))
+                    self.tray_queue.append(("Enigma", i18n.tr(title) if en else title))
                     self.save()
 
     def _due(self, hours_key: str, last: float) -> bool:
@@ -5923,7 +5989,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
                            ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
                            ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"),
-                           ("Ставлю", "vps"), ("Создаю ключи", "vps"), ("Записываю настройки сервера", "vps"),
+                           ("Ставлю списки сайтов", "geo_file"), ("Ставлю обновление", "app_update"), ("Ставлю", "vps"), ("Создаю ключи", "vps"), ("Записываю настройки сервера", "vps"),
                            ("Включаю ускорение", "vps"), ("Запускаю Xray на сервере", "vps"),
                            ("Выключаю раздачу", "hotspot"),
                            ("Включаю", "dpi"), ("Проверяю серверы", "test"), ("Замеряю скорость", "speed"), ("Проверяю сервисы", "services"),
@@ -6031,7 +6097,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "app_update": {"configured": update.configured(), "auto": bool(s.get("app_update", True)),
                            "checked": s.get("app_update_checked", 0), "info": s.get("app_update_info") or {},
                            "version": APP_VERSION, "just_updated": self.just_updated,
-                           "file": self.update_file, "signed_builds": update.key_configured()},
+                           "file": self.update_file, "signed_builds": update.key_configured(),
+                           "geo_file": self.geo_file},
             "pin": {"set": bool(s.get("pin_hash")), "minutes": int(s.get("pin_lock_minutes") or 0)},
             "secure": {"on": bool(s.get("encrypt_data", True)), "available": secure.available()},
             "leaks": self.last_leaks,

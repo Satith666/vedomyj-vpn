@@ -360,7 +360,7 @@ const out = process.argv[3];
   await page.waitForTimeout(1300);
   if (!(await page.$('[data-act="collect-send"]'))) throw new Error("pro: no report after stop: " + (await page.textContent("#toast")));
   const rep = await page.evaluate(() => JSON.parse(window.Pult.call("collect_text", "{}")).result);
-  if (!rep.includes("VEDOMYJ") || /11111111-2222|vless:\/\//.test(rep)) throw new Error("pro: bad report: " + rep.slice(0, 300));
+  if (!rep.includes("Enigma") || /11111111-2222|vless:\/\//.test(rep)) throw new Error("pro: bad report: " + rep.slice(0, 300));
   await page.click('[data-act="collect-copy"]');
   await page.click('[data-act="pro-reset"]');
   await page.waitForTimeout(300);

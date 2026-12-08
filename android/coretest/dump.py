@@ -47,6 +47,25 @@ elif mode == "updatevector":
                          key["n"], key["d"])
     forged = dict(signed, payload=signed["payload"].replace("99.0.0", "99.0.1"))
     print(json.dumps({"n": str(key["n"]), "e": key["e"], "signed": signed, "forged": forged}, ensure_ascii=False))
+elif mode == "listspkg":
+    # 1.34: файл списков — подписанный, без подписи и с подменённым списком (папка — в argv[2]), ключ — в вывод
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build"))
+    import release_keys, zipfile
+    from pult import geofile
+    out_dir = sys.argv[2]
+    key = release_keys.generate(1024)
+    src = os.path.join(out_dir, "src")
+    os.makedirs(src, exist_ok=True)
+    for name in geofile.FILES:
+        with open(os.path.join(src, name), "wb") as f:
+            f.write(name.encode() * 4000)
+    geofile.make_package(src, os.path.join(out_dir, "good.zip"), "2099-01-05", "test", key)
+    geofile.make_package(src, os.path.join(out_dir, "unsigned.zip"), "2099-01-05", "test", None)
+    with zipfile.ZipFile(os.path.join(out_dir, "good.zip")) as zi, zipfile.ZipFile(os.path.join(out_dir, "tampered.zip"), "w") as zo:
+        for n in zi.namelist():
+            d = zi.read(n)
+            zo.writestr(n, d if n != "geoip.dat" else b"x" * len(d))
+    print(key["n"])
 elif mode == "services":
     print(canon([[[s["name"], s["domains"], bool(s.get("russian"))] for s in services.SERVICES], dpi.YOUTUBE_DOMAINS, dpi.DISCORD_DOMAINS]))
 elif mode == "vps":

@@ -1,19 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Одноцветный вариант для тематических значков Android 13+ -->
+<!-- Одноцветный вариант для тематических значков Android 13+ (build/make_icons.py) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:scaleX="1.05"
-        android:scaleY="1.05"
-        android:translateX="20.4"
-        android:translateY="20.4">
-        <path
-            android:pathData="M16,15L32,49M48,15L32,49"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="8"
-            android:strokeLineCap="round" />
-    </group>
+    <path android:pathData="M30.83,43.90L39.26,39.03L67.91,55.57L62.45,58.73L39.43,45.44L30.83,50.40ZM53.93,44.22L59.75,40.86L59.75,73.96L51.02,79.00L45.71,75.93L53.93,71.18ZM31.38,64.29L36.59,67.30L53.93,57.29L53.93,51.27ZM48.53,33.80L56.85,29.00L62.28,32.13L53.93,36.95L53.93,64.12L48.53,67.24ZM40.53,52.27L45.47,49.42L68.62,62.79L77.17,57.85L77.17,64.12L69.11,68.77ZM53.93,51.28L71.45,41.17L76.60,44.14L53.93,57.22Z" android:fillColor="#FFFFFFFF" />
 </vector>

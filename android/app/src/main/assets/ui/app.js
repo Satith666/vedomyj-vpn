@@ -1,5 +1,5 @@
 "use strict";
-/* VEDOMYJ VPN для Android — интерфейс. Движок — в Java (window.Pult.call). Состояние опрашивается раз в секунду. */
+/* Enigma для Android — интерфейс. Движок — в Java (window.Pult.call). Состояние опрашивается раз в секунду. */
 (function () {
   const P = window.Pult;
   const $ = (s, el) => (el || document).querySelector(s);
@@ -1545,7 +1545,7 @@
     "fam-invite-again"() { if (famDev && famDev.invite) famTextSheet(t("fam_invite_ready", { n: famDev.name }), t("fam_invite_send"), famDev.invite); },
     "fam-share"() { act("share_text", { text: famTextCur }); },
     "fam-copy"() { act("copy", { text: famTextCur }); toast(t("fam_copied"), "ok"); },
-    "fam-save"() { act("save_file", { text: famTextCur + "\n", name: famTextCur.indexOf("://i/") > 0 ? "VEDOMYJ-family-invite.txt" : "VEDOMYJ-family.txt", mime: "text/plain" }); },
+    "fam-save"() { act("save_file", { text: famTextCur + "\n", name: famTextCur.indexOf("://i/") > 0 ? "Enigma-family-invite.txt" : "Enigma-family.txt", mime: "text/plain" }); },
     "fam-chip"(el) {
       const box = el.closest(".chips");
       box.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === el)));

@@ -1,5 +1,5 @@
 "use strict";
-/* VEDOMYJ VPN — интерфейс. Тексты — в i18n.js (функция t), данные приходят из /api/state и потока /api/events. */
+/* Enigma — интерфейс. Тексты — в i18n.js (функция t), данные приходят из /api/state и потока /api/events. */
 
 /* ---------- связь с программой ---------- */
 
@@ -1104,6 +1104,26 @@ function renderHome(full) {
   renderDpi();
   renderSrvTools();
   if (!(document.activeElement && document.activeElement.id === "emptyUrl")) renderSubs();
+  syncListGutter();
+}
+
+/* 1.34: шапка списка («Серверы», поиск, кнопки) — ровно по правому краю карточек под ней. Список листается
+   внутри себя и оставляет место под полосу прокрутки; её ширина у Windows разная (масштаб, тема), поэтому
+   меряем и отдаём шапке тот же отступ — кнопка «+» не вылезает за край списка. */
+let listGutterObs = null;
+function syncListGutter() {
+  const sec = $("#srvSection"), subs = $("#subs");
+  if (!sec || !subs) return;
+  const cs = getComputedStyle(subs);
+  const gap = Math.max(0, subs.offsetWidth - subs.clientWidth) + (parseFloat(cs.paddingRight) || 0);
+  sec.style.setProperty("--list-gutter", `${gap}px`);
+  if (listGutterObs && listGutterObs._el === subs) return;
+  if (listGutterObs) listGutterObs.disconnect();
+  if (window.ResizeObserver) {
+    listGutterObs = new ResizeObserver(() => syncListGutter());
+    listGutterObs._el = subs;
+    listGutterObs.observe(subs);
+  }
 }
 
 /* «Автонастройка ▾»: где искать лучший сервер — во всех подписках или в одной (там «Авто» потом и меняет серверы). */
@@ -2496,6 +2516,20 @@ function renderUpdateChip() {
   }
 }
 
+/* 1.34: списки сайтов — обычная строка; если в «Загрузках» лежит файл списков из Telegram — кнопка «Поставить». */
+function geoRow(row) {
+  const g = (S.app_update || {}).geo_file;
+  if (!g) return row("routes", t("u_lists"), geoText(), "geo_update_hours", "update_geo");
+  const btn = busy("geo_file") ? stopBtn(true)
+    : `<button class="btn btn-small btn-primary" data-act="geo_file">${icon("download")}${t("geo_file_install")}</button>`;
+  return `<div class="upd-row">
+      <span class="list-ico">${icon("routes")}</span>
+      <span class="list-text"><b>${t("u_lists")}</b><span style="display:block">${esc(t(g.trusted ? "geo_file_signed" : "geo_file_found", { d: g.date }))}</span>
+        <span class="hint" style="display:block">${esc(geoText())}</span></span>
+      ${hoursSelect("geo_update_hours", false)}
+      ${btn}</div>`;
+}
+
 function renderUpdates() {
   const u = S.updates;
   const subs = S.subs.filter(s => s.id !== "manual");
@@ -2510,7 +2544,7 @@ function renderUpdates() {
     ${details("head-updates", esc(t("updates_short")), esc(t("updates_more")))}
     <section class="card">
       ${row("vpn", t("u_servers"), subState, "auto_update_hours", "update_sub", !subs.length)}
-      ${row("routes", t("u_lists"), geoText(), "geo_update_hours", "update_geo")}
+      ${geoRow(row)}
       ${row("bolt", t("u_core"), core, "core_update_hours", "update_xray")}
       ${row("key", t("u_dpi"), dpiUpdText(), "dpi_update_hours", "update_dpi", !S.dpi || !S.dpi.supported)}
     </section>
@@ -3183,7 +3217,7 @@ function modalFamText(title, hint, text, svg) {
 function famSaveFile(text) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" }));
-  a.download = text.startsWith("vedomyj-family://i/") ? "VEDOMYJ-family-invite.txt" : "VEDOMYJ-family.txt";
+  a.download = text.startsWith("vedomyj-family://i/") ? "Enigma-family-invite.txt" : "Enigma-family.txt";
   document.body.append(a);
   a.click();
   a.remove();
@@ -3765,6 +3799,7 @@ const ACTIONS = {
   app_update_check: () => act("app_update_check"),
   app_update_file: () => act("app_update_file"),
   app_update_pick: () => act("app_update_file", { pick: true }),
+  geo_file: () => act("geo_file"),
   restart_app: () => act("restart_app").then(r => r.ok && toast(t("au_restarting"), "info", 6000)),
   secure_toggle: el => {
     const v = el.getAttribute("aria-checked") !== "true";

@@ -8,7 +8,7 @@ where pythonw >nul 2>nul && goto pythonw
 where python >nul 2>nul && goto python
 echo Python не найден.
 echo Установи его с https://www.python.org/downloads/ и при установке отметь "Add python.exe to PATH".
-echo Или скачай готовую сборку VEDOMYJ VPN с Python внутри.
+echo Или скачай готовую сборку Enigma с Python внутри.
 pause
 exit /b
 :launcher

@@ -1,4 +1,4 @@
-"""Проверка новых функций VEDOMYJ VPN на настоящем компьютере. Запуск: «Проверка новых функций.bat».
+"""Проверка новых функций Enigma на настоящем компьютере. Запуск: «Проверка новых функций.bat».
 
 Самопроверка (python -m pult.selftest) гоняет программу на имитации. Здесь — то, что можно проверить только на
 настоящем Windows с настоящим ядром: принимает ли ядро Xray новые настройки (приложения, торренты, мгновенное
@@ -1153,7 +1153,7 @@ def save_report(info: dict) -> str:
     warns = sum(1 for r in RESULTS if r["level"] == "warn")
     marks = {"ok": "[OK]", "info": "[i]", "warn": "[!]", "error": "[ОШИБКА]" if i18n.lang() == "ru" else "[ERROR]",
              "skip": "[-]"}
-    lines = [f"VEDOMYJ VPN {APP_VERSION} — {T('проверка новых функций', 'new features check')} {time.strftime('%Y-%m-%d %H:%M')}",
+    lines = [f"Enigma {APP_VERSION} — {T('проверка новых функций', 'new features check')} {time.strftime('%Y-%m-%d %H:%M')}",
              f"{platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}",
              T("Программа: ", "Program: ") + (T("не запущена", "not running") if not info.get("running") else
                                                T("заперта пин-кодом", "locked with PIN") if info.get("locked") else
@@ -1201,8 +1201,8 @@ def main() -> None:
     except (OSError, ValueError):
         lang = "ru"
     i18n.set_lang(lang or "ru")
-    print(T("Проверяю новые функции VEDOMYJ VPN на этом компьютере. Это займёт 1–3 минуты…",
-            "Checking VEDOMYJ VPN new features on this computer. This takes 1–3 minutes…"))
+    print(T("Проверяю новые функции Enigma на этом компьютере. Это займёт 1–3 минуты…",
+            "Checking Enigma new features on this computer. This takes 1–3 minutes…"))
     info = app_info()
     try:
         with open(s_path, encoding="utf-8") as f:

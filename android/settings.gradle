@@ -1,4 +1,4 @@
-// VEDOMYJ VPN для Android. Сборка: GitHub Actions (.github/workflows/android.yml) или Android Studio.
+// Enigma для Android. Сборка: GitHub Actions (.github/workflows/android.yml) или Android Studio.
 pluginManagement {
     repositories {
         google()

@@ -354,7 +354,7 @@ def main() -> None:
     rounds = args[args.index("--rounds") + 1].split(",") if "--rounds" in args else \
         (["proxy", "tun-xray", "tun-singbox", "tun-tun2proxy"] if IS_WINDOWS else ["proxy"])
     xray.WIPE_CONFIGS = False
-    say(f"VEDOMYJ VPN {APP_VERSION} — настоящее подключение целиком ({sys.platform})")
+    say(f"Enigma {APP_VERSION} — настоящее подключение целиком ({sys.platform})")
     work = tempfile.mkdtemp(prefix="vedomyj-e2e-srv-")
     latest = core_dir("latest")
     srv = Servers(latest, work)

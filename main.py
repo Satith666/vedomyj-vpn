@@ -1,4 +1,4 @@
-"""VEDOMYJ VPN. Запуск: двойной клик по start.bat (или python main.py).
+"""Enigma. Запуск: двойной клик по start.bat (или python main.py).
 
 Программа поднимает локальный интерфейс на 127.0.0.1 и открывает его в отдельном окне Microsoft Edge
 (режим приложения, без адресной строки). У часов Windows появляется значок программы.
@@ -41,16 +41,17 @@ UPDATED_TO = _apply_update()
 from pult import autostart, errorlog  # noqa: E402
 from pult.engine import Engine  # noqa: E402
 from pult.tray import Tray  # noqa: E402
+from pult.winsize import MinSize  # noqa: E402
 from pult.webui import UIServer  # noqa: E402
 
 TRAY_TEXTS = {
-    "ru": {"tray_open": "Открыть VEDOMYJ VPN", "tray_connect": "Подключить", "tray_disconnect": "Отключить",
+    "ru": {"tray_open": "Открыть Enigma", "tray_connect": "Подключить", "tray_disconnect": "Отключить",
            "tray_exit": "Выход", "on": "подключено", "off": "отключено", "tray_hour": "Включить на 1 час",
-           "bg_title": "VEDOMYJ VPN работает в фоне",
+           "bg_title": "Enigma работает в фоне",
            "bg_text": "VPN продолжает работать. Открыть окно — двойной щелчок по значку, выйти — правой кнопкой → «Выход»."},
-    "en": {"tray_open": "Open VEDOMYJ VPN", "tray_connect": "Connect", "tray_disconnect": "Disconnect",
+    "en": {"tray_open": "Open Enigma", "tray_connect": "Connect", "tray_disconnect": "Disconnect",
            "tray_exit": "Exit", "on": "connected", "off": "disconnected", "tray_hour": "Turn on for 1 hour",
-           "bg_title": "VEDOMYJ VPN is running in the background",
+           "bg_title": "Enigma is running in the background",
            "bg_text": "VPN keeps working. Double-click the icon to open the window, right-click → “Exit” to quit."},
 }
 
@@ -188,6 +189,7 @@ def main() -> None:
     background = lambda: bool(engine.settings.get("background")) and tray.ok  # noqa: E731
     if not ("--autostart" in sys.argv and background()):
         open_window(url, profile_dir)
+    MinSize().start()  # 1.34: окно не сжимается уже 440 × 520 — панель подключения не ломается
 
     hotkey = None  # применённая горячая клавиша; меняется в «Функциях» — подхватываем на лету
     started = time.monotonic()
@@ -199,7 +201,7 @@ def main() -> None:
             time.sleep(1)
             st = "on" if engine.connected else "off"
             where = engine.current.name if engine.connected and engine.current else ""
-            tip = f"VEDOMYJ VPN — {text(st)}" + (f": {where}" if where else "")
+            tip = f"Enigma — {text(st)}" + (f": {where}" if where else "")
             if tip != last_tip:
                 tray.update(engine.connected, tip)
                 last_tip = tip

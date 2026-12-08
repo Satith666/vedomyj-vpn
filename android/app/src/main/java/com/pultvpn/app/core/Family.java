@@ -120,8 +120,8 @@ public final class Family {
                     "The invitation is damaged — ask to send it again."));
         }
         if (Json.num(d, "v", 0) != 1 || secret == null || secret.length != 32) {
-            throw new FamilyError(Text.t("Приглашение от другой версии программы — обнови VEDOMYJ VPN.",
-                    "The invitation is from another app version — update VEDOMYJ VPN."));
+            throw new FamilyError(Text.t("Приглашение от другой версии программы — обнови Enigma.",
+                    "The invitation is from another app version — update Enigma."));
         }
         String h = Text.shorten(Json.str(d, "h"), 40);
         return Json.obj("helper", h.isEmpty() ? Text.t("Помощник", "Helper") : h, "device", Text.shorten(Json.str(d, "d"), 40),

@@ -78,7 +78,7 @@ public final class Share {
     public static Map<String, Object> parse(Object raw) {
         Map<String, Object> data = Json.map(raw);
         if (data == null || !FORMAT.equals(Json.str(data, "format"))) {
-            throw new IllegalArgumentException(Text.t("Это не файл настроек VEDOMYJ VPN.", "This is not a VEDOMYJ VPN settings file."));
+            throw new IllegalArgumentException(Text.t("Это не файл настроек Enigma.", "This is not an Enigma settings file."));
         }
         Map<String, Object> in = Json.map(data, "settings");
         Map<String, Object> settings = new LinkedHashMap<String, Object>();

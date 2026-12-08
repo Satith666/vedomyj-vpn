@@ -12,7 +12,7 @@ import time
 from . import routing
 from .xray import GEO_FILES
 
-PROFILE_NAME = "VEDOMYJ VPN"
+PROFILE_NAME = "Enigma"
 
 
 def build_profile(settings: dict) -> dict:

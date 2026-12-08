@@ -16,7 +16,7 @@ if (!coreAar.exists() || !coreMark.exists() || coreMark.text.trim() != coreTag) 
     for (u in urls) {
         if (done) break
         try {
-            println "VEDOMYJ VPN: скачиваю ядро Xray: ${u}"
+            println "Enigma: скачиваю ядро Xray: ${u}"
             def conn = new URL(u).openConnection()
             conn.instanceFollowRedirects = true
             conn.connectTimeout = 30000
@@ -27,7 +27,7 @@ if (!coreAar.exists() || !coreMark.exists() || coreMark.text.trim() != coreTag) 
             tmp.renameTo(coreAar)
             done = true
         } catch (Exception e) {
-            println "VEDOMYJ VPN: не удалось (${e.message})"
+            println "Enigma: не удалось (${e.message})"
         }
     }
     if (!done) throw new GradleException('Не удалось скачать ядро Xray (libv2ray.aar). Проверь интернет или положи файл в app/libs вручную.')
@@ -72,8 +72,8 @@ android {
         applicationId 'com.vedomyj.vpn'
         minSdk 26
         targetSdk 35
-        versionCode 39
-        versionName '1.30.0'
+        versionCode 40
+        versionName '1.31.0'
     }
 
     signingConfigs {

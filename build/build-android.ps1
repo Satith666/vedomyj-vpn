@@ -1,8 +1,8 @@
-﻿# VEDOMYJ VPN — сборка APK для Android на этом компьютере (то же, что делает GitHub).
+﻿# Enigma — сборка APK для Android на этом компьютере (то же, что делает GitHub).
 # Запуск: «Собрать.bat» → пункт «Android». Ничего не устанавливает в систему: Java, Android SDK и Gradle
 # скачиваются в отдельную папку (%LOCALAPPDATA%\VedomyjVPN-build) и потом используются повторно.
 # Первая сборка скачивает около 1,5 ГБ и идёт 10–20 минут, следующие — 2–5 минут.
-# Если запущен VEDOMYJ VPN, всё скачивается через него (так надёжнее доходят GitHub и Google).
+# Если запущена Enigma, всё скачивается через неё (так надёжнее доходят GitHub и Google).
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -27,10 +27,10 @@ $tmp = Join-Path $tools 'tmp'
 New-Item -ItemType Directory -Force -Path $tools, $downloads, $tmp, $keys | Out-Null
 
 $ver = (Select-String -Path (Join-Path $root 'android\app\build.gradle') -Pattern "versionName '([^']+)'").Matches[0].Groups[1].Value
-Write-Host "VEDOMYJ VPN для Android $ver — сборка APK" -ForegroundColor Cyan
+Write-Host "Enigma для Android $ver — сборка APK" -ForegroundColor Cyan
 Write-Host "  Папка инструментов: $tools"
 
-# ---------- прокси: если работает VEDOMYJ VPN, качаем через него ----------
+# ---------- прокси: если работает Enigma, качаем через него ----------
 function Test-Port($port) {
     try {
         $c = New-Object Net.Sockets.TcpClient
@@ -54,13 +54,13 @@ foreach ($p in ($candidates | Select-Object -Unique)) {
     if ($p -and (Test-Port $p)) { $proxyPort = $p; break }
 }
 if ($proxyPort) {
-    Step "Качаю через VEDOMYJ VPN (порт $proxyPort)"
+    Step "Качаю через Enigma (порт $proxyPort)"
     $proxyUrl = "http://127.0.0.1:$proxyPort"
     # Java (Gradle, sdkmanager, скачивание ядра) тоже пойдёт через программу
     $env:JAVA_TOOL_OPTIONS = "-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=$proxyPort -Dhttp.proxyHost=127.0.0.1 " +
         "-Dhttp.proxyPort=$proxyPort -Dhttp.nonProxyHosts=localhost|127.*"
 } else {
-    Step 'VEDOMYJ VPN не запущен — качаю напрямую'
+    Step 'Enigma не запущена — качаю напрямую'
     $proxyUrl = $null
 }
 
@@ -79,7 +79,7 @@ function Get-File($urls, $dest, $minBytes) {
             Remove-Item "$dest.part" -Force -ErrorAction SilentlyContinue
         }
     }
-    throw "Не удалось скачать $([IO.Path]::GetFileName($dest)). Проверь интернет или включи VEDOMYJ VPN и запусти сборку ещё раз."
+    throw "Не удалось скачать $([IO.Path]::GetFileName($dest)). Проверь интернет или включи Enigma и запусти сборку ещё раз."
 }
 
 function Expand-Into($zip, $target) {
@@ -210,7 +210,7 @@ $out = @()
 foreach ($f in Get-ChildItem (Join-Path $work 'app\build\outputs\apk\release') -Filter '*.apk') {
     foreach ($k in $names.Keys) {
         if ($f.Name -like "*$k*") {
-            $dest = Join-Path $dist "VedomyjVPN-$ver-$($names[$k]).apk"
+            $dest = Join-Path $dist "Enigma-$ver-$($names[$k]).apk"
             Copy-Item $f.FullName $dest -Force
             $out += $dest
             break
@@ -221,10 +221,10 @@ if (-not $out) { throw 'APK не найдены после сборки.' }
 
 Write-Host ''
 Write-Host 'Готово. В папке dist:' -ForegroundColor Green
-Write-Host "  VedomyjVPN-$ver-universal.apk — подходит для любого телефона (ставь этот, если не знаешь какой)"
-Write-Host "  VedomyjVPN-$ver-arm64.apk     — для большинства современных телефонов, весит меньше"
-Write-Host "  VedomyjVPN-$ver-arm32.apk     — для старых телефонов"
-Write-Host "  VedomyjVPN-$ver-x86_64.apk    — для эмуляторов на компьютере"
+Write-Host "  Enigma-$ver-universal.apk — подходит для любого телефона (ставь этот, если не знаешь какой)"
+Write-Host "  Enigma-$ver-arm64.apk     — для большинства современных телефонов, весит меньше"
+Write-Host "  Enigma-$ver-arm32.apk     — для старых телефонов"
+Write-Host "  Enigma-$ver-x86_64.apk    — для эмуляторов на компьютере"
 if ($newKey) {
     Write-Host ''
     Write-Host 'Создан ключ подписи приложения. Сохрани копию этой папки (например, на флешку):' -ForegroundColor Yellow

@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#1C2742"/><path d="M16 15L32 49" stroke="#E7ECF7" stroke-width="8" stroke-linecap="round"/><path d="M48 15L32 49" stroke="#F3A93B" stroke-width="8" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E2340"/><stop offset="1" stop-color="#211A2F"/></linearGradient>
+<linearGradient id="pk" gradientUnits="userSpaceOnUse" x1="98.1" y1="200" x2="413.5" y2="330"><stop offset="0" stop-color="#EDA9A4"/><stop offset=".55" stop-color="#D891B4"/><stop offset="1" stop-color="#C79AC6"/></linearGradient></defs>
+<rect x="6" y="6" width="500" height="500" rx="120" fill="url(#bg)"/>
+<path d="M98.48 187.31 L155.79 154.22 L350.61 266.70 L313.45 288.15 L156.90 197.77 L98.48 231.50ZM255.54 189.51 L295.12 166.66 L295.12 391.72 L235.73 426.00 L199.61 405.14 L255.54 372.85ZM102.16 325.98 L137.60 346.44 L255.54 278.35 L255.54 237.43Z" fill="url(#pk)"/><path d="M218.80 118.67 L275.39 86.00 L312.29 107.31 L255.54 140.07 L255.54 324.81 L218.80 346.02ZM164.41 244.23 L197.98 224.85 L355.41 315.75 L413.52 282.20 L413.52 324.84 L358.78 356.45ZM255.54 237.54 L374.69 168.75 L409.66 188.94 L255.54 277.93Z" fill="#F6EFE7"/></svg>

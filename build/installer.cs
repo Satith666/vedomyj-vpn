@@ -1,4 +1,4 @@
-// VEDOMYJ VPN — установщик и удаление. Внутри лежит архив портативной версии (ресурс app.zip).
+// Enigma — установщик и удаление. Внутри лежит архив портативной версии (ресурс app.zip).
 // Ставит программу в %LOCALAPPDATA%\Programs\VedomyjVPN без прав администратора, создаёт ярлыки
 // и пункт в «Приложениях» Windows. Запуск с /uninstall — удаление.
 // Собирается build.ps1 штатным компилятором Windows (csc из .NET Framework 4), язык C# 5.
@@ -15,8 +15,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("VEDOMYJ VPN Setup")]
-[assembly: AssemblyProduct("VEDOMYJ VPN")]
+[assembly: AssemblyTitle("Enigma Setup")]
+[assembly: AssemblyProduct("Enigma")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 static class Setup
@@ -24,6 +24,7 @@ static class Setup
     const string Version = "%VERSION%";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\VedomyjVPN";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string OldLnk = "VEDOMYJ VPN.lnk";  // ярлык до переименования в Enigma (1.34) — убирается при установке
     static readonly bool Ru = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
 
     static string T(string ru, string en) { return Ru ? ru : en; }
@@ -44,7 +45,7 @@ static class Setup
         {
             if (!quiet)
             {
-                MessageBox.Show(T("Что-то пошло не так: ", "Something went wrong: ") + ex.Message, "VEDOMYJ VPN",
+                MessageBox.Show(T("Что-то пошло не так: ", "Something went wrong: ") + ex.Message, "Enigma",
                                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             return 1;
@@ -59,18 +60,18 @@ static class Setup
         if (!quiet)
         {
             string text = update
-                ? T("Обновить VEDOMYJ VPN до версии " + Version + "?\n\nНастройки и подписки сохранятся.",
-                    "Update VEDOMYJ VPN to version " + Version + "?\n\nSettings and subscriptions are kept.")
-                : T("Установить VEDOMYJ VPN " + Version + "?\n\nПапка: " + target +
+                ? T("Обновить Enigma до версии " + Version + "?\n\nНастройки и подписки сохранятся.",
+                    "Update Enigma to version " + Version + "?\n\nSettings and subscriptions are kept.")
+                : T("Установить Enigma " + Version + "?\n\nПапка: " + target +
                     "\nЯрлыки появятся на рабочем столе и в меню «Пуск». Права администратора не нужны.",
-                    "Install VEDOMYJ VPN " + Version + "?\n\nFolder: " + target +
+                    "Install Enigma " + Version + "?\n\nFolder: " + target +
                     "\nShortcuts will appear on the desktop and in the Start menu. No admin rights needed.");
-            if (MessageBox.Show(text, "VEDOMYJ VPN", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            if (MessageBox.Show(text, "Enigma", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
             {
                 return 2;
             }
         }
-        Form wait = ShowWait(T("Устанавливаю VEDOMYJ VPN…", "Installing VEDOMYJ VPN…"), quiet);
+        Form wait = ShowWait(T("Устанавливаю Enigma…", "Installing Enigma…"), quiet);
         try
         {
             CloseRunning(target);
@@ -87,8 +88,11 @@ static class Setup
             string self = Assembly.GetExecutingAssembly().Location;
             File.Copy(self, Path.Combine(target, "Uninstall.exe"), true);
             string exe = Path.Combine(target, "VedomyjVPN.exe");
-            Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "VEDOMYJ VPN.lnk"), exe, target);
-            Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "VEDOMYJ VPN.lnk"), exe, target);
+            // 1.34: программа теперь называется Enigma — ярлыки со старым именем убираем, чтобы не было двух
+            TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), OldLnk));
+            TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), OldLnk));
+            Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Enigma.lnk"), exe, target);
+            Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Enigma.lnk"), exe, target);
             Register(target, exe);
             // автозапуск, если был включён, должен указывать на новую запускалку
             using (RegistryKey run = Registry.CurrentUser.OpenSubKey(RunKey, true))
@@ -151,7 +155,7 @@ static class Setup
             s.TargetPath = exe;
             s.WorkingDirectory = dir;
             s.IconLocation = exe + ",0";
-            s.Description = "VEDOMYJ VPN";
+            s.Description = "Enigma";
             s.Save();
         }
         catch (Exception)
@@ -164,9 +168,9 @@ static class Setup
     {
         using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
-            k.SetValue("DisplayName", "VEDOMYJ VPN");
+            k.SetValue("DisplayName", "Enigma");
             k.SetValue("DisplayVersion", Version);
-            k.SetValue("Publisher", "VEDOMYJ VPN");
+            k.SetValue("Publisher", "Enigma");
             k.SetValue("DisplayIcon", exe);
             k.SetValue("InstallLocation", target);
             k.SetValue("UninstallString", "\"" + Path.Combine(target, "Uninstall.exe") + "\" /uninstall");
@@ -204,8 +208,8 @@ static class Setup
             return 0;
         }
         if (!quiet && MessageBox.Show(
-                T("Удалить VEDOMYJ VPN вместе с настройками и подписками?", "Remove VEDOMYJ VPN with its settings and subscriptions?"),
-                "VEDOMYJ VPN", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                T("Удалить Enigma вместе с настройками и подписками?", "Remove Enigma with its settings and subscriptions?"),
+                "Enigma", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
         {
             return 2;
         }
@@ -214,8 +218,10 @@ static class Setup
         {
             if (run != null && run.GetValue("VedomyjVPN") != null) run.DeleteValue("VedomyjVPN", false);
         }
-        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "VEDOMYJ VPN.lnk"));
-        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "VEDOMYJ VPN.lnk"));
+        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Enigma.lnk"));
+        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Enigma.lnk"));
+        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), OldLnk));
+        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), OldLnk));
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
         for (int i = 0; i < 5 && Directory.Exists(target); i++)
         {
@@ -224,7 +230,7 @@ static class Setup
         }
         if (!quiet)
         {
-            MessageBox.Show(T("VEDOMYJ VPN удалён.", "VEDOMYJ VPN has been removed."), "VEDOMYJ VPN",
+            MessageBox.Show(T("Enigma удалена.", "Enigma has been removed."), "Enigma",
                             MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         if (fromTemp)
@@ -309,7 +315,7 @@ static class Setup
     {
         if (quiet) return null;
         Form f = new Form();
-        f.Text = "VEDOMYJ VPN";
+        f.Text = "Enigma";
         f.FormBorderStyle = FormBorderStyle.FixedDialog;
         f.StartPosition = FormStartPosition.CenterScreen;
         f.ClientSize = new Size(360, 90);

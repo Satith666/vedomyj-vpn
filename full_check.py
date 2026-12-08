@@ -1,4 +1,4 @@
-"""Полная проверка VEDOMYJ VPN на этом компьютере. Запуск: «Полная проверка.bat» (или python full_check.py).
+"""Полная проверка Enigma на этом компьютере. Запуск: «Полная проверка.bat» (или python full_check.py).
 
 Проверяет всё по очереди: код программы, установку и настройки, функции Windows, блокировки в этой сети
 и сам VPN под настоящей нагрузкой (идут ли данные, скорость, отпечатки TLS, UDP). Ничего не меняет в настройках
@@ -42,8 +42,8 @@ def main(args: list[str]) -> int:
     i18n.set_lang(engine.settings.get("lang", "ru"))
     engine.load_cached()  # без фоновых задач и без изменения системных настроек
     quick = "--quick" in args
-    print(T("Полная проверка VEDOMYJ VPN. " + ("Это займёт 2–4 минуты…" if quick else "Это займёт 5–10 минут…"),
-            "VEDOMYJ VPN full check. " + ("This takes 2–4 minutes…" if quick else "This takes 5–10 minutes…")))
+    print(T("Полная проверка Enigma. " + ("Это займёт 2–4 минуты…" if quick else "Это займёт 5–10 минут…"),
+            "Enigma full check. " + ("This takes 2–4 minutes…" if quick else "This takes 5–10 minutes…")))
     print(T("Настройки не меняются, системный прокси не трогается.", "Settings aren't changed, the system proxy isn't touched."))
     report = fullcheck.run(engine, APP_DIR, quick=quick, network="--no-net" not in args,
                            app_running=app_running(), progress=print)

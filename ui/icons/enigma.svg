@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<title>Enigma</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E2340"/><stop offset="1" stop-color="#211A2F"/></linearGradient>
+<linearGradient id="pk" gradientUnits="userSpaceOnUse" x1="120.4" y1="200" x2="391.3" y2="330"><stop offset="0" stop-color="#EDA9A4"/><stop offset=".55" stop-color="#D891B4"/><stop offset="1" stop-color="#C79AC6"/></linearGradient>
+</defs>
+<rect x="6" y="6" width="500" height="500" rx="112" fill="url(#bg)"/><rect x="8" y="8" width="496" height="496" rx="110" fill="none" stroke="#51426A" stroke-opacity=".9" stroke-width="3"/>
+<path d="M120.71 197.01 L169.94 168.59 L337.25 265.19 L305.34 283.61 L170.89 205.99 L120.71 234.96ZM255.61 198.89 L289.59 179.27 L289.59 372.56 L238.59 402.00 L207.57 384.09 L255.61 356.35ZM123.88 316.10 L154.31 333.68 L255.61 275.19 L255.61 240.05Z" fill="url(#pk)"/>
+<path d="M224.05 138.06 L272.65 110.00 L304.35 128.30 L255.61 156.44 L255.61 315.09 L224.05 333.31ZM177.34 245.89 L206.17 229.25 L341.38 307.31 L391.29 278.50 L391.29 315.12 L344.27 342.27ZM255.61 240.14 L357.93 181.07 L387.97 198.41 L255.61 274.83Z" fill="#F6EFE7"/>
+</svg>

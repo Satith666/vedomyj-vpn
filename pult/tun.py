@@ -153,7 +153,7 @@ def download_tun2proxy(paths: TunPaths, proxy_port: int | None = None, release: 
 def xray_tun_inbound(ipv6: bool, leak: bool) -> dict:
     """Вход TUN для ядра Xray: адаптер, маршруты и защита от утечек средствами Windows (WFP)."""
     settings = {
-        "name": ADAPTER, "desc": "VEDOMYJ VPN", "mtu": 1500,
+        "name": ADAPTER, "desc": "Enigma", "mtu": 1500,
         "gateway": [V4_ADDR] + ([V6_ADDR] if ipv6 else []),
         "dns": DNS_REMOTE,
         "autoSystemRoutingTable": ["0.0.0.0/0"] + (["::/0"] if ipv6 else []),

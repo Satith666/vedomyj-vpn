@@ -25,6 +25,10 @@ for f in sub_b64 sub_json sub_html; do
   a=$($J Dump sub < $f.txt); b=$(python3 dump.py sub < $f.txt)
   if [ "$a" = "$b" ]; then echo "[OK]   Сверка с Windows: $f"; else echo "[FAIL] Сверка с Windows: $f"; fail=1; fi
 done
+mkdir -p "$OUT/lists"
+n=$(python3 dump.py listspkg "$OUT/lists" < /dev/null)
+a=$($J Dump listsinstall "$OUT/lists" "$n" < /dev/null)
+if [ "$a" = "good.zip:ok 2099-01-05 signed 44000; unsigned.zip:no; tampered.zip:no; unsigned.zip:ok 2099-01-05 44000;" ]; then echo "[OK]   Сверка с Windows: списки сайтов файлом (подпись, суммы)"; else echo "[FAIL] списки сайтов файлом: $a"; fail=1; fi
 python3 dump.py updatevector < /dev/null > "$OUT/vec.json"
 a=$($J Dump updateverify < "$OUT/vec.json")
 if [ "$a" = "ok 99.0.0 Тест <b>&</b> «кавычки» | forged rejected" ]; then echo "[OK]   Сверка с Windows: подпись выпуска"; else echo "[FAIL] подпись выпуска: $a"; fail=1; fi

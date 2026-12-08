@@ -550,7 +550,11 @@ class UIServer:
             return task("Ставлю обновление из файла", lambda: e.update_from_file("pick" if a.get("pick") else ""))
         if action == "app_update_scan":
             e.update_file_scan()
+            e.geo_file_scan()
             return True
+        if action == "geo_file":
+            # как с обновлением: путь из окна не принимаем — только найденный файл
+            return task("Ставлю списки сайтов из файла", lambda: e.geo_from_file(""))
         if action == "restart_app":
             self.restart = True  # main.py запустит программу заново (и поставит скачанное обновление)
             self.exit_event.set()

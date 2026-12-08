@@ -91,5 +91,34 @@ window.__audit = function () {
       if ((sameRow && gapX < 6 * Z - 0.05) || (sameCol && gapY < 6 * Z - 0.05)) out.push(["tight-gap", desc(ctl[i]) + " ⟷ " + desc(ctl[j]) + ` ${(sameRow ? gapX : gapY).toFixed(1)}px`]);
     }
   }
+  // 3) 1.34: рваный правый край — блоки друг под другом (шапка с кнопками и карточка под ней) кончаются почти,
+  //    но не точно на одной линии: кнопка «+» вылезает за край списка на 10–20 px. Смотрим только рамки и
+  //    кнопки (текст справа не выравнивается), расхождение 1.5–24 px — явно не нарочно.
+  const BOXY = "button, .btn, input, select, textarea, .card, section, .icon-btn, .dd-btn, .search, .tg-row, .m-opt, .sub, .live-strip, .route, .con-card";
+  const visRight = (el) => {
+    let best = null;
+    if (boxed(el) && !el.matches(".page, .main, #page, #subs")) best = el.getBoundingClientRect().right;
+    else for (const d of el.querySelectorAll(BOXY)) {
+      if (!vis(d) || d.matches(".plain") || d.closest(".dd, .menu, .toasts")) continue;  // значок без рамки — не край
+      const r = d.getBoundingClientRect().right;
+      if (best === null || r > best) best = r;
+    }
+    return best;
+  };
+  for (const parent of scope.querySelectorAll(".page, #srvSection, .stack, .console, .modal")) {
+    if (!vis(parent)) continue;
+    const pr = parent.getBoundingClientRect();
+    // облако кнопок с переносом (метки, варианты) кончается где придётся — это не край блока
+    const kids = [...parent.children].filter((k) => vis(k) && k.getBoundingClientRect().width > pr.width * 0.4
+      && getComputedStyle(k).flexWrap !== "wrap");
+    for (let i = 0; i + 1 < kids.length; i++) {
+      const a = kids[i].getBoundingClientRect(), b = kids[i + 1].getBoundingClientRect();
+      if (b.top < a.bottom - 1) continue;  // не друг под другом (сетка в две колонки)
+      const ra = visRight(kids[i]), rb = visRight(kids[i + 1]);
+      if (ra === null || rb === null) continue;
+      const d = Math.abs(ra - rb);
+      if (d > 1.5 * Z && d < 24 * Z) out.push(["ragged-right", desc(kids[i]) + " ⟷ " + desc(kids[i + 1]) + ` ${d.toFixed(1)}px`]);
+    }
+  }
   return [...new Map(out.map((x) => [x.join("|"), x])).values()];
 };

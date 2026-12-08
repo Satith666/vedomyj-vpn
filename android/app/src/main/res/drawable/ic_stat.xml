@@ -1,14 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Значок в строке состояния и в шторке: буква V одним цветом -->
+<!-- Значок в строке состояния и в шторке: знак Enigma одним цветом (build/make_icons.py) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="64"
-    android:viewportHeight="64">
-    <path
-        android:pathData="M14,13L32,51M50,13L32,51"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="9"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:pathData="M9.70,3.52L13.20,1.50L15.48,2.82L11.97,4.84L11.97,16.25L9.70,17.56ZM6.34,11.27L8.42,10.08L18.14,15.69L21.73,13.62L21.73,16.25L18.35,18.20ZM11.97,10.86L19.33,6.61L21.49,7.86L11.97,13.35ZM2.27,7.76L5.81,5.71L17.84,12.66L15.55,13.99L5.88,8.40L2.27,10.49ZM11.97,7.89L14.42,6.48L14.42,20.38L10.75,22.50L8.52,21.21L11.97,19.22ZM2.50,16.32L4.69,17.59L11.97,13.38L11.97,10.85Z" android:fillColor="#FFFFFFFF" />
 </vector>

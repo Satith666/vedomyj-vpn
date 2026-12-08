@@ -1161,7 +1161,7 @@ public final class Engine {
             }
         }
         StringBuilder b = new StringBuilder();
-        b.append("VEDOMYJ VPN для Android ").append(p.appVersion()).append(" — сбор ошибок\n");
+        b.append("Enigma для Android ").append(p.appVersion()).append(" — сбор ошибок\n");
         b.append("С ").append(started > 0 ? fmt.format(new Date(started)) : "?").append(" по ").append(fmt.format(new Date(now)))
                 .append(String.format(Locale.US, " (%.1f ч); закончен: ", started > 0 ? (now - started) / 3_600_000.0 : 0.0))
                 .append(reason).append(".\n\n");
@@ -5422,7 +5422,7 @@ public final class Engine {
             if (on) {
                 log("Время VPN вышло — выключаю.", "VPN time is up — turning it off.");
                 if (p instanceof Notices) {
-                    ((Notices) p).notice("VEDOMYJ VPN", Text.t("Время VPN вышло — VPN выключен.", "VPN time is up — the VPN is off."));
+                    ((Notices) p).notice("Enigma", Text.t("Время VPN вышло — VPN выключен.", "VPN time is up — the VPN is off."));
                 }
                 disconnect();
                 return;
@@ -5680,6 +5680,26 @@ public final class Engine {
         log("Списки сайтов обновлены.", "Site lists updated.");
     }
 
+    /** 1.34: списки сайтов файлом из Telegram («Открыть с помощью» → Enigma). Файл — копия во временной папке. */
+    public boolean importListsFile(final File file) {
+        return runTask(Text.t("Ставлю списки сайтов из файла", "Installing site lists from a file"), "update", new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    GeoFile.Info info = GeoFile.install(file, new File(p.dataDir(), "assets"), Update.PUBLIC_N, Update.PUBLIC_E);
+                    settings.put("geo_updated", System.currentTimeMillis());
+                    String signed = info.trusted ? Text.t(" (подпись автора верна)", " (the author’s signature is valid)") : "";
+                    log("Списки заблокированных сайтов от " + info.date + " поставлены из файла" + signed + ".",
+                            "Blocked-site lists from " + info.date + " are installed from the file" + signed + ".");
+                    say(Text.t("Списки сайтов от " + info.date + " поставлены.", "Site lists from " + info.date + " are installed."), "info");
+                    restartIfOn();
+                } finally {
+                    file.delete();
+                }
+            }
+        });
+    }
+
     // ---------- раздача ----------
 
     /** Включить или выключить раздачу. ssid/pass — точка доступа приложения (если она есть). */
@@ -5879,8 +5899,8 @@ public final class Engine {
                     : Text.t("Эти серверы уже есть.", "These servers are already added.");
         }
         if (!kind.equals("settings")) {
-            throw new UserError(Text.t("Не понял, что это. Нужна ссылка на подписку, ссылка на сервер или настройки VEDOMYJ VPN.",
-                    "Not recognized. A subscription link, a server link or VEDOMYJ VPN settings are needed."));
+            throw new UserError(Text.t("Не понял, что это. Нужна ссылка на подписку, ссылка на сервер или настройки Enigma.",
+                    "Not recognized. A subscription link, a server link or Enigma settings are needed."));
         }
         Map<String, Object> parsed = Share.parse(Json.parse(text.trim()));
         Map<String, Object> all = new LinkedHashMap<String, Object>(Json.map(parsed, "settings"));
@@ -7001,19 +7021,19 @@ public final class Engine {
         }
         if (dev.containsKey("notifications") && !Json.bool(dev, "notifications", true)) {
             d.warn("Уведомления выключены", "Notifications are off",
-                    Text.t("Не видно, работает ли VPN, а Android охотнее закрывает его в фоне. Включи уведомления для VEDOMYJ VPN.",
+                    Text.t("Не видно, работает ли VPN, а Android охотнее закрывает его в фоне. Включи уведомления для Enigma.",
                             "You can't see whether VPN works, and Android closes it in the background more often. Turn notifications on."));
             d.fix("notifications");
         }
         if (Json.bool(dev, "battery_restricted", false)) {
-            d.warn("Android экономит батарею за счёт VEDOMYJ VPN", "Android restricts VEDOMYJ VPN to save battery",
+            d.warn("Android экономит батарею за счёт Enigma", "Android restricts Enigma to save battery",
                     Text.t("VPN может отключаться в фоне. Нажми «Снять ограничение» и разреши. На realme, OPPO, Xiaomi и Huawei "
                                     + "ещё разреши «Автозапуск» и «Работу в фоне» в настройках приложения.",
                             "VPN may stop in the background. Tap “Remove restriction” and allow it. On realme, OPPO, Xiaomi and Huawei "
                                     + "also allow Autostart and Background activity in the app settings."));
             d.fix("battery");
         } else if (dev.containsKey("battery_restricted")) {
-            d.ok("Батарея: без ограничений для VEDOMYJ VPN", "Battery: unrestricted for VEDOMYJ VPN", "");
+            d.ok("Батарея: без ограничений для Enigma", "Battery: unrestricted for Enigma", "");
         }
         if (Json.bool(dev, "data_saver", false)) {
             d.warn("Включена экономия трафика", "Data Saver is on",
@@ -7341,7 +7361,7 @@ public final class Engine {
 
         // --- отчёт ---
         String model = Json.str(dev, "model");
-        String header = "VEDOMYJ VPN для Android " + p.appVersion() + " — " + Text.t("проверка программы", "program check") + " "
+        String header = "Enigma для Android " + p.appVersion() + " — " + Text.t("проверка программы", "program check") + " "
                 + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date()) + "\n"
                 + "Android " + p.osVersion() + (model.isEmpty() ? "" : ", " + model)
                 + (Json.str(dev, "abi").isEmpty() ? "" : " (" + Json.str(dev, "abi") + ")") + "\n"
@@ -7389,7 +7409,7 @@ public final class Engine {
     /** Отчёт для нейросети: без ссылок, ключей и адресов серверов. */
     public String report() {
         StringBuilder b = new StringBuilder();
-        b.append("VEDOMYJ VPN для Android ").append(p.appVersion()).append('\n');
+        b.append("Enigma для Android ").append(p.appVersion()).append('\n');
         b.append("Android ").append(p.osVersion()).append(", ядро: ").append(p.coreVersion()).append('\n');
         synchronized (lock) {
             int usable = 0;
@@ -8813,7 +8833,7 @@ public final class Engine {
                     save = true;
                     if (p instanceof Notices) {
                         try {
-                            ((Notices) p).notice("VEDOMYJ VPN", a[1]);
+                            ((Notices) p).notice("Enigma", a[1]);
                         } catch (RuntimeException ignored) {
                             // уведомление — не главное
                         }
@@ -9260,7 +9280,7 @@ public final class Engine {
         log("Обновление " + ver + " скачано и проверено — нажми «Установить».", "Update " + ver + " is downloaded and verified — tap Install.");
         if (p instanceof Notices) {
             try {
-                ((Notices) p).notice("VEDOMYJ VPN", Text.t("Готово обновление " + ver + " — открой приложение, чтобы установить.",
+                ((Notices) p).notice("Enigma", Text.t("Готово обновление " + ver + " — открой приложение, чтобы установить.",
                         "Update " + ver + " is ready — open the app to install."));
             } catch (RuntimeException ignored) {
                 // уведомление — не главное

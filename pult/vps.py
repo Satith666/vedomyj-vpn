@@ -337,9 +337,9 @@ def start(host: str, port: int, user: str, script_path: str, out_path: str, hint
     opts = "-o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 -o ConnectTimeout=20"
     line = (f'"{ssh}" {opts} -p {port} {user}@{host} "bash -s" < "{script_path}" > "{out_path}"')
     if IS_WINDOWS:
-        hint = re.sub(r'[&|<>^"%]', "", hint or "VEDOMYJ VPN")  # текст для echo — без спецсимволов cmd
+        hint = re.sub(r'[&|<>^"%]', "", hint or "Enigma")  # текст для echo — без спецсимволов cmd
         # строка целиком, а не списком: иначе Python экранирует кавычки так, что cmd их не поймёт (/s — снять внешние)
-        inner = f"chcp 65001 >nul & title VEDOMYJ VPN & echo {hint} & echo. & {line}"
+        inner = f"chcp 65001 >nul & title Enigma & echo {hint} & echo. & {line}"
         return subprocess.Popen(f'cmd.exe /s /c "{inner}"', creationflags=subprocess.CREATE_NEW_CONSOLE)
     return subprocess.Popen(["/bin/sh", "-c", line])
 

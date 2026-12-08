@@ -69,7 +69,7 @@ class Tray:
         self.on_open, self.on_toggle, self.on_exit = on_open, on_toggle, on_exit
         self.on_hour = on_hour  # «Включить на 1 час»
         self.texts = texts  # функция: ключ → текст на выбранном языке
-        self.tip = "VEDOMYJ VPN"
+        self.tip = "Enigma"
         self.connected = False
         self.hwnd = None
         self.ok = False
@@ -187,7 +187,7 @@ class Tray:
         wc.hInstance = hinst
         wc.lpszClassName = "VedomyjVPNTray"
         user32.RegisterClassW(ctypes.byref(wc))
-        self.hwnd = user32.CreateWindowExW(0, "VedomyjVPNTray", "VEDOMYJ VPN", 0, 0, 0, 0, 0, None, None, hinst, None)
+        self.hwnd = user32.CreateWindowExW(0, "VedomyjVPNTray", "Enigma", 0, 0, 0, 0, 0, None, None, hinst, None)
         if not self.hwnd:
             raise OSError("no tray window")
         self._hicon = user32.LoadImageW(None, self.icon_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE) \

@@ -1,4 +1,4 @@
-"""VEDOMYJ VPN — ядро программы."""
+"""Enigma — ядро программы."""
 
-APP_NAME = "VEDOMYJ VPN"
-APP_VERSION = "1.33.0"
+APP_NAME = "Enigma"
+APP_VERSION = "1.34.0"
