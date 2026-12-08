@@ -51,7 +51,7 @@ def _vtuple(v: str) -> tuple:
 
 def _ungarble(name: str) -> str:
     """«╨Ю╨▒╨╜╨╛╨▓╨╕╤В╤М.bat» — имя из архива, распакованного без UTF-8 → «Обновить.bat». Не вышло — ''."""
-    for cp in ("cp437", "cp866"):
+    for cp in ("cp866", "cp437", "cp1251"):
         try:
             fixed = name.encode(cp).decode("utf-8")
         except (UnicodeEncodeError, UnicodeDecodeError):
