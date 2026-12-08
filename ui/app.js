@@ -852,11 +852,14 @@ function toggleRows() {
   const multiSub = !st.multi_enabled ? t("off") : (multi.map || []).length ? t("multi_n", { n: multi.map.length }) : t("multi_none");
   const w = S.wl || {};
   const wlSub = !w.on ? t("wl_sub_off") : !w.servers ? t("wl_sub_noservers") : w.manual ? t("wl_sub_manual") : t("wl_sub_auto");
+  const wlShow = !!(w.auto || w.manual);
   // ускорение и защита при обрыве — одной строкой (1.31.1), дальше по две в ряд
   return row(t("accel_name"), accelSub, accelCtl)
     + row(t("kill_tile"), S.kill_on ? t("kill_tile_active") : st.kill_switch ? t("kill_tile_on") : (S.net && S.net.kill) ? t("kill_tile_net") : t("off"),
       sw(!!st.kill_switch, `data-act="tile_kill" aria-label="${esc(t("kill_tile"))}"`))
-    + row(t("wl_name"), wlSub, sw(w.on, `data-act="wl_toggle" aria-label="${esc(t("wl_name"))}"`))
+    // 1.34: белые списки — в основном беда мобильного интернета; на ПК плитка видна, только когда программа их
+    // заметила (ПК раздаёт телефон или стоит модем) или включено вручную. Иначе — в «Функциях».
+    + (wlShow ? row(t("wl_name"), wlSub, sw(w.on, `data-act="wl_toggle" aria-label="${esc(t("wl_name"))}"`)) : "")
     + row(t("i_dns_name"), st.dns_encrypted ? t("dns_on_sub") : t("off"),
       sw(st.dns_encrypted, `data-act="tile_set" data-key="dns_encrypted" aria-label="${esc(t("i_dns_name"))}"`))
     + row(t("i_autopilot_name"), autoSub, sw(autoOn, `data-act="home_autopilot" aria-label="${esc(t("i_autopilot_name"))}"`))
@@ -864,7 +867,7 @@ function toggleRows() {
       sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`))
     // автоподбор для сайтов: новый сайт не грузится — сам пробует через VPN, напрямую или через другой сервер
     + row(t("i_auto_routes_name"), st.auto_routes !== false ? t("auto_routes_sub_on") : t("off"),
-      sw(st.auto_routes !== false, `data-act="tile_auto_routes" aria-label="${esc(t("i_auto_routes_name"))}"`), true);
+      sw(st.auto_routes !== false, `data-act="tile_auto_routes" aria-label="${esc(t("i_auto_routes_name"))}"`), wlShow);
 }
 
 /* Маршрут, подключение (прокси или TUN) и движок — три выпадающих списка: на главном и в «Ещё → Подключение». */

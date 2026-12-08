@@ -252,18 +252,23 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   // 5в. «Не работает» — кнопка внизу карточки; «Белые списки» — переключатель в панели
   if (!(await page.evaluate(() => !!document.querySelector("#quickBox")))) await page.click('#hero [data-act="quick_toggle"]');
   await page.waitForSelector("#quickBox .tg-grid");
+  // 1.34: на ПК плитка «Белые списки» видна, только когда списки замечены (или включены вручную)
   const nwBox = await page.evaluate(() => [document.querySelectorAll('.con-foot [data-act="nw_open"]').length,
     document.querySelectorAll('#quickBox [data-act="wl_toggle"][role="switch"]').length]);
-  await page.click('[data-act="wl_toggle"]');
+  await page.evaluate(() => { S.wl = Object.assign({}, S.wl, { auto: true }); const b = document.querySelector("#quickBox"); if (b) b._html = ""; drawQuick(); });
+  await page.waitForSelector('#quickBox [data-act="wl_toggle"]');
+  await page.click('#quickBox [data-act="wl_toggle"]');
   await page.waitForTimeout(900);
-  const wlOn = await page.getAttribute('[data-act="wl_toggle"]', "aria-checked");
-  const wlSet = await page.evaluate(() => S.settings && S.settings.wl_priority !== undefined ? S.wl.manual : null);
-  await page.click('[data-act="wl_toggle"]');
+  const wlOn = await page.getAttribute('#quickBox [data-act="wl_toggle"]', "aria-checked");
+  const wlSet = await page.evaluate(() => !!(S.wl && S.wl.manual));
+  await page.click('#quickBox [data-act="wl_toggle"]');
   await page.waitForTimeout(900);
-  const wlOff = await page.getAttribute('[data-act="wl_toggle"]', "aria-checked");
+  const wlOff = await page.evaluate(() => !(S.wl && S.wl.manual));
+  const wlGone = await page.evaluate(() => document.querySelectorAll('#quickBox [data-act="wl_toggle"]').length === 0);
   await page.keyboard.press("Escape");
-  ok(nwBox.join("") === "11" && wlOn === "true" && wlOff === "false" && wlSet !== false,
-    "«Не работает» внизу карточки, «Белые списки» переключаются в панели", `${nwBox} ${wlOn} ${wlOff}`);
+  ok(nwBox.join("") === "10" && wlOn === "true" && wlSet && wlOff && wlGone,
+    "«Не работает» внизу карточки; «Белые списки» — в панели, только когда замечены или включены вручную",
+    `${nwBox} ${wlOn} ${wlSet} ${wlOff} ${wlGone}`);
   await page.click('[data-act="nw_open"]');
   await page.waitForSelector("#nwBox [data-nwsel]");
   await page.click('#nwBox [data-nwsel="Telegram"]');
