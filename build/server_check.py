@@ -591,6 +591,60 @@ def proto_check() -> None:
     sh(f"ip netns del {NS}; ip link del vpc0")
 
 
+def panel_check(main_links: list[str]) -> None:
+    """1.35.1: панель своего сервера на настоящем сервере: обновление Xray не меняет ключи и настройки,
+    после него подключение по старой ссылке работает; перезапуск; версия в состоянии; ключ входа без пароля."""
+    import hashlib
+
+    def run(body: str, timeout: int = 600) -> tuple[str, str, str]:
+        out = subprocess.run(["bash", "-s"], input=body, capture_output=True, text=True, timeout=timeout)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        return res, err, out.stdout + out.stderr
+
+    def digest(path: str) -> str:
+        try:
+            return hashlib.sha256(open(path, "rb").read()).hexdigest()
+        except OSError:
+            return ""
+    cfgs = ["/usr/local/etc/xray/config.json", "/usr/local/etc/xray-xdns/config.json", "/usr/local/etc/xray-proto/config.json"]
+    before = {c: digest(c) for c in cfgs}
+    res, err, text = run(vps.panel_script("update"))
+    try:
+        old, new = vps.parse_update(res)
+        ok(True, "Обновление Xray на сервере (панель)", f"{old} → {new}")
+    except vps.VpsError:
+        ok(False, "Обновление Xray на сервере (панель)", err or text[-300:])
+    ok(all(digest(c) == h for c, h in before.items()), "После обновления ключи и настройки сервера те же")
+    ok(sh("systemctl is-active xray").stdout.strip() == "active", "Xray работает после обновления")
+    ok(not os.path.exists("/usr/local/bin/xray.enigma-old"), "Копия прежней версии убрана")
+    p = client(main_links[0], 20850, "клиент после обновления")
+    try:
+        code = via_proxy(20850)
+        ok(code == 204, "Подключение по прежней ссылке после обновления", f"ответ {code}")
+    finally:
+        p.terminate()
+    res, err, text = run(vps.panel_script("restart"), 120)
+    ok(res == "ok", "Перезапуск Xray (панель)", err or text[-200:])
+    res, err, _ = run(vps.status_script(), 60)
+    st = vps.parse_status(res) if res else {}
+    ok(bool(st.get("version")) and st.get("xray") == "active", "Состояние сервера с версией Xray", str(st.get("version")))
+    # вход без пароля: ключ дописывается root-у и убирается (настоящий ssh-keygen)
+    tmp = "/tmp/enigma-key-check"
+    sh(f"rm -f {tmp} {tmp}.pub; ssh-keygen -q -t ed25519 -N '' -C enigma -f {tmp}")
+    try:
+        pub = vps.check_pubkey(open(tmp + ".pub").read())
+    except (OSError, vps.VpsError) as exc:
+        ok(False, "ssh-keygen создаёт ключ в нужном виде", str(exc))
+        return
+    ak = os.path.join(sh('printf %s "$HOME"').stdout or "/root", ".ssh", "authorized_keys")
+    _r, _e, text = run(vps.with_key(vps.status_script(), pub), 60)
+    ok("PULT_KEY:ok" in text and pub in open(ak).read(), "Ключ входа без пароля дописан на сервер")
+    res, _e, _t = run(vps.key_remove_script(pub), 60)
+    ok(res == "ok" and pub not in open(ak).read(), "Ключ входа без пароля убирается с сервера")
+    sh(f"rm -f {tmp} {tmp}.pub")
+
+
 def main() -> int:
     if os.geteuid() != 0:
         print("Нужен root: sudo python3 build/server_check.py")
@@ -637,6 +691,7 @@ def main() -> int:
             p.terminate()
     xdns_check()
     proto_check()
+    panel_check(main_links)
     awg_check()
     print(f"\nОшибок: {len(fails)}")
     return 1 if fails else 0
