@@ -1671,7 +1671,7 @@ public class CoreTest {
             mode.put("mode", "vpn");
             ed.setSettings(mode);
             waitIdle(ed);
-            check(!fd.lastConfig.contains("\"outboundTag\":\"dpi\""), "в «Глобальном» режиме всё через VPN");
+            check(fd.lastConfig.contains("\"outboundTag\":\"dpi\""), "1.34.2: и в «Глобальном» режиме YouTube и Discord идут через обход, раз он включён");
             mode.put("mode", "smart");
             ed.setSettings(mode);
             waitIdle(ed);

@@ -294,7 +294,7 @@ public final class Routing {
         return buildRules(settings, useGeo, dpiDomains, routes, false);
     }
 
-    /** dpiAllModes — обход через WARP: работает и во «Всё через VPN» (видео не идёт через VPN-сервер). */
+    /** dpiAllModes — обход и во «Всё через VPN» (1.34.2: всегда true — включённое ускорение работает в любом режиме). */
     public static List<Object> buildRules(Map<String, Object> settings, boolean useGeo, List<String> dpiDomains,
                                           List<Map<String, Object>> routes, boolean dpiAllModes) {
         List<Object> rules = new ArrayList<Object>();

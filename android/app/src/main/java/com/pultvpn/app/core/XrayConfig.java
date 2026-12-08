@@ -449,7 +449,7 @@ public final class XrayConfig {
         rules.add(Json.obj("type", "field", "inboundTag", Json.arr("dns-internal"), "outboundTag", "proxy"));
         rules.add(Json.obj("type", "field", "ip", new ArrayList<Object>(DNS_REMOTE), "port", "53,443",
                 "outboundTag", "proxy"));
-        rules.addAll(Routing.buildRules(settings, o.useGeo, o.dpi != null ? o.dpiDomains : null, o.routes, o.dpiWarp != null));
+        rules.addAll(Routing.buildRules(settings, o.useGeo, o.dpi != null ? o.dpiDomains : null, o.routes, true)); // 1.34.2: ускорение — в любом режиме
 
         Map<String, Object> cfg = new LinkedHashMap<String, Object>();
         cfg.put("log", logConfig(o));

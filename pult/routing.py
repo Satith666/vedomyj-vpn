@@ -279,10 +279,11 @@ def build_rules(mode: str, user_proxy: str, user_direct: str, user_block: str, r
     # автоподбор: сайты, которые программа сама проверила и увела в VPN или на другой сервер.
     # Ниже своих правил, выше встроенных списков
     add_routes([r for r in routes or [] if r.get("auto")])
-    # обход замедлений: YouTube и Discord идут напрямую (их чинит zapret) или через ByeDPI, а не через VPN.
-    # В «Всё через VPN» zapret и ByeDPI не используются (VPN и так справляется), а WARP — да:
-    # он и нужен, чтобы видео не шло через VPN-сервер (быстрее, не тратит трафик подписки).
-    if dpi and dpi.get("domains") and (mode != "vpn" or dpi.get("mode") == "warp"):
+    # обход замедлений: YouTube и Discord идут напрямую (их чинит zapret), через ByeDPI или WARP, а не через VPN.
+    # 1.34.2: в любом режиме, и во «Всё через VPN» тоже: включённое ускорение должно работать, а не молча
+    # уступать VPN-серверу (люди включали его и не понимали, почему YouTube идёт через VPN и не открывается).
+    # Хочешь YouTube через VPN — выключи ускорение.
+    if dpi and dpi.get("domains"):
         tag = {"byedpi": "byedpi", "warp": "warpaccel"}.get(dpi.get("mode"), "direct")
         add([f"domain:{d}" for d in dpi["domains"]], [], tag)
     # Мультисервер: сервисы, которые не открываются через основной сервер, — через свой сервер

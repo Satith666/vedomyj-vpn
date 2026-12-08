@@ -3183,8 +3183,8 @@ def t_accel_warp():
         check(yt_tag(c) == "warpaccel" and c["outbounds"][0]["tag"] == "proxy", f"YouTube → WARP, остальное → VPN: {yt_tag(c)}")
         check(c.get("dns"), "с WARP ядро само ищет адреса (встроенный DNS)")
         rules = routing.build_rules("vpn", "", "", "", dpi={"mode": "direct", "domains": ["youtube.com"]})
-        check(not any("domain:youtube.com" in r.get("domain", []) and _ot(r) == "direct" for r in rules),
-              "zapret во «Всё через VPN» по-прежнему не уводит YouTube мимо VPN")
+        check(any("domain:youtube.com" in r.get("domain", []) and _ot(r) == "direct" for r in rules),
+              "1.34.2: zapret и во «Всё через VPN» ведёт YouTube (включённое ускорение работает в любом режиме)")
         # «Без VPN»: ядро без сервера — YouTube через WARP, остальное напрямую
         e.disconnect()
         e.set_method("off")
@@ -3317,8 +3317,10 @@ def t_dpi():
         check(any(p["key"] == "dpi" for p in e.problems_list()), "нет предупреждения, что обход перестал работать")
         e.settings["mode"] = "vpn"
         rules = routing.build_rules("vpn", "", "", "", dpi={"mode": "direct", "domains": ["youtube.com"]})
-        check(not any("domain:youtube.com" in r.get("domain", []) and _ot(r) == "direct" for r in rules),
-              "в «Глобальной» маршрутизации обход не должен уводить YouTube мимо VPN")
+        check(any("domain:youtube.com" in r.get("domain", []) and _ot(r) == "direct" for r in rules),
+              "1.34.2: и в «Глобальной» маршрутизации YouTube идёт через обход, раз он включён")
+        check(not any("domain:youtube.com" in r.get("domain", []) and _ot(r) == "direct"
+                      for r in routing.build_rules("vpn", "", "", "", dpi=None)), "ускорение выключено — YouTube через VPN")
 
         # аккуратное обновление: качаем только новую версию, работающий zapret перезапускается
         works["zapret"] = {"general (ALT2)"}
