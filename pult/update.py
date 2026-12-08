@@ -120,26 +120,145 @@ def stage(manifest: dict, data_dir: str, proxy_port: int | None = None) -> str:
     if h.hexdigest() != want:
         shutil.rmtree(root, ignore_errors=True)
         raise UpdateError("архив обновления повреждён (не совпала контрольная сумма)")
-    files = os.path.join(root, "files")
     with zipfile.ZipFile(archive) as z:
-        for info in z.infolist():
-            name = info.filename.replace("\\", "/")
-            parts = [p for p in name.split("/") if p]
-            if parts and parts[0] == "VedomyjVPN":
-                parts = parts[1:]
-            if not parts or ".." in parts or name.startswith("/") or ":" in parts[0] or parts[0] in KEEP:
-                continue  # чужие пути и папки с данными не трогаем
-            dest = os.path.join(files, *parts)
-            if info.is_dir():
-                os.makedirs(dest, exist_ok=True)
-                continue
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with z.open(info) as src, open(dest, "wb") as out:
-                shutil.copyfileobj(src, out)
+        _extract(z, os.path.join(root, "files"))
     os.remove(archive)
     with open(os.path.join(root, "ready.json"), "w", encoding="utf-8") as f:
         json.dump({"version": manifest.get("version", ""), "from": APP_VERSION}, f)
     return root
+
+
+def _extract(z: zipfile.ZipFile, files: str) -> int:
+    """Распаковать файлы программы (без data, bin, python и чужих путей). → сколько файлов."""
+    n = 0
+    for info in z.infolist():
+        name = info.filename.replace("\\", "/")
+        parts = [p for p in name.split("/") if p]
+        if parts and parts[0] == "VedomyjVPN":
+            parts = parts[1:]
+        if not parts or ".." in parts or name.startswith("/") or ":" in parts[0] or parts[0] in KEEP:
+            continue  # чужие пути и папки с данными не трогаем
+        dest = os.path.join(files, *parts)
+        if info.is_dir():
+            os.makedirs(dest, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with z.open(info) as src, open(dest, "wb") as out:
+            shutil.copyfileobj(src, out)
+        n += 1
+    return n
+
+
+# ---------- 1.33: обновление из файла (выкладывается в Telegram) ----------
+# Файл VedomyjVPN-<версия>-update.zip: внутри update.json (подписанный выпуск: версия, что нового, SHA-256)
+# и app.zip (файлы программы без python, bin и data). Человек скачивает его из канала, программа находит его
+# в «Загрузках» и ставит. Если в сборке есть открытый ключ (её собрал GitHub с ключом владельца) — ставится
+# только файл, подписанный этим ключом: подделку из чужого канала программа не поставит.
+
+FILE_PREFIX, FILE_SUFFIX = "VedomyjVPN-", "-update.zip"
+MAX_FILE = 80 * 1024 * 1024
+
+
+def key_configured() -> bool:
+    return bool(PUBLIC_KEY.get("n"))
+
+
+def make_package(app_dir: str, out_path: str, version: str, notes: str, key: dict | None = None,
+                 skip: tuple = ()) -> dict:
+    """Собрать файл обновления из папки программы (сборка на GitHub: build/make_update.py)."""
+    import io
+    buf = io.BytesIO()
+    skipped = set(KEEP) | set(skip) | {"__pycache__"}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for base, dirs, names in os.walk(app_dir):
+            dirs[:] = sorted(d for d in dirs if d not in skipped)  # data, bin, python, .git — не трогаем
+            for name in sorted(names):
+                path = os.path.join(base, name)
+                rel = os.path.relpath(path, app_dir).replace(os.sep, "/")
+                if rel in skipped or name.endswith(".pyc"):
+                    continue
+                z.write(path, rel)
+    app = buf.getvalue()
+    manifest = {"kind": "pc-update", "version": version, "notes": notes[:3000],
+                "sha256": hashlib.sha256(app).hexdigest(), "size": len(app)}
+    signed = pack(manifest, int(key["n"]), int(key["d"])) if key and key.get("d") else \
+        {"payload": json.dumps(manifest, ensure_ascii=False, sort_keys=True), "sig": ""}
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("update.json", json.dumps(signed, ensure_ascii=False))
+        z.writestr("app.zip", app)
+    return manifest
+
+
+def inspect_file(path: str, key: dict | None = None) -> dict:
+    """Что в файле обновления: {"version", "notes", "signed", "trusted"}. Испорчен или чужой формат — UpdateError."""
+    key = key if key is not None else PUBLIC_KEY
+    try:
+        if os.path.getsize(path) > MAX_FILE:
+            raise UpdateError("файл слишком большой для обновления программы")
+        with zipfile.ZipFile(path) as z:
+            signed = json.loads(z.read("update.json").decode("utf-8"))
+            app = z.read("app.zip")
+    except UpdateError:
+        raise
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+        raise UpdateError("это не файл обновления VEDOMYJ VPN (или он повреждён)") from exc
+    if not isinstance(signed, dict) or not isinstance(signed.get("payload"), str):
+        raise UpdateError("это не файл обновления VEDOMYJ VPN (или он повреждён)")
+    trusted = bool(key.get("n")) and unpack(signed, key) is not None
+    try:
+        manifest = json.loads(signed["payload"])
+    except ValueError as exc:
+        raise UpdateError("файл обновления повреждён") from exc
+    if manifest.get("kind") != "pc-update" or hashlib.sha256(app).hexdigest() != manifest.get("sha256"):
+        raise UpdateError("файл обновления повреждён (не совпала контрольная сумма)")
+    return {"version": str(manifest.get("version", "")), "notes": str(manifest.get("notes", ""))[:3000],
+            "signed": bool(signed.get("sig")), "trusted": trusted}
+
+
+def stage_file(path: str, data_dir: str, key: dict | None = None) -> dict:
+    """Проверить и подготовить обновление из файла: поставится при перезапуске (как скачанное)."""
+    key = key if key is not None else PUBLIC_KEY
+    info = inspect_file(path, key)
+    if key.get("n") and not info["trusted"]:
+        raise UpdateError("файл не подписан автором программы — не ставлю (возможно, подделка)")
+    if not newer(info["version"], APP_VERSION):
+        raise UpdateError(f"в файле версия {info['version'] or '?'}, а у тебя уже {APP_VERSION}")
+    root = os.path.join(data_dir, "update")
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root, exist_ok=True)
+    import io
+    with zipfile.ZipFile(path) as outer, zipfile.ZipFile(io.BytesIO(outer.read("app.zip"))) as z:
+        if not _extract(z, os.path.join(root, "files")):
+            shutil.rmtree(root, ignore_errors=True)
+            raise UpdateError("в файле обновления нет файлов программы")
+    with open(os.path.join(root, "ready.json"), "w", encoding="utf-8") as f:
+        json.dump({"version": info["version"], "from": APP_VERSION}, f)
+    return info
+
+
+def download_dirs() -> list[str]:
+    """Где обычно оказывается файл из Telegram: «Загрузки», «Загрузки/Telegram Desktop», рабочий стол."""
+    home = os.path.expanduser("~")
+    dl = os.path.join(home, "Downloads")
+    return [d for d in (dl, os.path.join(dl, "Telegram Desktop"), os.path.join(home, "Desktop")) if os.path.isdir(d)]
+
+
+def find_files(dirs: list[str] | None = None) -> list[dict]:
+    """Файлы обновления новее этой версии, самые новые — первыми: [{"path", "version"}]."""
+    import re
+    out = []
+    for d in dirs if dirs is not None else download_dirs():
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            # «VedomyjVPN-1.33.0-update.zip», Telegram при повторе добавляет « (1)»
+            m = re.fullmatch(r"VedomyjVPN-(\d+(?:\.\d+){1,3})-update(?: \(\d+\))?\.zip", name)
+            if m and newer(m.group(1), APP_VERSION):
+                out.append({"path": os.path.join(d, name), "version": m.group(1)})
+    out.sort(key=lambda x: tuple(int(p) for p in x["version"].split(".")), reverse=True)
+    return out
 
 
 def apply_staged(app_dir: str) -> str:

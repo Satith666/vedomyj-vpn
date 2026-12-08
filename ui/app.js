@@ -456,6 +456,7 @@ function renderTheme() {
 }
 
 function renderProblemsBadge() {
+  renderUpdateChip();
   const btn = $("#problemsBtn");
   const n = ((S && S.problems) || []).length;
   btn.hidden = !n;
@@ -2443,23 +2444,53 @@ function dpiUpdText() {
   return v.length ? v.join(", ") : t("dpi_not_installed_both");
 }
 
+/* 1.33: обновления выходят в Telegram-канале. Скачанный файл …-update.zip программа находит в «Загрузках»
+   сама (проверяет подпись автора) — здесь одна кнопка «Установить»; файл в другом месте — «Выбрать файл». */
 function appUpdateCard() {
   const a = S.app_update || {};
   const info = a.info || {};
-  let state;
-  if (!a.configured) state = t("au_not_configured");
-  else if (info.staged) state = t("au_staged", { v: info.version });
-  else if (info.version) state = t("au_available", { v: info.version });
-  else state = a.checked ? t("au_latest", { when: ago(a.checked).replace(/^\S+\s/, "") }) : t("au_never");
-  const btn = !a.configured ? "" : info.staged
-    ? `<button class="btn btn-small btn-primary" data-act="restart_app">${icon("refresh")}${t("au_restart")}</button>`
-    : busy("app_update") ? stopBtn() : `<button class="btn btn-small" data-act="app_update_check">${icon("refresh")}${t("au_check")}</button>`;
-  return `<section class="card"><div class="upd-row">
+  const f = a.file;
+  let state, notes = info.notes || "";
+  let btns = "";
+  if (info.staged) {
+    state = t("au_staged", { v: info.version });
+    btns = `<button class="btn btn-small btn-primary" data-act="restart_app">${icon("refresh")}${t("au_restart")}</button>`;
+  } else if (busy("app_update")) {
+    state = t("au_checking");
+    btns = stopBtn(true);
+  } else {
+    if (f) {
+      state = t(f.trusted ? "au_file_signed" : "au_file_found", { v: f.version });
+      notes = f.notes || "";
+      btns = `<button class="btn btn-small btn-primary" data-act="app_update_file">${icon("download")}${t("au_install", { v: f.version })}</button>`;
+    } else if (a.configured && info.version) state = t("au_available", { v: info.version });
+    else if (a.configured) state = a.checked ? t("au_latest", { when: ago(a.checked).replace(/^\S+\s/, "") }) : t("au_never");
+    else state = t("au_file_hint");
+    btns += `<button class="btn btn-small" data-act="app_update_pick" title="${esc(t("au_pick_hint"))}">${icon("folder")}${t("au_pick")}</button>`;
+    if (a.configured) btns += `<button class="btn btn-small" data-act="app_update_check">${icon("refresh")}${t("au_check")}</button>`;
+  }
+  return `<section class="card"><div class="upd-row upd-app">
       <span class="list-ico">${icon("download")}</span>
       <span class="list-text"><b>${t("au_title", { v: a.version || S.version })}</b><span style="display:block">${esc(state)}</span>
         ${a.just_updated ? `<span class="hint" style="display:block">${esc(t("au_just", { v: a.just_updated }))}</span>` : ""}
-        ${info.notes ? `<span class="hint" style="display:block">${esc(info.notes)}</span>` : ""}</span>
-      ${btn}</div></section>`;
+        ${notes ? `<span class="hint upd-notes">${esc(notes)}</span>` : ""}</span>
+      <span class="upd-btns">${btns}</span></div></section>`;
+}
+
+/* Значок «есть обновление» в шапке: файл найден или обновление ждёт перезапуска — ведёт на «Обновления». */
+function renderUpdateChip() {
+  const chip = $("#updChip");
+  if (!chip) return;
+  const a = (S && S.app_update) || {};
+  const v = (a.info && a.info.staged && a.info.version) || (a.file && a.file.version) || "";
+  chip.hidden = !v;
+  if (!v) return;
+  const label = t(a.info && a.info.staged ? "au_chip_restart" : "au_chip", { v });
+  if (chip._v !== label) {
+    chip.innerHTML = `${icon("download")}<span>${esc(label)}</span>`;
+    chip.title = label;
+    chip._v = label;
+  }
 }
 
 function renderUpdates() {
@@ -2987,6 +3018,7 @@ function renderPage(full = false) {
 
 let refreshTimer = null;
 let refreshing = false;
+let staleHidden = false;  // пока окно свёрнуто, пришли новые данные — перерисовать при разворачивании
 async function refresh() {
   if (refreshing) { scheduleRefresh(); return; }
   refreshing = true;
@@ -2998,6 +3030,8 @@ async function refresh() {
       LANG = S.lang;
       localStorage.setItem("pult-lang", LANG);
       renderPage(true);
+    } else if (document.hidden) {
+      staleHidden = true;  // 1.33: свёрнутое окно не строит страницу заново — только при разворачивании
     } else {
       renderPage(false);
     }
@@ -3726,6 +3760,8 @@ const ACTIONS = {
   }),
   leak_test: () => act("leak_test"),
   app_update_check: () => act("app_update_check"),
+  app_update_file: () => act("app_update_file"),
+  app_update_pick: () => act("app_update_file", { pick: true }),
   restart_app: () => act("restart_app").then(r => r.ok && toast(t("au_restarting"), "info", 6000)),
   secure_toggle: el => {
     const v = el.getAttribute("aria-checked") !== "true";
@@ -4041,13 +4077,15 @@ $("#moreBtn").addEventListener("click", () => go("more"));
 $("#familyBtn").addEventListener("click", () => go("family"));
 $("#langBtn").addEventListener("click", () => setLang(LANG === "ru" ? "en" : "ru"));
 $("#problemsBtn").addEventListener("click", problemsModal);
+$("#updChip").addEventListener("click", () => go("updates"));
 $("#busyStop").addEventListener("click", () => ACTIONS.stop());
 
 /* ---------- поток событий ---------- */
 
 // свёрнутое окно ничего не перерисовывает; развернули — показать свежие цифры
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && S && page === "home") renderHero();
+  if (document.hidden || !S) return;
+  if (staleHidden) { staleHidden = false; renderPage(false); } else if (page === "home") renderHero();
 });
 
 let failures = 0;

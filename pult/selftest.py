@@ -2400,6 +2400,131 @@ def t_secure():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("1.33 Обновление из Telegram-файла: подпись автора, «Загрузки», установка; ключи и пост для канала")
+def t_update_file():
+    import shutil as _sh
+    import subprocess as _sp
+    from pult import update
+    sys.path.insert(0, os.path.join(APP_DIR, "build"))
+    import make_keys
+    import release_files
+    old_key, old_dirs = dict(update.PUBLIC_KEY), update.download_dirs
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        # ключи: создаются один раз, второй раз — отказ (иначе старые версии не примут обновления)
+        keys = os.path.join(tmp, "keys")
+        info = make_keys.make(keys, release_bits=1024, android_bits=1024)
+        names = sorted(os.listdir(keys))
+        check(names == sorted(["release_key.json", "android_key.pk8", "android_cert.der", "Вставь в GitHub.txt"]),
+              f"файлы ключей: {names}")
+        howto = open(os.path.join(keys, "Вставь в GitHub.txt"), encoding="utf-8").read()
+        check(all(x in howto for x in ("RELEASE_KEY = ", "ANDROID_SIGN_KEY = ", "ANDROID_SIGN_CERT = ")), "подсказка для GitHub")
+        try:
+            make_keys.make(keys, 1024, 1024)
+            check(False, "ключи не должны перезаписываться")
+        except FileExistsError:
+            pass
+        if _sh.which("openssl") and sys.platform != "win32":
+            der = os.path.join(keys, "android_cert.der")
+            pem = os.path.join(tmp, "c.pem")
+            ok = _sp.run(["openssl", "x509", "-inform", "DER", "-in", der, "-out", pem], capture_output=True).returncode == 0
+            ok = ok and b": OK" in _sp.run(["openssl", "verify", "-CAfile", pem, pem], capture_output=True).stdout
+            ok = ok and _sp.run(["openssl", "pkey", "-inform", "DER", "-in", os.path.join(keys, "android_key.pk8"),
+                                 "-check", "-noout"], capture_output=True).returncode == 0
+            check(ok, "сертификат и ключ APK — правильные (openssl)")
+        rel = json.load(open(os.path.join(keys, "release_key.json"), encoding="utf-8"))
+        pub = {"n": int(rel["n"]), "e": int(rel["e"])}
+        # файл обновления: собирается из папки программы, без data / python / bin
+        app = os.path.join(tmp, "app")
+        for rel_path, text in (("pult/hello133.txt", "новое"), ("main.py", "x"), ("data/settings.json", "{}"),
+                               ("python/python.exe", "x"), ("bin/xray.exe", "x")):
+            os.makedirs(os.path.dirname(os.path.join(app, rel_path)), exist_ok=True)
+            with open(os.path.join(app, rel_path), "w", encoding="utf-8") as f:
+                f.write(text)
+        dl = os.path.join(tmp, "Downloads")
+        os.makedirs(dl)
+        good = os.path.join(dl, "VedomyjVPN-99.1.0-update (1).zip")  # Telegram при повторе добавляет « (1)»
+        update.make_package(app, good, "99.1.0", "Что нового", rel)
+        unsigned = os.path.join(dl, "VedomyjVPN-99.2.0-update.zip")
+        update.make_package(app, unsigned, "99.2.0", "Подделка", None)
+        update.make_package(app, os.path.join(dl, "VedomyjVPN-0.1.0-update.zip"), "0.1.0", "старая", rel)
+        found = update.find_files([dl])
+        check([f["version"] for f in found] == ["99.2.0", "99.1.0"], f"в «Загрузках» — только новее этой: {found}")
+        check(update.inspect_file(good, pub)["trusted"] and not update.inspect_file(unsigned, pub)["trusted"], "подпись")
+        # программа с ключом автора: неподписанный файл (даже новее) пропускается, подписанный — ставится
+        update.PUBLIC_KEY = pub
+        update.download_dirs = lambda: [dl]
+        e = make_engine(tmp)
+        e.startup()
+        f = e.update_file_scan()
+        check(f and f["version"] == "99.1.0" and f["trusted"], f"найден подписанный файл, подделка пропущена: {f}")
+        st = e.state()["app_update"]
+        check(st["file"]["version"] == "99.1.0" and st["signed_builds"], "окно видит найденный файл")
+        ui = UIServer(os.path.join(APP_DIR, "ui"), "tok")
+        ui.engine = e
+        ui.dispatch("app_update_file", {})
+        wait_idle(e)
+        info = e.settings.get("app_update_info") or {}
+        staged = os.path.join(e.paths.data_dir, "update", "files")
+        check(info.get("staged") and info.get("version") == "99.1.0" and info.get("signed")
+              and os.path.isfile(os.path.join(staged, "pult", "hello133.txt"))
+              and not os.path.exists(os.path.join(staged, "data")) and not os.path.exists(os.path.join(staged, "python")),
+              f"обновление подготовлено, данные не тронуты: {info}")
+        check(e.state()["app_update"]["file"] is None and e.update_file_scan() is None,
+              "подготовленный файл больше не предлагается")
+        try:
+            e.update_from_file(unsigned)
+            check(False, "неподписанный файл в сборке с ключом не ставится")
+        except RuntimeError as exc:
+            check("не подписан" in str(exc), f"подделка: {exc}")
+        # путь из окна не принимается — только найденный файл или окно выбора Windows
+        e.update_file = None
+        ui.dispatch("app_update_file", {"path": unsigned})
+        wait_idle(e)
+        check(e.settings["app_update_info"]["version"] == "99.1.0", "путь из окна игнорируется")
+        # сборка без ключа (своя, для проверки) — неподписанный файл ставится
+        update.PUBLIC_KEY = {}
+        check(update.stage_file(unsigned, e.paths.data_dir)["version"] == "99.2.0", "без ключа — файл без подписи ставится")
+        try:
+            update.stage_file(os.path.join(dl, "VedomyjVPN-0.1.0-update.zip"), e.paths.data_dir)
+            check(False, "старая версия не ставится")
+        except update.UpdateError:
+            pass
+        bad = os.path.join(dl, "bad.zip")
+        with open(bad, "wb") as fh:
+            fh.write(b"not a zip")
+        try:
+            update.inspect_file(bad, pub)
+            check(False, "испорченный файл")
+        except update.UpdateError:
+            pass
+        # пост для канала и ключ в сборку
+        post = release_files.post_text(engmod.APP_VERSION, "1.30.0")
+        check(engmod.APP_VERSION in post and f"VedomyjVPN-{engmod.APP_VERSION}-setup.exe" in post
+              and f"VedomyjVPN-{engmod.APP_VERSION}-update.zip" in post, f"текст поста: {post[:120]}")
+        src = os.path.join(tmp, "src")
+        os.makedirs(os.path.join(src, "pult"))
+        _sh.copy(os.path.join(APP_DIR, "pult", "update.py"), os.path.join(src, "pult", "update.py"))
+        old_env = os.environ.get("RELEASE_KEY")
+        os.environ["RELEASE_KEY"] = json.dumps(rel)
+        try:
+            check(release_files.inject_key(src), "ключ вписан")
+        finally:
+            if old_env is None:
+                os.environ.pop("RELEASE_KEY", None)
+            else:
+                os.environ["RELEASE_KEY"] = old_env
+        text = open(os.path.join(src, "pult", "update.py"), encoding="utf-8").read()
+        check(f'PUBLIC_KEY: dict = {{"n": {rel["n"]}, "e": 65537}}' in text and '"d"' not in text.split("PUBLIC_KEY: dict")[1][:200],
+              "в программу попадает только открытая часть ключа")
+    finally:
+        update.PUBLIC_KEY, update.download_dirs = old_key, old_dirs
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Обновление программы: подпись выпуска, контрольная сумма, установка при запуске, данные не трогаются")
 def t_app_update():
     import hashlib as _hl

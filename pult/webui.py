@@ -545,6 +545,12 @@ class UIServer:
             return True
         if action == "app_update_check":
             return task("Проверяю обновление программы", e.app_update_check)
+        if action == "app_update_file":
+            # путь из окна не принимаем: только найденный в «Загрузках» файл или выбранный в окне Windows
+            return task("Ставлю обновление из файла", lambda: e.update_from_file("pick" if a.get("pick") else ""))
+        if action == "app_update_scan":
+            e.update_file_scan()
+            return True
         if action == "restart_app":
             self.restart = True  # main.py запустит программу заново (и поставит скачанное обновление)
             self.exit_event.set()

@@ -98,6 +98,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._traffic_dirty = 0
         self._hist_at = 0.0
         self.just_updated = ""  # main.py: только что поставлено обновление
+        self.update_file: dict | None = None  # 1.33: найденный в «Загрузках» файл обновления (из Telegram)
+        self._update_file_told = ""
         self._failover_off = False  # ядро не поняло балансировщик — без запасного сервера внутри ядра
         self._failover_tag = ""
         self._host_log: collections.deque = collections.deque(maxlen=20000)  # (время, адрес, куда пошёл) — для «починить сайт»
@@ -5103,6 +5105,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._vpn_timer()
         if self._net_due(tick):
             self._net_watch()
+        if tick % 600 == 20:  # раз в 10 минут — есть ли в «Загрузках» файл обновления (просто список файлов)
+            threading.Thread(target=self.update_file_scan, daemon=True).start()
         if tick % 3600 == 90:
             threading.Thread(target=self._clock_check, daemon=True).start()
         if tick % 21600 == 240 and self.settings.get("cert_watch", True):
@@ -5395,6 +5399,80 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.save()
         self.notify("settings")
         return dict(info, newer=True)
+
+    # ---------- 1.33: обновление из файла (из Telegram-канала) ----------
+
+    def update_file_scan(self) -> dict | None:
+        """Найти в «Загрузках» файл обновления новее этой версии и проверить его подпись."""
+        found = None
+        for f in update.find_files():
+            try:
+                info = update.inspect_file(f["path"])
+            except update.UpdateError as exc:
+                self.log(f"Файл обновления {os.path.basename(f['path'])}: {exc}")
+                continue
+            if update.key_configured() and not info["trusted"]:
+                self.log(f"Файл обновления {os.path.basename(f['path'])} не подписан автором программы — пропускаю.")
+                continue
+            found = {"path": f["path"], "name": os.path.basename(f["path"]), "version": info["version"],
+                     "notes": info["notes"], "trusted": info["trusted"]}
+            break
+        staged = (self.settings.get("app_update_info") or {}).get("staged")
+        if found and staged and (self.settings.get("app_update_info") or {}).get("version") == found["version"]:
+            found = None  # уже подготовлено — ждёт перезапуска
+        changed = (found or {}).get("path") != (self.update_file or {}).get("path")
+        self.update_file = found
+        if changed:
+            self.notify("settings")
+        if found and self._update_file_told != found["version"]:
+            self._update_file_told = found["version"]
+            self.tell(f"Найдено обновление {found['version']} в «Загрузках» — открой программу, чтобы установить.")
+        return found
+
+    def update_from_file(self, path: str = "") -> dict:
+        """Поставить обновление из файла: найденного в «Загрузках», выбранного вручную или указанного."""
+        if path == "pick":
+            path = self._pick_update_file()
+            if not path:
+                return {"cancelled": True}
+        elif not path:
+            f = self.update_file or self.update_file_scan()
+            if not f:
+                raise RuntimeError("Файл обновления не найден. Скачай VedomyjVPN-…-update.zip из канала "
+                                   "или нажми «Выбрать файл».")
+            path = f["path"]
+        self.progress("Проверяю файл обновления")
+        try:
+            info = update.stage_file(path, self.paths.data_dir)
+        except update.UpdateError as exc:
+            raise RuntimeError(f"Обновление не установлено: {exc}.") from exc
+        s = self.settings
+        s["app_update_info"] = {"version": info["version"], "notes": info["notes"], "staged": True,
+                                "from_file": True, "signed": info["trusted"]}
+        self.update_file = None
+        self.save()
+        if info["trusted"]:
+            self.log(f"Обновление {info['version']} из файла проверено (подпись автора верна) — установится после перезапуска.")
+        else:
+            self.log(f"Обновление {info['version']} из файла проверено — установится после перезапуска.")
+        self.notify("settings")
+        return info
+
+    def _pick_update_file(self) -> str:
+        """Окно Windows «Открыть файл» (без лишних библиотек — через PowerShell)."""
+        if os.name != "nt":
+            raise RuntimeError("Выбор файла работает в Windows. Положи файл в «Загрузки» — программа найдёт его сама.")
+        script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; "
+                  "$d=New-Object System.Windows.Forms.OpenFileDialog; "
+                  "$d.Filter='VEDOMYJ VPN update|VedomyjVPN-*-update*.zip|ZIP|*.zip'; "
+                  "$d.InitialDirectory=Join-Path $env:USERPROFILE 'Downloads'; "
+                  "if($d.ShowDialog() -eq 'OK'){$d.FileName}")
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-STA", "-NonInteractive", "-Command", script],
+                                 capture_output=True, timeout=600, creationflags=0x08000000).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return out.decode("utf-8", "replace").strip().splitlines()[-1].strip() if out.strip() else ""
 
     def _app_update_auto(self) -> None:
         try:
@@ -5940,7 +6018,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "traffic_totals": self.traffic_totals(),
             "app_update": {"configured": update.configured(), "auto": bool(s.get("app_update", True)),
                            "checked": s.get("app_update_checked", 0), "info": s.get("app_update_info") or {},
-                           "version": APP_VERSION, "just_updated": self.just_updated},
+                           "version": APP_VERSION, "just_updated": self.just_updated,
+                           "file": self.update_file, "signed_builds": update.key_configured()},
             "pin": {"set": bool(s.get("pin_hash")), "minutes": int(s.get("pin_lock_minutes") or 0)},
             "secure": {"on": bool(s.get("encrypt_data", True)), "available": secure.available()},
             "leaks": self.last_leaks,

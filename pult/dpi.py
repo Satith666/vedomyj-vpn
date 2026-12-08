@@ -574,16 +574,23 @@ class ByeDpiRunner:
         cmd = [self.paths.ciadpi, "-i", "127.0.0.1", "-p", str(self.port)] + self.args
         if self.bind_ip:
             cmd += ["-I", self.bind_ip]
+        # 1.33: ошибки — во временный файл, а не в трубу: трубу никто не читает, и когда она заполнялась,
+        # ByeDPI замирал (YouTube переставал грузиться через час-другой)
+        import tempfile
+        err_file = tempfile.TemporaryFile()
         self.proc = subprocess.Popen(cmd, cwd=self.paths.byedpi_dir, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **_popen_kwargs())
+                                     stdout=subprocess.DEVNULL, stderr=err_file, **_popen_kwargs())
         deadline = time.time() + 5
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                err = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()[-200:]
+                err_file.seek(0)
+                err = err_file.read()[-4000:].decode("utf-8", "replace").strip()[-200:]
+                err_file.close()
                 raise DpiError(f"ByeDPI не запустился: {err or f'код выхода {self.proc.returncode}'}")
             with socket.socket() as s:
                 s.settimeout(0.3)
                 if s.connect_ex(("127.0.0.1", self.port)) == 0:
+                    err_file.close()  # процесс пишет в свою копию дескриптора; файл удалится, когда он закроется
                     return self.port
             time.sleep(0.1)
         raise DpiError("ByeDPI не начал принимать соединения")

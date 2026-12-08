@@ -4,10 +4,12 @@ name: Android APK
 
 on:
   workflow_dispatch:
+  workflow_call:  # 1.33: из «Выпуска» — тот же APK, потом подпись постоянным ключом
   push:
     paths:
       - "android/**"
       - ".github/workflows/android.yml"
+      - "build/make_keys.py"
 
 permissions:
   contents: read
@@ -136,6 +138,38 @@ jobs:
           "$AAPT2" dump xmltree --file AndroidManifest.xml out/*universal*.apk | grep -q 'org.amnezia.awg.backend.GoBackend$VpnService' \
             || { echo "::error::в манифесте APK нет службы AmneziaWG"; exit 1; }
           echo "Служба AmneziaWG в манифесте есть"
+
+      # 1.33: ключи из «Создать ключи.bat» (PKCS#8 + сертификат X.509, без keytool) подходят apksigner —
+      # проверяем на одноразовых ключах при каждой сборке, чтобы в день выпуска не было сюрпризов
+      - name: Подпись ключами из «Создать ключи.bat» (проверка)
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          python3 -I build/make_keys.py /tmp/testkeys >/dev/null
+          cp out/*universal*.apk /tmp/test.apk
+          "$APKSIGNER" sign --key /tmp/testkeys/android_key.pk8 --cert /tmp/testkeys/android_cert.der /tmp/test.apk
+          WANT=$(sha256sum /tmp/testkeys/android_cert.der | cut -d' ' -f1)
+          "$APKSIGNER" verify --print-certs /tmp/test.apk | grep -qi "SHA-256 digest: $WANT" \
+            || { echo "::error::apksigner не принял ключи из make_keys.py"; exit 1; }
+          echo "Ключи из «Создать ключи.bat» подходят для APK"
+          rm -rf /tmp/testkeys /tmp/test.apk
+
+      # постоянный ключ (секреты ANDROID_SIGN_KEY и ANDROID_SIGN_CERT): APK ставится поверх старого
+      - name: Подпись постоянным ключом
+        env:
+          ANDROID_SIGN_KEY: ${{ secrets.ANDROID_SIGN_KEY }}
+          ANDROID_SIGN_CERT: ${{ secrets.ANDROID_SIGN_CERT }}
+        run: |
+          if [ -z "$ANDROID_SIGN_KEY" ] || [ -z "$ANDROID_SIGN_CERT" ]; then
+            echo "::warning::Нет секретов ANDROID_SIGN_KEY / ANDROID_SIGN_CERT — APK с временным ключом."
+            exit 0
+          fi
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          umask 077
+          echo "$ANDROID_SIGN_KEY" | base64 -d > /tmp/k.pk8
+          echo "$ANDROID_SIGN_CERT" | base64 -d > /tmp/c.der
+          for f in out/*.apk; do "$APKSIGNER" sign --key /tmp/k.pk8 --cert /tmp/c.der "$f"; done
+          rm -f /tmp/k.pk8 /tmp/c.der out/*.idsig
+          "$APKSIGNER" verify --print-certs out/*universal*.apk | grep -i "SHA-256 digest"
 
       - uses: actions/upload-artifact@v4
         with:

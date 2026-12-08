@@ -1350,3 +1350,15 @@ html[data-theme="light"] { --ctl: #F4F6FB; --ctl-hover: #E9EDF6; --ctl-line: #C3
   #hero .con-main .sel-wrap > :not(.sel-label) { flex: 1 1 auto; min-width: 0; }
   #hero .con-main .con-foot { padding-top: 8px; gap: 8px; }
 }
+
+/* 1.33: обновление из Telegram-файла — значок в шапке и кнопки в «Обновлениях» */
+.upd-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--text); font: 500 12px var(--font);
+  cursor: pointer; white-space: nowrap; }
+.upd-chip .i { width: 14px; height: 14px; color: var(--accent); }
+.upd-chip:hover { border-color: var(--accent); }
+.upd-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.upd-app { align-items: flex-start; }
+.upd-app .upd-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; flex: none; max-width: 50%; }
+.upd-notes { display: block; margin-top: 6px; white-space: pre-line; max-height: 9.5em; overflow: auto; }
+@media (max-width: 640px) { .upd-app { flex-wrap: wrap; } .upd-app .upd-btns { max-width: none; width: 100%; justify-content: flex-start; } }
