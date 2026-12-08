@@ -243,7 +243,7 @@ for a in 1 2 3; do
   sleep 5
 done
 if [ "$ok" != 1 ]; then
-  # GitHub API отказал (лимит запросов) — номер последней версии берём со страницы выпусков, без API
+  # the GitHub API refused (rate limit): take the latest tag from the releases page, without the API
   TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/XTLS/Xray-core/releases/latest | sed 's#.*/tag/##')
   case "$TAG" in v[0-9]*) bash -c "$(curl -fsSL --retry 3 $XI)" @ install --version "$TAG" >>/tmp/enigma-xray-update.log 2>&1 && ok=1 ;; esac
 fi
