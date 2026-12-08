@@ -99,7 +99,8 @@ window.__audit = function () {
     let best = null;
     if (boxed(el) && !el.matches(".page, .main, #page, #subs")) best = el.getBoundingClientRect().right;
     else for (const d of el.querySelectorAll(BOXY)) {
-      if (!vis(d) || d.matches(".plain") || d.closest(".dd, .menu, .toasts")) continue;  // значок без рамки — не край
+      if (!vis(d) || d.matches(".plain") || d.closest(".dd, .menu, .toasts")) continue;
+      if (getComputedStyle(d).display.startsWith("inline")) continue;  // кнопка-ссылка внутри текста — не край  // значок без рамки — не край
       const r = d.getBoundingClientRect().right;
       if (best === null || r > best) best = r;
     }
