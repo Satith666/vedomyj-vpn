@@ -555,7 +555,7 @@ def finish(r: Report, e) -> dict:
         e.errors.record("check", f"Проверка программы: ошибок {errors}",
                         "; ".join(i["title"] for i in items if i["level"] == "error")[:1200], where="проверка программы")
     try:
-        folder = os.path.join(e.paths.data_dir, "reports")
+        folder = e.paths.reports_dir
         os.makedirs(folder, exist_ok=True)
         name = time.strftime("vedomyj-check-%Y%m%d-%H%M%S.txt")
         path = os.path.join(folder, name)

@@ -565,7 +565,7 @@ def main(args: list[str]) -> int:
         head += ["Что не так:"] + ["  " + p for p in r.problems] + [""]
     text = "\n".join(head + ["Подробно:"] + r.lines + ["", "== Журнал программы во время проверки (последние строки) =="]
                      + log_tail) + "\n"
-    out_dir = os.path.join(APP_DIR, "data", "reports")
+    out_dir = e.paths.reports_dir
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"live-check-{time.strftime('%Y%m%d-%H%M')}.txt")
     with open(path, "w", encoding="utf-8") as f:

@@ -36,6 +36,9 @@ class XrayError(RuntimeError):
     pass
 
 
+REPORTS_DIR = "Отчёты"
+
+
 class Paths:
     def __init__(self, app_dir: str, data_dir: str | None = None):
         self.app_dir = app_dir
@@ -51,6 +54,9 @@ class Paths:
         self.test_config = os.path.join(self.data_dir, "test_config.json")
         self.access_log = os.path.join(self.data_dir, "access.log")
         self.pid_file = os.path.join(self.data_dir, "xray.pid")
+        # 1.35.1: отчёты проверок — на виду, в папке программы (в них нет ссылок, ключей и адресов — их можно
+        # отправлять как есть; data, где подписки, отправлять нельзя)
+        self.reports_dir = os.path.join(app_dir, REPORTS_DIR)
 
     def xray_exists(self) -> bool:
         return os.path.isfile(self.xray)

@@ -1103,7 +1103,8 @@ def t_fullcheck():
         rep = fullcheck.finish(c, e, 12.0)
         with open(rep["path"], encoding="utf-8") as f:
             text = f.read()
-        check(os.path.dirname(rep["path"]).endswith(os.path.join("data", "reports")), "отчёт в data/reports")
+        check(os.path.dirname(rep["path"]) == e.paths.reports_dir and e.paths.reports_dir.endswith("Отчёты"),
+              "отчёт в папке «Отчёты» рядом с программой")
         check(e.servers[0].address not in text and "/sub" not in text and e.servers[0].link not in text,
               "в отчёте нет адресов серверов и ссылки подписки")
         check("== VPN в бою ==" in text and any(x.startswith("VPN в бою: ошибок") for x in rep["summary"]),
@@ -1561,6 +1562,72 @@ def t_stop_preempt():
             time.sleep(0.02)
         check(not e.is_busy() and state["bg"] != "done" and state["conn"] != "done", "«Стоп» остановил обе очереди")
         check(e.busy_title == "" and e.conn_title == "", "названия задач очищены")
+        check(not e.stop_event.is_set() and not e.conn_stop.is_set(),
+              "после остановленной задачи «Стоп» не остаётся взведённым (иначе проверки монитора сразу «останавливаются»)")
+        e.stop_event.set()
+        check(not e.task_stop().is_set(), "вне задачи (монитор, автопилот) чужой «Стоп» не действует")
+        e.stop_event.clear()
+        # «Данные идут?» из монитора при взведённом «Стопе» фоновой задачи — настоящая проверка, а не «данные не идут»
+        seen = []
+        real = netutil.data_check
+        netutil.data_check = lambda port, urls, **k: seen.append(k.get("stop_event")) or {"ok": True, "bytes": 1, "ms": 1, "error": ""}
+        try:
+            e.stop_event.set()
+            check(e._data_ok()["ok"] and seen and not seen[0].is_set(), "проверка данных вне задачи не видит чужой «Стоп»")
+        finally:
+            netutil.data_check = real
+            e.stop_event.clear()
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("1.35.1: адаптер TUN остался от прошлого раза — помощник убирает его, TUN включается со второй попытки")
+def t_tun_adapter_taken():
+    from pult import tun as tunmod, admin_helper
+    check(tunmod.adapter_taken("Xray TUN: app/proxyman/inbound: failed to start proxy > Cannot create a file when that file already exists."),
+          "ошибка Wintun узнаётся")
+    check(tunmod.adapter_taken("Failed to setup adapter (problem code: 0x1F, ntstatus: 0xC0000035)") and not tunmod.adapter_taken("timeout"),
+          "и по коду; другие ошибки — нет")
+    h = admin_helper.Helper("t", {}, 0, tempfile.gettempdir())
+    check(h._check_run("tun_cleanup", []) == "" and h._check_run("tun_cleanup", ["x"]) != "", "помощник: без параметров")
+    check("pnputil.exe /remove-device" in admin_helper.TUN_CLEANUP_PS and "NetConnectionID='VedomyjVPN'" in admin_helper.TUN_CLEANUP_PS,
+          "скрипт убирает только свой адаптер и призраки Wintun")
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        e = make_engine(tmp)
+        e.startup()
+        e.add_subscription(f"http://127.0.0.1:{WEB}/sub")
+        srv = e.servers[0]
+        calls, runs = [], []
+        e.tun_supported = True
+        e.settings.update(tun_enabled=True, tun_engine="xray")
+        e._tun_engines = lambda server: ["xray"]
+
+        def fake_start(server, exe, wait, engine):
+            calls.append(engine)
+            if engine and len(calls) == 1:
+                raise RuntimeError("Xray TUN: failed to start proxy > Cannot create a file when that file already exists.")
+        e._start_with = fake_start
+        e.admin.run = lambda kind, args, timeout=40.0: runs.append(kind) or {"ok": True, "removed": ["SWD\\WINTUN\\{X}"]}
+        real_sleep = engmod.time.sleep
+        engmod.time.sleep = lambda s: None
+        try:
+            e._start_core(srv, e.paths.xray, [])
+        finally:
+            engmod.time.sleep = real_sleep
+        check(runs == ["tun_cleanup"] and calls == ["xray", "xray"], f"убрал адаптер и включил TUN снова: {runs} {calls}")
+        check(not any(p["key"] == "tun" for p in e.problems_list()), "«!» про TUN нет")
+        # убрать не вышло — как раньше: системный прокси и «!»
+        calls.clear(); runs.clear()
+        e._start_with = lambda server, exe, wait, engine: calls.append(engine) or (
+            (_ for _ in ()).throw(RuntimeError("Cannot create a file when that file already exists")) if engine else None)
+        e.admin.run = lambda kind, args, timeout=40.0: runs.append(kind) or {"ok": True, "removed": []}
+        e._start_core(srv, e.paths.xray, [])
+        check(runs == ["tun_cleanup"] and calls == ["xray", None], f"не убралось — через системный прокси: {calls}")
+        check(any(p["key"] == "tun" for p in e.problems_list()), "и «!» с причиной")
     finally:
         if e:
             e.shutdown()
@@ -1602,8 +1669,13 @@ def t_livecheck_leftovers():
         check(killed == [11] and names == ["xray.exe"], f"закрыты только наши процессы из bin: {killed}")
         with open(unload.livecheck_mark(tmp), "w") as f:
             json.dump({"pid": 0x7FFFFFF0}, f)
+        os.makedirs(os.path.join(tmp, "data", "reports"))
+        with open(os.path.join(tmp, "data", "reports", "live-check-20261208-1000.txt"), "w", encoding="utf-8") as f:
+            f.write("отчёт")
         e = make_engine(tmp)
         e.startup()  # уборка — первым шагом запуска
+        check(os.path.isfile(os.path.join(tmp, "Отчёты", "live-check-20261208-1000.txt"))
+              and not os.path.exists(os.path.join(tmp, "data", "reports")), "старые отчёты переехали в «Отчёты»")
         check(not os.path.exists(base), "копия data с подписками удалена при запуске программы")
         check(any("прерванной «Проверки всего»" in x for x in list(e.logs)), "в журнале — что убрано")
         check(not e.livecheck_cleanup(), "второй раз убирать нечего")
@@ -2796,6 +2868,14 @@ def t_conflicts():
         r = conflicts.scan([bin_dir])
         check(r["dpi"] == ["GoodbyeDPI", "zapret"] and r["dpi_pids"] == [12] and r["vpn"] == ["Happ"],
               f"свой winws не считается чужим: {r}")
+        # 1.35.1: свой winws идёт с правами администратора — его путь обычной программе не виден
+        procs[0]["path"] = ""
+        conflicts.services = lambda names: []
+        check(conflicts.scan([bin_dir], [11])["dpi"] == ["GoodbyeDPI"], "свой winws без пути (номер от помощника) — не чужой")
+        check(conflicts.scan([bin_dir], [], True)["dpi"] == ["GoodbyeDPI"], "свой zapret работает, номер неизвестен — не чужой")
+        check(conflicts.scan([bin_dir])["dpi"] == ["GoodbyeDPI", "zapret"], "winws без пути, а свой не работает — чужой")
+        procs[0]["path"] = os.path.join(bin_dir, "zapret", "bin", "winws.exe")
+        conflicts.services = lambda names: ["zapret"]
         e = make_engine(tmp)
         e.conflicts_on = True
         e.conflicts_check(force=True)
@@ -2892,6 +2972,13 @@ def t_winsize():
     check(winsize.needed(210, 470, 1.0) == (440, 520), "узкое и низкое — до наименьшего")
     check(winsize.needed(300, 900, 1.5) == (660, 900), "масштаб 150 %: ширина в пикселях экрана, высота своя")
     check(winsize.needed(440, 520, 1.0) is None, "ровно наименьшее — не трогаем")
+    # 1.35.1: упор прямо при перетаскивании края — окно не становится меньше и не уезжает
+    prev = (100, 100, 1280, 860)
+    check(winsize.clamp_rect((100, 100, 1280, 860), None, 1.0) is None, "обычный размер — не трогаем")
+    check(winsize.clamp_rect((900, 100, 1280, 860), prev, 1.0) == (840, 100, 440, 760), "левый край упирается, правый на месте")
+    check(winsize.clamp_rect((100, 100, 400, 860), prev, 1.0) == (100, 100, 440, 760), "правый край упирается")
+    check(winsize.clamp_rect((100, 500, 1280, 860), prev, 1.0) == (100, 340, 1180, 520), "верхний край упирается, нижний на месте")
+    check(winsize.clamp_rect((100, 100, 400, 300), prev, 1.5) == (100, 100, 660, 780), "масштаб 150 %")
     m = winsize.MinSize()
     started = m.start()
     m.stop()
@@ -4135,10 +4222,10 @@ def t_diagnostics():
         check(e.settings["proxies"][0].get("check", {}).get("ok") is None, "проверка не меняет сохранённые данные прокси")
         # старые отчёты не копятся
         for i in range(12):
-            with open(os.path.join(tmp, "data", "reports", f"vedomyj-check-20200101-0000{i:02d}.txt"), "w") as f:
+            with open(os.path.join(e.paths.reports_dir, f"vedomyj-check-20200101-0000{i:02d}.txt"), "w") as f:
                 f.write("x")
         diagnostics.run(e, include_selftest=False)
-        check(len(os.listdir(os.path.join(tmp, "data", "reports"))) == 10, "хранятся только последние 10 отчётов")
+        check(len(os.listdir(e.paths.reports_dir)) == 10, "хранятся только последние 10 отчётов")
         check(diagnostics.scrub("ip 10.1.2.3 и [2001:db8::1:2] vmess://abc 1b2c3d4e-0000-4000-8000-000000000001 в 20:10:23", set())
               == "ip <адрес> и <адрес> <ссылка> <ключ> в 20:10:23", "очистка адресов, ссылок и ключей")
         e.disconnect()
@@ -5504,6 +5591,40 @@ def t_update_atomic():
             json.dump({"version": "2.0.0"}, f)
         check(au.apply(app) == "" and read("pult/engine.py") == "old = 1\n"
               and os.path.isfile(os.path.join(app, "data", "update-failed.txt")), "битое скачанное обновление не встало, записка есть")
+        # 1.35.1: порядок в папке — старые архивы, дубли с испорченными именами, кэши, «Монстр»; своё не трогается
+        old_app()
+        garbled = "Обновить.bat".encode("utf-8").decode("cp437")
+        junk = {garbled: "x", "VedomyjVPN-Enigma-1.34.3 (1).zip": "z", "Enigma-1.34.0-beta.zip": "z",
+                "Enigma-2.0.0.zip": "z", "Enigma-9.0.0.zip": "z", "Enigma-lists-2026-12-01.zip": "z",
+                "VedomyjVPN-1.33.0-android-1.30.0-beta.zip": "z", "мой архив.zip": "z", "заметки.txt": "мои",
+                ".gitignore": "x", ".github/workflows/a.yml": "x", ".ruff_cache/x": "x", "__pycache__/x.pyc": "x",
+                "extras/monster-adblock/manifest.json": "{}", "dist/Enigma-1.0-setup.exe": "x",
+                "data/reports/old-check.txt": "отчёт", "Обновить.bat": "bat"}
+        for rel, text in junk.items():
+            path = os.path.join(app, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        au.replace_files(app, new + [("Обновить.bat", b"bat")])
+        left = set(os.listdir(app))
+        check(not left & {garbled, "VedomyjVPN-Enigma-1.34.3 (1).zip", "Enigma-1.34.0-beta.zip", ".gitignore", ".github",
+                          ".ruff_cache", "__pycache__", "extras"}, f"мусор убран: {sorted(left)}")
+        check({"Enigma-2.0.0.zip", "Enigma-9.0.0.zip", "Enigma-lists-2026-12-01.zip", "VedomyjVPN-1.33.0-android-1.30.0-beta.zip",
+               "мой архив.zip", "заметки.txt", "dist", "Обновить.bat"} <= left, f"своё и нужное на месте: {sorted(left)}")
+        olds = [d for d in os.listdir(os.path.join(app, "data", "backups")) if d.startswith("old-files-")]
+        check(len(olds) == 1 and os.path.isfile(os.path.join(app, "data", "backups", olds[0], "extras", "monster-adblock",
+                                                             "manifest.json")), "«Монстр» — в копии, не потерян")
+        rep = au.LAST.get("report", "")
+        check(rep and os.path.dirname(rep) == os.path.join(app, "Отчёты"), f"отчёт об обновлении в «Отчётах»: {rep}")
+        with open(rep, encoding="utf-8") as f:
+            text = f.read()
+        check("1.0.0" in text and "2.0.0" in text and "всё правильно" in text and "extras" in text
+              and "pult/gone_module.py" in text, f"в отчёте видно, что сделано: {text}")
+        os.makedirs(os.path.join(app, ".git"))
+        with open(os.path.join(app, ".gitignore"), "w") as f:
+            f.write("x")
+        au.replace_files(app, new)
+        check(os.path.isfile(os.path.join(app, ".gitignore")), "в git-репозитории файлы разработки не трогаются")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -5566,7 +5687,7 @@ def t_i18n_static():
     skip_strings = set(links.STUB_WORDS) | {s["name"] for s in services.SERVICES} | {
         "Enigma", "работает", "не отвечает", "не поддерживается", "сообщение провайдера", "ошибка настроек",
         "ошибка ядра", "медленно/обрыв", "проверяю…", "замер скорости…", "перестал отвечать", "<ссылка на подписку>",
-        "Провайдер:", "Загрузки", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
+        "Провайдер:", "Загрузки", "Отчёты", "уже существует", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
         *subscription.BLOCK_PAGE_MARKS, "страницу блокировки", *xray.VIRUS_WORDS,
         __import__("pult.collect", fromlist=["x"])._IMPORTANT.pattern}
     i18n.set_lang("en")
@@ -5574,7 +5695,7 @@ def t_i18n_static():
     try:
         for path in sorted(glob.glob(os.path.join(APP_DIR, "pult", "*.py"))):
             if os.path.basename(path) in ("countries.py", "i18n.py", "selftest.py", "diagnostics.py", "fullcheck.py",
-                                          "errorlog.py"):
+                                          "errorlog.py", "apply_update.py"):  # apply_update: отчёт об обновлении — файл на русском
                 continue
             tree = ast.parse(open(path, encoding="utf-8").read())
             ignore = set()

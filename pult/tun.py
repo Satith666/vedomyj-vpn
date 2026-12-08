@@ -34,6 +34,13 @@ XRAY_TUN_MIN = (26, 3, 27)  # с этой версии в Xray есть авто
 ENGINES = ("xray", "singbox", "tun2proxy")
 ENGINE_NAMES = {"xray": "Xray TUN", "singbox": "Sing-box", "tun2proxy": "tun2proxy"}
 ADAPTER = "VedomyjVPN"
+
+
+def adapter_taken(error: str) -> bool:
+    """1.35.1: адаптер с таким именем уже есть (остался от прошлого запуска) — Wintun не может создать новый."""
+    low = (error or "").lower()
+    return any(x in low for x in ("cannot create a file when that file already exists", "0x000000b7", "0xc0000035",
+                                  "failed to setup adapter", "уже существует"))
 # адаптеры туннелей (свой TUN, WireGuard/AmneziaWG, OpenVPN, другие VPN) — не «настоящая» сеть для zapret
 TUNNEL_RX = "Wintun|WireGuard|AmneziaWG|TAP-Windows|OpenVPN|sing-box|Tunnel"
 V4_ADDR = "172.19.0.1/30"

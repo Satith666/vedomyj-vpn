@@ -6,7 +6,7 @@
 горячая клавиша, распознавание Wi-Fi, поиск приложений, «замирание» соединений у провайдера, проверка утечек
 и подпись выпусков.
 
-Ничего не меняет в настройках программы и не подключается к серверам. Отчёт — в data/reports/field-check-*.txt,
+Ничего не меняет в настройках программы и не подключается к серверам. Отчёт — в папке «Отчёты» (field-check-*.txt),
 в нём нет ссылок, ключей, адресов и названий сетей: его можно отправить нейросети.
 
 Ключ --ci — для проверки на GitHub (Windows в облаке): сам скачивает ядра Xray и sing-box, пропускает проверки сети
@@ -1183,7 +1183,8 @@ def save_report(info: dict) -> str:
     except Exception:
         pass
     text = diagnostics.scrub("\n".join(lines), secrets)
-    folder = os.path.join(APP_DIR, "data", "reports")
+    from pult.xray import REPORTS_DIR
+    folder = os.path.join(APP_DIR, REPORTS_DIR)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, f"field-check-{time.strftime('%Y%m%d-%H%M%S')}.txt")
     with open(path, "w", encoding="utf-8") as f:

@@ -223,9 +223,9 @@ RULES: list[tuple[str, str]] = [
         f"{_names(x.split(' — ')[0])} — {'on' if x.endswith('вкл') else 'off'}" for x in m.group(1).split(", ")) + "."),
     (r"Сбор ошибок включён на (\d+)(?: час(?:а|ов)?)?\. Отчёт появится сам, когда время выйдет\.",
      lambda m: f"Error collection is on for {m.group(1)} h. The report appears by itself when the time is up."),
-    (r"Сбор ошибок закончен \((.+?)\)\. Отчёт: (\S+) в папке data\\reports\.",
+    (r"Сбор ошибок закончен \((.+?)\)\. Отчёт: (\S+) в папке «Отчёты»\.",
      lambda m: "Error collection finished (" + {"время вышло": "time is up", "остановлен вручную": "stopped by hand"}.get(m.group(1), m.group(1))
-     + f"). Report: {m.group(2)} in the data\\reports folder."),
+     + f"). Report: {m.group(2)} in the reports folder next to the program."),
     (r"^время вышло$", "time is up"),
     (r"^остановлен вручную$", "stopped by hand"),
     (r"^(\d+) мин$", r"\1 min"),
@@ -1858,6 +1858,10 @@ RULES: list[tuple[str, str]] = [
     (r"^Нажми «Остановить» — программа остановит его \(службу переведёт на ручной запуск, вернуть можно в её программе\)\.$",
      "Press “Stop” — the app will stop it (its service is set to manual start; you can turn it back on in its own app)."),
     (r"Включён другой VPN: ([^—]+?)(?= —|$)", r"Another VPN is on: \1"),
+    (r"^служба Windows ?(.*)$", r"Windows service \1"),
+    (r"^процессов не из папки программы: (\d+)$", r"processes outside the app folder: \1"),
+    (r" Найдено: (.+)\.$", lambda m: " Found: " + m.group(1).replace("служба Windows", "Windows service")
+     .replace("процессов не из папки программы", "processes outside the app folder") + "."),
     (r"Два VPN сразу перехватывают одни и те же маршруты — сайты могут идти мимо Enigma или не открываться совсем\.",
      "Two VPNs at once grab the same routes — sites may bypass Enigma or not open at all."),
     (r"^Выключи другой VPN \(или закрой его программу\)\.$", "Turn off the other VPN (or close its app)."),
@@ -1897,6 +1901,13 @@ RULES: list[tuple[str, str]] = [
      r"The update didn't install, the previous version stays: \1. The app will download it again; if it repeats, "
      r"install the archive with the update .bat file."),
     (r"в архиве нет файлов программы", "the archive has no app files"),
+    (r"^Режим TUN: в Windows остался старый адаптер VedomyjVPN — убираю его и включаю TUN заново\.$",
+     "TUN mode: an old VedomyjVPN adapter is left in Windows — removing it and turning TUN on again."),
+    (r"^Режим TUN: старый адаптер убрать не вышло \((.+)\)\.$", r"TUN mode: couldn't remove the old adapter (\1)."),
+    (r"^Режим TUN: убрано старых адаптеров — (\d+)\.$", r"TUN mode: old adapters removed — \1."),
+    (r"^не найден$", "not found"),
+    (r"^Режим TUN: старый адаптер убрать не вышло \(не найден\)\.$", "TUN mode: couldn't remove the old adapter (not found)."),
+    (r"не удалось убрать адаптер: (.+)$", r"couldn't remove the adapter: \1"),
     (r"не удалось заменить файл (\S+) \((.+?)\) — всё вернул как было", r"couldn't replace the file \1 (\2) — everything is restored"),
     (r"файл (\S+) в архиве повреждён \((\w+)\)", r"the file \1 in the archive is damaged (\2)"),
 ]

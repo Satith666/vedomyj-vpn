@@ -9,7 +9,7 @@
    TLS проходят, работает ли UDP через VPN (звонки, игры).
 
 Ничего не меняет в настройках и не трогает системный прокси: для проверки серверов запускается своё временное ядро
-на свободных портах. Отчёт — data/reports/full-check-*.txt; в нём нет ссылок, ключей, адресов и названий сетей.
+на свободных портах. Отчёт — Отчёты/full-check-*.txt; в нём нет ссылок, ключей, адресов и названий сетей.
 """
 
 from __future__ import annotations
@@ -458,7 +458,7 @@ def finish(c: Collector, engine, seconds: float) -> dict:
         engine.errors.record("check", f"Полная проверка: ошибок {errors}",
                              "; ".join(i["title"] for i in items if i["level"] == "error")[:1200], where="полная проверка")
     try:
-        folder = os.path.join(engine.paths.data_dir, "reports")
+        folder = engine.paths.reports_dir
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime("full-check-%Y%m%d-%H%M%S.txt"))
         with open(path, "w", encoding="utf-8") as f:

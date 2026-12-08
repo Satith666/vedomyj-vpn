@@ -1285,6 +1285,8 @@ function renderMore() {
     <section class="list-card"><h2>${t("more_state")}</h2>
       ${row("status", "shield", t("nav_status"), t("more_status"), `<span class="dot ${hv.cls}"></span>${esc(hv.short)}`, true)}
       ${row("errors", "alert", t("nav_errors"), t("more_errors"), S.errors_count ? esc(t("errors_n", { n: S.errors_count })) : "")}
+      ${S.window_ctl ? `<button type="button" class="list-row" data-act="open_reports"><span class="list-ico">${icon("folder")}</span>
+        <span class="list-text"><b>${esc(t("reports_btn"))}</b><span>${esc(t("reports_hint"))}</span></span><span class="list-side"></span></button>` : ""}
       <button type="button" class="list-row" data-act="unload"><span class="list-ico">${icon("power")}</span>
         <span class="list-text"><b>${esc(t("unload_btn"))}</b><span>${esc(t("unload_hint"))}</span></span><span class="list-side"></span></button>
     </section>
@@ -3927,6 +3929,7 @@ const ACTIONS = {
   net_memory_clear: () => act("net_memory_clear").then(r => r.ok && (toast(t("netmem_cleared"), "ok", 2500), scheduleRefresh(50))),
   cert_ack: () => act("cert_ack").then(r => r.ok && scheduleRefresh(50)),
   open_folder: () => act("open_folder"),
+  open_reports: () => act("open_reports"),
   awg_download: () => act("awg_download").then(r => r.ok && toast(t("awg_after_install"), "info", 8000)),
   warp_create: () => { closeModal(); act("warp_create").then(() => scheduleRefresh(50)); },
   fam_paste: async () => {

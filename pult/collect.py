@@ -2,7 +2,7 @@
 
 Пишется: каждая строка журнала программы, каждая новая проблема (жёлтый «!»), раз в 5 минут — короткое
 состояние (подключено ли, способ, пинг, белые списки, на каком шаге лестница). Когда время вышло или
-сбор остановили, получается один отчёт data/reports/errors-<дата>.txt: сводка, проблемы, сбои кода,
+сбор остановили, получается один отчёт Отчёты/errors-<дата>.txt: сводка, проблемы, сбои кода,
 журнал подключения, состояние и журнал программы. В отчёте нет ссылок, ключей, адресов серверов и IP —
 их вычищает scrub (тот же, что у журнала ошибок), поэтому отчёт можно присылать как есть.
 
@@ -160,7 +160,7 @@ class CollectMixin:
             except OSError:
                 pass
             if path:
-                self.log(f"Сбор ошибок закончен ({reason}). Отчёт: {os.path.basename(path)} в папке data\\reports.")
+                self.log(f"Сбор ошибок закончен ({reason}). Отчёт: {os.path.basename(path)} в папке «Отчёты».")
                 self.tell("Сбор ошибок закончен — отчёт готов (Дополнительно → Профессиональные → «Показать файл»).")
             self.notify("status")
             return path
@@ -220,7 +220,7 @@ class CollectMixin:
                   f"Журнал программы целиком (последние {REPORT_LOG_LINES} строк):"]
         lines += [f"{fmt(it['t'])}  {it.get('text', '')}" for it in logs[-REPORT_LOG_LINES:]]
         text = self._collect_scrub("\n".join(lines))
-        folder = os.path.join(self.paths.data_dir, "reports")
+        folder = self.paths.reports_dir
         try:
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, time.strftime("errors-%Y%m%d-%H%M.txt"))

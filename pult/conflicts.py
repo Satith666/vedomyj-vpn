@@ -72,11 +72,19 @@ def _own(path: str, own_dirs: list[str]) -> bool:
     return bool(p) and any(p.startswith(os.path.normcase(os.path.abspath(d)) + os.sep) for d in own_dirs if d)
 
 
-def scan(own_dirs: list[str]) -> dict:
+def scan(own_dirs: list[str], own_pids=(), own_unknown: bool = False) -> dict:
     """{"dpi": [названия чужого обхода], "dpi_pids": [...], "services": [...], "vpn": [названия VPN]}.
-    Свои процессы (из папок программы) не считаются."""
+    Свои процессы (из папок программы) не считаются.
+    1.35.1: путь к процессу с правами администратора обычной программе не виден (пустой) — а свой zapret как раз
+    такой. Поэтому процесс без пути — свой, если его номер в own_pids (его дал помощник), или если свой zapret
+    работает, а номер неизвестен (own_unknown). Иначе в 1.35.0 свой zapret показывался как «чужой»."""
     procs = processes(DPI_EXES + tuple(VPN_EXES))
-    dpi = [p for p in procs if p["name"] in DPI_EXES and not _own(p["path"], own_dirs)]
+
+    def foreign(p) -> bool:
+        if p["path"]:
+            return not _own(p["path"], own_dirs)
+        return p["pid"] not in set(own_pids) and not own_unknown
+    dpi = [p for p in procs if p["name"] in DPI_EXES and foreign(p)]
     vpn = sorted({VPN_EXES[p["name"]] for p in procs if p["name"] in VPN_EXES})
     svcs = services(DPI_SERVICES)
     names = sorted({"GoodbyeDPI" if p["name"] == "goodbyedpi.exe" else "zapret" for p in dpi} | set(svcs))

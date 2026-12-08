@@ -860,6 +860,10 @@ class UIServer:
                     e.notify("error", text=f"Выгрузка не удалась: {exc}")
                 finally:
                     e.busy_text = ""
+                    if not e.bg_busy():  # 1.35.1: без задачи «Стоп» не остаётся взведённым (см. engine._task_worker)
+                        e.stop_event.clear()
+                    if not e.conn_busy():
+                        e.conn_stop.clear()
                     e.notify("busy", active=False, text="")
 
             threading.Thread(target=run_unload, daemon=True).start()
@@ -869,7 +873,7 @@ class UIServer:
             name = str(a.get("name", ""))
             if not re.fullmatch(r"vedomyj-check-\d{8}-\d{6}\.txt", name):
                 raise ActionError("Нет такого отчёта.")
-            path = os.path.join(e.paths.data_dir, "reports", name)
+            path = os.path.join(e.paths.reports_dir, name)
             if not os.path.isfile(path):
                 raise ActionError("Файл отчёта не найден — запусти проверку ещё раз.")
             if sys.platform == "win32":
@@ -953,6 +957,14 @@ class UIServer:
         if action == "fuses_clear":
             e.fuses_clear()
             e.notify("settings")
+            return True
+        if action == "open_reports":
+            # 1.35.1: папка «Отчёты» — отчёты проверок, сбора ошибок и обновлений (в них нет ссылок и ключей)
+            os.makedirs(e.paths.reports_dir, exist_ok=True)
+            if sys.platform == "win32":
+                os.startfile(e.paths.reports_dir)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", e.paths.reports_dir])
             return True
         if action == "open_folder":
             if sys.platform == "win32":

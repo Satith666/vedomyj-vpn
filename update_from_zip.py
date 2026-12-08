@@ -170,16 +170,22 @@ def load_core(z: zipfile.ZipFile, root: str):
     return None
 
 
+INFO: dict = {}  # что сделал установщик из архива: удалённые файлы, уборка, отчёт
+
+
 def install(z: zipfile.ZipFile, root: str) -> int:
     """Код из архива — поверх старого. 1.35: «всё или ничего» — см. pult/apply_update.py."""
     items = [(info.filename[len(root):], z.read(info)) for info in z.infolist()
              if info.filename.startswith(root) and not info.is_dir()]
     core = load_core(z, root)
+    z.close()  # архив больше не нужен открытым (уборка может удалить старые архивы рядом)
     if core is not None:
         try:
-            return core.replace_files(APP_DIR, items)
+            n = core.replace_files(APP_DIR, items)
         except core.InstallError as exc:
             raise RuntimeError(str(exc)) from None
+        INFO.update(getattr(core, "LAST", {}) or {})
+        return n
     count = 0  # запасной путь (установщик не загрузился): по файлу через временный
     for rel, data in items:
         target = safe_target(rel)
@@ -301,6 +307,16 @@ def main(args: list[str]) -> int:
     finally:
         z.close()
     say(f"Готово: обновлено файлов — {n}. Версия {old} → {new}.")
+    installed = current_version()
+    say(f"Проверил: в папке программы теперь версия {installed}" + (" — всё правильно." if installed == new else
+                                                                     " — НЕ совпадает, пришли этот текст."))
+    if INFO.get("removed"):
+        say(f"Удалены файлы прежней версии, которых нет в новой: {len(INFO['removed'])}")
+    for line in INFO.get("tidy") or []:
+        say(f"Порядок в папке: {line}")
+    if INFO.get("report"):
+        say(f"Отчёт об обновлении: {os.path.relpath(INFO['report'], APP_DIR)}")
+    say("Все отчёты (проверки, сбор ошибок, обновления) — в папке «Отчёты» рядом с программой.")
     if (was_running or ask) and not no_start:
         say("Запускаю программу…")
         start_program()

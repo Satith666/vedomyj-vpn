@@ -292,7 +292,7 @@ class LadderMixin:
     def _data_ok(self) -> dict:
         """Идут ли данные через текущее подключение (вход health — всегда через VPN)."""
         r = netutil.data_check(self.ports.get("health"), tester.DATA_URLS, timeout=tester.DATA_TIMEOUT,
-                               stop_event=self.stop_event)
+                               stop_event=self.task_stop())
         self.data_last = dict(r, at=time.time(), server=self.current.key if self.current else "")
         return r
 

@@ -1,9 +1,11 @@
 """1.34: наименьший размер окна программы.
 
 Окно — это браузер (Edge/Chrome в режиме приложения), у него нельзя задать «не уже N». Без этого окно можно
-сжать до 200 px: панель подключения ломается, появляются полосы прокрутки. Поэтому программа сама следит за своим
-окном (заголовок «Enigma», процесс браузера) и, когда человек отпустил мышь, возвращает ширину и высоту до
-наименьших. Развёрнутое и свёрнутое окно не трогается. Работает только в Windows.
+сжать до 200 px: панель подключения ломается, элементы уходят за край. Поэтому программа сама следит за своим
+окном (заголовок «Enigma», процесс браузера). 1.35.1: прямо пока человек тянет край — Windows сообщает о каждом
+изменении размера (SetWinEventHook, EVENT_OBJECT_LOCATIONCHANGE), и окно сразу возвращается к наименьшему: край
+упирается, меньше не становится. Раньше размер поправлялся только после того, как отпустили мышь.
+Развёрнутое и свёрнутое окно не трогается. Работает только в Windows.
 """
 
 from __future__ import annotations
@@ -26,6 +28,28 @@ def needed(w: int, h: int, scale: float, min_w: int = MIN_W, min_h: int = MIN_H)
     if w >= mw and h >= mh:
         return None
     return max(w, mw), max(h, mh)
+
+
+def clamp_rect(rect: tuple[int, int, int, int], prev: tuple[int, int, int, int] | None, scale: float,
+               min_w: int = MIN_W, min_h: int = MIN_H) -> tuple[int, int, int, int] | None:
+    """1.35.1: окно тянут за край и оно стало меньше наименьшего → (x, y, ширина, высота), куда его вернуть,
+    или None. rect и prev — (left, top, right, bottom) сейчас и до этого. Тянут за левый (верхний) край —
+    неподвижным остаётся правый (нижний): окно упирается, а не уезжает."""
+    left, top, right, bottom = rect
+    mw, mh = round(min_w * scale), round(min_h * scale)
+    w, h = right - left, bottom - top
+    if w >= mw and h >= mh:
+        return None
+    x, y = left, top
+    if w < mw:
+        if prev and prev[2] == right and prev[0] != left:  # левый край
+            x = right - mw
+        w = mw
+    if h < mh:
+        if prev and prev[3] == bottom and prev[1] != top:  # верхний край
+            y = bottom - mh
+        h = mh
+    return x, y, w, h
 
 
 def target_rect(mode: str, rect: tuple[int, int, int, int], work: tuple[int, int, int, int], scale: float,
@@ -52,6 +76,7 @@ class MinSize:
         self._stop = threading.Event()
         self._req = ""            # «compact» / «full» — просьба из окна (кнопка в шапке)
         self._full: tuple[int, int] | None = None  # размер окна до компактного вида — чтобы вернуть
+        self._live_ok = False     # упор при перетаскивании работает (иначе — поправка после того, как отпустили)
 
     def request(self, mode: str) -> bool:
         if mode not in ("compact", "full") or os.name != "nt":
@@ -63,7 +88,100 @@ class MinSize:
         if os.name != "nt":
             return False
         threading.Thread(target=self._run, name="winsize", daemon=True).start()
+        threading.Thread(target=self._live, name="winsize-live", daemon=True).start()
         return True
+
+    def _live(self) -> None:
+        """Упор при перетаскивании края: событие «окно сдвинулось или изменило размер» → сразу наименьший размер."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        except (ImportError, OSError, AttributeError):
+            return
+        EVENT_LOCATION, OBJID_WINDOW, OUTOFCONTEXT, SKIPOWN = 0x800B, 0, 0x0000, 0x0002
+        SWP = 0x0004 | 0x0010  # NOZORDER | NOACTIVATE
+        proc_t = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG,
+                                    wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+        user32.SetWinEventHook.restype = wintypes.HANDLE
+        user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, proc_t,
+                                           wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_uint]
+        try:
+            get_dpi = user32.GetDpiForWindow
+            get_dpi.argtypes = [wintypes.HWND]
+            get_dpi.restype = ctypes.c_uint
+        except AttributeError:
+            get_dpi = None
+        known: dict[int, bool] = {}
+        last: dict[int, tuple] = {}
+
+        def ours(hwnd) -> bool:
+            if hwnd in known:
+                return known[hwnd]
+            ok = False
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n == len(self.title):
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if buf.value == self.title:
+                    cls = ctypes.create_unicode_buffer(64)
+                    user32.GetClassNameW(hwnd, cls, 64)
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    h = kernel32.OpenProcess(0x1000, False, pid.value)
+                    if h:
+                        try:
+                            b = ctypes.create_unicode_buffer(1024)
+                            size = wintypes.DWORD(1024)
+                            if kernel32.QueryFullProcessImageNameW(h, 0, b, ctypes.byref(size)):
+                                ok = os.path.basename(b.value).lower() in BROWSERS and cls.value.startswith("Chrome_WidgetWin")
+                        finally:
+                            kernel32.CloseHandle(h)
+            if ok or n == len(self.title):  # заголовок ещё может смениться — чужие окна с другим заголовком не кэшируем
+                known[hwnd] = ok
+            if len(known) > 500:
+                known.clear()
+            return ok
+
+        def on_event(_hook, _event, hwnd, id_object, _id_child, _thread, _time):
+            try:
+                if id_object != OBJID_WINDOW or not hwnd or not ours(hwnd):
+                    return
+                if user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+                    return
+                r = wintypes.RECT()
+                if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+                    return
+                rect = (r.left, r.top, r.right, r.bottom)
+                scale = (get_dpi(hwnd) / 96.0) if get_dpi else 1.0
+                fix = clamp_rect(rect, last.get(hwnd), scale or 1.0)
+                if fix:
+                    user32.SetWindowPos(hwnd, None, fix[0], fix[1], fix[2], fix[3], SWP)
+                    last[hwnd] = (fix[0], fix[1], fix[0] + fix[2], fix[1] + fix[3])
+                else:
+                    last[hwnd] = rect
+            except Exception:  # noqa: BLE001 — сбой упора не должен ронять программу
+                pass
+
+        callback = proc_t(on_event)
+        hook = user32.SetWinEventHook(EVENT_LOCATION, EVENT_LOCATION, None, callback, 0, 0, OUTOFCONTEXT | SKIPOWN)
+        if not hook:
+            return
+        self._live_ok = True
+        msg = wintypes.MSG()
+        try:
+            while not self._stop.is_set():
+                # события приходят через очередь сообщений этого потока; раз в 0,5 с — проверить «стоп»
+                if user32.MsgWaitForMultipleObjects(0, None, False, 500, 0x04FF) == 0:
+                    while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                        user32.TranslateMessage(ctypes.byref(msg))
+                        user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            user32.UnhookWinEvent(hook)
 
     def stop(self) -> None:
         self._stop.set()

@@ -375,17 +375,31 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         else:
             self.resolve("task:" + title)
         finally:
+            # 1.35.1: «Стоп» этой задачи не должен остаться взведённым после неё. Раньше оставался до следующей
+            # задачи — и проверки монитора и автопилота (они берут тот же флаг) сразу «останавливались»:
+            # «Данные: не идут», сервер помечался «нет данных».
             if conn:
+                self.conn_stop.clear()
                 self.conn_text = self.conn_title = ""
                 self._conn_user = False
                 lock.release()
                 self.notify("conn", active=False, text="")
             else:
+                self.stop_event.clear()
                 self.busy_text = self.busy_title = ""
                 self._bg_user = False
                 lock.release()
                 self.notify("busy", active=False, text="")
             self.save()
+
+    def task_stop(self) -> threading.Event:
+        """Флаг «Стоп» той задачи, в которой идёт вызов; вне задач (монитор, автопилот) — никогда не взведён."""
+        lane = getattr(self._lane, "name", "")
+        if lane == "conn":
+            return self.conn_stop
+        if lane == "bg":
+            return self.stop_event
+        return threading.Event()
 
     def check_stop(self) -> None:
         if (self.conn_stop if self._in_conn_lane() else self.stop_event).is_set():
@@ -444,6 +458,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.settings.overlay = {k: False for k in protect.SAFE_OFF}
         self.livecheck_cleanup()
         self._update_failed_note()
+        self._reports_move()
         if xray.kill_stale(self.paths):
             self.log("Остановлен Xray, оставшийся от прошлого запуска.")
         self._install_pending_core()
@@ -1427,6 +1442,22 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except (OSError, subprocess.SubprocessError):
             return False
 
+    def _reports_move(self) -> None:
+        """1.35.1: отчёты переехали из data/reports в папку «Отчёты» рядом с программой — перенести старые."""
+        old = os.path.join(self.paths.data_dir, "reports")
+        if not os.path.isdir(old) or os.path.normcase(os.path.abspath(self.paths.data_dir)) != \
+                os.path.normcase(os.path.abspath(os.path.join(self.paths.app_dir, "data"))):
+            return
+        try:
+            os.makedirs(self.paths.reports_dir, exist_ok=True)
+            for name in os.listdir(old):
+                src, dst = os.path.join(old, name), os.path.join(self.paths.reports_dir, name)
+                if os.path.isfile(src) and not os.path.exists(dst):
+                    os.replace(src, dst)
+            os.rmdir(old)
+        except OSError:
+            pass
+
     def _update_failed_note(self) -> None:
         """Скачанное обновление не встало (файл занят и т. п.) — установщик оставил записку: сказать об этом."""
         path = os.path.join(self.paths.data_dir, "update-failed.txt")
@@ -1602,28 +1633,55 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                          where="Подключение", fix="Браузеры и большинство программ идут через VPN. Через час программа "
                          "снова попробует TUN. Выбрать другой движок можно в списке «Подключение».")
         errors = []
+        cleaned = False
+        admin_refused = False
         for engine in engines:
-            try:
-                self._start_with(server, exe, wait, engine)
-                if s.get("tun_engine", "auto") == "auto":
-                    s["tun_engine_auto"] = engine
-                self.tun_error = ""
-                self.resolve("tun")
-                return
-            except Cancelled:
-                raise
-            except (XrayError, RuntimeError, OSError) as exc:
-                text = str(exc) or exc.__class__.__name__
-                errors.append(f"{tun.ENGINE_NAMES[engine]}: {text}")
-                self.log(f"Режим TUN через {tun.ENGINE_NAMES[engine]} не включился: {text}")
-                if isinstance(exc, elevated.AdminError):
-                    break  # без прав администратора не заработает ни один движок
+            for attempt in (1, 2):
+                try:
+                    self._start_with(server, exe, wait, engine)
+                    if s.get("tun_engine", "auto") == "auto":
+                        s["tun_engine_auto"] = engine
+                    self.tun_error = ""
+                    self.resolve("tun")
+                    return
+                except Cancelled:
+                    raise
+                except (XrayError, RuntimeError, OSError) as exc:
+                    text = str(exc) or exc.__class__.__name__
+                    if attempt == 1 and not cleaned and tun.adapter_taken(text):
+                        cleaned = True  # адаптер «VedomyjVPN» остался от прошлого раза — убрать и попробовать снова
+                        if self._tun_adapter_cleanup():
+                            continue
+                    errors.append(f"{tun.ENGINE_NAMES[engine]}: {text}")
+                    self.log(f"Режим TUN через {tun.ENGINE_NAMES[engine]} не включился: {text}")
+                    admin_refused = isinstance(exc, elevated.AdminError)
+                    break
+            if admin_refused:
+                break  # без прав администратора не заработает ни один движок
         if engines:
             self.tun_error = errors[-1] if errors else ""
             self.problem("tun", "Режим TUN не включился", "; ".join(errors), where="Подключение",
                          fix="Сейчас программа работает через системный прокси. Нажми «Да», когда Windows спросит "
                              "разрешение, или выбери другой движок в списке «Подключение».")
         self._start_with(server, exe, wait, None)
+
+    def _tun_adapter_cleanup(self) -> bool:
+        """1.35.1: «Cannot create a file when that file already exists» — в Windows остался адаптер «VedomyjVPN»
+        от прошлого запуска (его держал упавший процесс или он сломался). Помощник с правами убирает его
+        (и отключённые «призраки» Wintun), после этого TUN включается заново. True — что-то убрано."""
+        self.log("Режим TUN: в Windows остался старый адаптер VedomyjVPN — убираю его и включаю TUN заново.")
+        try:
+            r = self.admin.run("tun_cleanup", [], timeout=90)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Режим TUN: старый адаптер убрать не вышло ({exc}).")
+            return False
+        removed = list(r.get("removed") or []) if r.get("ok") else []
+        if not removed:
+            self.log(f"Режим TUN: старый адаптер убрать не вышло ({r.get('error') or 'не найден'}).")
+            return False
+        self.log(f"Режим TUN: убрано старых адаптеров — {len(removed)}.")
+        time.sleep(1.5)
+        return True
 
     def _start_with(self, server: Server, exe: str, wait: list[int], engine: str | None) -> None:
         s = self.settings
@@ -3749,14 +3807,26 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if last and not force and now - last.get("at", 0) < self.CONFLICTS_TTL:
             return last
         own = [self.paths.bin_dir]
-        res = dict(conflicts.scan(own), at=now)
+        own_pids, unknown = [], False
+        if self.zapret.running_name:  # свой zapret идёт через помощника — его номер процесса знает только помощник
+            st = self.admin.status(dpi.ZapretRunner.NAME)
+            if st.get("pid"):
+                own_pids.append(int(st["pid"]))
+            else:
+                unknown = True
+        res = dict(conflicts.scan(own, own_pids, unknown), at=now)
         res["adapters"] = [] if self.awg_active else conflicts.vpn_adapters()
         self._conflicts = res
         if res["dpi"]:
             names = ", ".join(res["dpi"])
+            what = []  # 1.35.1: что именно найдено — чтобы было видно, откуда это
+            if res.get("services"):
+                what.append("служба Windows " + ", ".join(f"«{x}»" for x in res["services"]))
+            if res.get("dpi_pids"):
+                what.append(f"процессов не из папки программы: {len(res['dpi_pids'])}")
             self.problem("foreign_dpi", f"Работает чужой обход замедлений: {names}",
                          "Два обхода сразу (свой Zapret программы и чужой) портят друг другу пакеты: YouTube и Discord "
-                         "то открываются, то нет.", where="Ускорение",
+                         "то открываются, то нет." + (f" Найдено: {'; '.join(what)}." if what else ""), where="Ускорение",
                          fix="Нажми «Остановить» — программа остановит его (службу переведёт на ручной запуск, "
                              "вернуть можно в её программе).", action="conflicts_stop")
         else:
@@ -5322,7 +5392,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             backups = [s for s in self.ranked_pool() if s.key != current_key][:3]
             if backups:
                 tester.test_servers(self.paths, backups, self.settings["ping_host"], self.settings["ping_path"],
-                                    self._on_result, self.stop_event, lambda *_: None)
+                                    self._on_result, self.task_stop(), lambda *_: None)
         except Exception:
             pass
         finally:

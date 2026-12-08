@@ -30,6 +30,14 @@ IS_WINDOWS = sys.platform == "win32"
 # процессы из папки программы не трогаются). Тот же список читает pult/conflicts.py.
 FOREIGN_DPI_SERVICES = ("zapret", "GoodbyeDPI", "winws1", "winws2")
 FOREIGN_DPI_EXES = ("winws.exe", "winws2.exe", "goodbyedpi.exe")
+# 1.35.1: убрать зависший адаптер TUN программы (по имени) и отключённые «призраки» Wintun
+TUN_CLEANUP_PS = (
+    "$ErrorActionPreference='SilentlyContinue'; $ids=@(); "
+    "$ids += (Get-CimInstance Win32_NetworkAdapter -Filter \"NetConnectionID='VedomyjVPN'\").PNPDeviceID; "
+    "$ids += (Get-PnpDevice -Class Net | Where-Object { -not $_.Present -and $_.InstanceId -like 'SWD\\WINTUN\\*' "
+    "-and $_.FriendlyName -match 'Enigma|VEDOMYJ|Vedomyj|Xray|sing-box|tun2proxy|Wintun' }).InstanceId; "
+    "$ids | Where-Object { $_ } | Sort-Object -Unique | ForEach-Object { & pnputil.exe /remove-device \"$_\" | Out-Null; "
+    "Write-Output $_ }")
 
 
 def pid_alive(pid: int) -> bool:
@@ -325,6 +333,8 @@ class Helper:
             return "" if not args else "неверные параметры"
         if kind == "stop_foreign_dpi":
             return "" if not args else "неверные параметры"
+        if kind == "tun_cleanup":
+            return "" if not args else "неверные параметры"
         if kind == "awg_unpack":
             if len(args) != 1 or not isinstance(args[0], str):
                 return "неверные параметры"
@@ -372,6 +382,8 @@ class Helper:
             return self._kill_own()
         if kind == "stop_foreign_dpi":
             return self._stop_foreign_dpi()
+        if kind == "tun_cleanup":
+            return self._tun_cleanup()
         exe = self.awg_exe()
         if not exe:
             return {"ok": False, "error": "клиент AmneziaWG не установлен"}
@@ -414,6 +426,19 @@ class Helper:
                     and self.kill_pid(pid):
                 killed.append(base)
         return {"ok": True, "stopped": stopped, "killed": killed}
+
+    def _tun_cleanup(self) -> dict:
+        """1.35.1: адаптер TUN «VedomyjVPN» остался от прошлого запуска (завис, сломался, его держит упавший
+        процесс) — новый не создаётся: «Cannot create a file when that file already exists». Убрать это устройство
+        и «призраки» Wintun (отключённые устройства, которых уже нет). Скрипт постоянный, извне ничего не берётся."""
+        ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        try:
+            r = self._exec([ps, "-NoProfile", "-NonInteractive", "-Command", TUN_CLEANUP_PS], 90)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "error": f"не удалось убрать адаптер: {exc}"}
+        removed = [x.strip() for x in r.stdout.decode("utf-8", "replace").splitlines()
+                   if x.strip().upper().startswith(("SWD\\", "ROOT\\"))]
+        return {"ok": True, "removed": removed}
 
     def _awg_unpack(self, path: str) -> dict:
         """Распаковать официальный установщик AmneziaWG в Program Files → VEDOMYJ → AmneziaWG.
@@ -543,7 +568,8 @@ class Helper:
     def status(self, name: str) -> dict:
         proc = self.procs.get(name)
         running = bool(proc and proc.poll() is None)
-        return {"ok": True, "running": running, "error": "" if running else self._tail(name), "log": self._tail(name)}
+        return {"ok": True, "running": running, "error": "" if running else self._tail(name), "log": self._tail(name),
+                "pid": proc.pid if running else 0}
 
     def handle(self, msg: dict) -> dict:
         if msg.get("token") != self.token:
