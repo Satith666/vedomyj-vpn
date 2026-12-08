@@ -38,8 +38,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     """События для интерфейса (notify(event, **data)) приходят из рабочих потоков:
     log, busy, servers, server, status, live, connections, services, service, summary, error, settings."""
 
-    def __init__(self, app_dir: str, notify):
-        self.paths = Paths(app_dir)
+    def __init__(self, app_dir: str, notify, data_dir: str | None = None):
+        self.paths = Paths(app_dir, data_dir)
         self.settings = Settings(os.path.join(self.paths.data_dir, "settings.json"))
         if not self.settings.get("hwid"):
             # постоянный идентификатор этой программы для провайдера (как HWID у Happ)

@@ -37,10 +37,11 @@ class XrayError(RuntimeError):
 
 
 class Paths:
-    def __init__(self, app_dir: str):
+    def __init__(self, app_dir: str, data_dir: str | None = None):
         self.app_dir = app_dir
         self.bin_dir = os.path.join(app_dir, "bin")
-        self.data_dir = os.path.join(app_dir, "data")
+        # 1.34.4: своя папка данных — для «Проверки всего» (копия data, настройки человека не меняются)
+        self.data_dir = data_dir or os.path.join(app_dir, "data")
         os.makedirs(self.bin_dir, exist_ok=True)
         os.makedirs(self.data_dir, exist_ok=True)
         self.xray = os.path.join(self.bin_dir, "xray.exe" if IS_WINDOWS else "xray")

@@ -2605,6 +2605,47 @@ def t_hot_apply():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("«Проверка всего»: все этапы проходят и пишут отчёт без ссылок и адресов, после себя всё выключают")
+def t_live_check():
+    sys.path.insert(0, APP_DIR)
+    import live_check as lc
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    old_sites, old_yt, old_user = list(lc.SITES), list(lc.YT), dict(lc.USER)
+    try:
+        e = make_engine(tmp)
+        e.tun_supported = False  # настоящий TUN и Zapret — только у человека
+        e.dpi_supported = False
+        e.startup()
+        e.add_subscription(f"http://127.0.0.1:{WEB}/sub")
+        e.pick_byedpi = lambda: None
+        lc.SITES[:] = [("Google", f"http://127.0.0.1:{WEB}/big"), ("YouTube", f"http://127.0.0.1:{WEB}/big")]
+        lc.YT[:] = lc.SITES[1:]
+        lc.USER.update({"tun_enabled": False, "tun_engine": "auto", "mode": "vpn"})
+        r = lc.Report(e._scrub_secrets, echo=False)
+        lc.stage_install(r, e)
+        pool = lc.stage_subs(r, e)
+        check(len(pool) >= 2, f"рабочие серверы найдены: {len(pool)}")
+        lc.stage_connect(r, e, pool, True)
+        lc.stage_accel(r, e, pool, True)
+        lc.stage_switch(r, e, pool)
+        lc.stage_awg(r, e)
+        lc.stage_files(r, e)
+        text = "\n".join(r.lines)
+        check("Только порты: Google — открывается" in text and "Смена на" in text, f"этапы прошли: {r.counts}")
+        check(not e.connected and e.dpi_mode == "", "после проверки всё выключено")
+        secrets_ = [x.link for x in e.servers if x.link] + [x.address for x in e.servers if x.address]
+        check(not any(sv and sv in text for sv in secrets_), "в отчёте нет ссылок и адресов серверов")
+        check(lc.fetch("http://127.0.0.1:1/", None, timeout=2)[0] is False, "недоступный сайт — «не открывается»")
+    finally:
+        lc.SITES[:], lc.YT[:] = old_sites, old_yt
+        lc.USER.clear()
+        lc.USER.update(old_user)
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Окно не сжимается меньше 440 × 520 (с учётом масштаба Windows), большое окно не трогается")
 def t_winsize():
     from pult import winsize
