@@ -770,6 +770,14 @@ class UIServer:
                         str(a.get("user", "root")), str(a.get("name", "")))
         if action == "vps_status":
             return task("Свой сервер: проверка", e.vps_status, str(a.get("id", "")))
+        if action == "vps_update":
+            return task("Свой сервер: обновляю Xray", e.vps_update, str(a.get("id", "")))
+        if action == "vps_restart":
+            return task("Свой сервер: перезапускаю Xray", e.vps_restart, str(a.get("id", "")))
+        if action == "vps_reboot":
+            return task("Свой сервер: перезагрузка", e.vps_reboot, str(a.get("id", "")))
+        if action == "vps_key_forget":
+            return task("Свой сервер: вход только по паролю", e.vps_key_forget, str(a.get("id", "")))
         if action == "vps_friend_add":
             return task("Свой сервер: ключ для друга", e.vps_friend_add, str(a.get("id", "")), str(a.get("name", "")))
         if action == "vps_friend_remove":

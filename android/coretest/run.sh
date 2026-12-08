@@ -46,6 +46,8 @@ $J Dump dns < /dev/null > "$OUT/j_dns.txt"; python3 dump.py dns < /dev/null > "$
 if cmp -s "$OUT/j_dns.txt" "$OUT/p_dns.txt"; then echo "[OK]   Сверка с Windows: запросы и ответы защищённого DNS"; else echo "[FAIL] защищённый DNS"; diff "$OUT/p_dns.txt" "$OUT/j_dns.txt" | head; fail=1; fi
 $J Dump vpsextra < /dev/null > "$OUT/j_vpsx.sh"; python3 dump.py vpsextra < /dev/null > "$OUT/p_vpsx.sh"
 if cmp -s "$OUT/j_vpsx.sh" "$OUT/p_vpsx.sh"; then echo "[OK]   Сверка с Windows: состояние сервера и ключи друзей"; else echo "[FAIL] состояние сервера и ключи друзей"; diff "$OUT/p_vpsx.sh" "$OUT/j_vpsx.sh" | head; fail=1; fi
+$J Dump vpspanel < /dev/null > "$OUT/j_vpsp.sh"; python3 dump.py vpspanel < /dev/null > "$OUT/p_vpsp.sh"
+if cmp -s "$OUT/j_vpsp.sh" "$OUT/p_vpsp.sh"; then echo "[OK]   Сверка с Windows: панель своего сервера (обновить Xray, перезапуск, перезагрузка)"; else echo "[FAIL] панель своего сервера"; diff "$OUT/p_vpsp.sh" "$OUT/j_vpsp.sh" | head; fail=1; fi
 a=$($J Dump vpslinks < /dev/null); b=$(python3 dump.py vpslinks < /dev/null)
 if [ "$a" = "$b" ]; then echo "[OK]   Сверка с Windows: ссылки своего сервера"; else echo "[FAIL] ссылки своего сервера"; fail=1; fi
 $J Dump warp < /dev/null > "$OUT/j_warp.txt"; python3 dump.py warp < /dev/null > "$OUT/p_warp.txt"

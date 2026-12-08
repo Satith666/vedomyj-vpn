@@ -4950,6 +4950,144 @@ def t_vps_xdns():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("1.35.1 Свой сервер: обновить Xray без смены ключей, перезапуск, перезагрузка, вход без пароля (ключ)")
+def t_vps_panel():
+    import subprocess as sp
+    from pult import secure
+    bash = _real_bash()
+    pub = "ssh-ed25519 " + "A" * 68 + " enigma"
+    for action in ("update", "restart", "reboot"):
+        body = vps.panel_script(action)
+        check("\r" not in body and "PULT_" in body, f"скрипт «{action}»")
+    up = vps.panel_script("update")
+    check("@ install" in up and "run -test" in up and "xray.enigma-old" in up and "vedomyj-proto" in up
+          and "x25519" not in up and "uuid" not in up, "обновление: официальный установщик, проверка настроек, откат; ключи не трогаются")
+    check("nohup setsid" in vps.panel_script("reboot"), "перезагрузка — в фоне, ssh успевает закрыться")
+    try:
+        vps.panel_script("rm")
+        check(False, "неизвестное действие")
+    except vps.VpsError:
+        pass
+    for bad in ("ssh-ed25519 AAA; rm -rf / enigma", "ssh-rsa " + "A" * 68 + " enigma", pub + "\nx", "ssh-ed25519 " + "A" * 68 + " x'"):
+        try:
+            vps.with_key("#!/bin/bash\necho", bad)
+            check(False, f"неверный ключ принят: {bad!r}")
+        except vps.VpsError:
+            pass
+    wk = vps.with_key(vps.status_script(), pub)
+    check(wk.startswith("#!/bin/bash\n# Enigma: passwordless") and wk.count(pub) == 3 and "/proc/loadavg" in wk,
+          "ключ дописывается в начале скрипта, после #!")
+    check(vps.parse_update("26.11.9|26.12.1") == ("26.11.9", "26.12.1") and vps.parse_update("?|26.12.1")[0] == "?",
+          "версии после обновления")
+    for bad in ("1|2|3", "26.1;rm|1.2", ""):
+        try:
+            vps.parse_update(bad)
+            check(False, f"мусор принят: {bad!r}")
+        except vps.VpsError:
+            pass
+    st = vps.parse_status("1|2|3|4|5|6|active|7|8|26.11.9")
+    check(st["version"] == "26.11.9" and vps.parse_status("1|2|3|4|5|6|active|7|8")["version"] == "", "версия Xray в состоянии")
+    if bash:
+        for body in [vps.panel_script(a) for a in ("update", "restart", "reboot")] + [wk, vps.key_remove_script(pub)]:
+            with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, newline="\n") as f:
+                f.write(body)
+            check(sp.run([bash, "-n", f.name]).returncode == 0, "в скрипте панели ошибка синтаксиса")
+            os.remove(f.name)
+    if shutil.which("bash") and sys.platform != "win32":
+        home = tempfile.mkdtemp(prefix="pult-selftest-home-")
+        try:
+            env = dict(os.environ, HOME=home)
+            for _ in range(2):
+                out = sp.run(["bash", "-c", vps.KEY_SNIPPET.replace("__KEY__", pub)], env=env, capture_output=True,
+                             text=True, timeout=20).stdout
+                check("PULT_KEY:ok" in out, f"ключ дописан: {out}")
+            ak = os.path.join(home, ".ssh", "authorized_keys")
+            with open(ak, "a") as f:
+                f.write("ssh-ed25519 OTHER other\n")
+            with open(ak) as f:
+                check(f.read().count(pub) == 1, "ключ не дублируется")
+            check(oct(os.stat(ak).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.dirname(ak)).st_mode & 0o777) == "0o700",
+                  "права на ~/.ssh как требует sshd")
+            out = sp.run(["bash", "-c", vps.key_remove_script(pub)], env=env, capture_output=True, text=True, timeout=20).stdout
+            with open(ak) as f:
+                rest = f.read()
+            check("PULT_RESULT:ok" in out and pub not in rest and "OTHER" in rest, "ключ убирается, чужие остаются")
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+    # движок: первый раз — окно с паролем (ключ дописывается), дальше — по ключу без окна
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    orig = (vps.start, vps.start_batch, vps.make_key)
+    calls = {"window": [], "batch": [], "batch_lines": [], "batch_code": 0, "batch_err": "", "lines": []}
+
+    def fake_start(host, port, user, script_path, out_path, hint="", body=None):
+        calls["window"].append(body)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("\n".join((["PULT_KEY:ok"] if "__KEY__" not in body and pub in body else []) + calls["lines"]) + "\n")
+        return sp.Popen([sys.executable, "-c", "import time; time.sleep(0.3)"])
+
+    def fake_batch(host, port, user, key_path, script_path, out_path, err_path, body):
+        with open(key_path, "rb") as f:
+            calls["batch"].append((f.read(), body, oct(os.stat(key_path).st_mode & 0o777)))
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(calls["batch_lines"]) + "\n")
+        with open(err_path, "w", encoding="utf-8") as f:
+            f.write(calls["batch_err"])
+        return sp.Popen([sys.executable, "-c", f"import sys, time; time.sleep(0.3); sys.exit({calls['batch_code']})"])
+    try:
+        engmod.vps.start, engmod.vps.start_batch = fake_start, fake_batch
+        engmod.vps.make_key = lambda d: (b"-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n", pub)
+        e = make_engine(tmp)
+        e.startup()
+        calls["lines"] = ["PULT_RESULT:90061|0.15 0.10 0.05|310/1987|3.1G/25G|123456|654321|active|4|1|26.11.9"]
+        e.vps_add("203.0.113.10", 22, "root", "VPS")
+        h = e.vps_view()[0]
+        check(len(calls["window"]) == 1 and pub in calls["window"][0] and h["key"], "первый вход — окно, ключ дописан на сервер")
+        check(h["status"]["version"] == "26.11.9", "версия Xray на сервере видна")
+        kb = open(os.path.join(tmp, "data", "vps", "key.bin"), "rb").read()
+        check(b"SECRET" not in kb or not secure.available(), "закрытый ключ на диске зашифрован")
+        calls["batch_lines"] = ["PULT_STEP:update", "PULT_STEP:check", "PULT_RESULT:26.11.9|26.12.1"]
+        r = e.vps_update(h["id"])
+        check(r == {"old": "26.11.9", "new": "26.12.1"} and len(calls["window"]) == 1 and len(calls["batch"]) == 1,
+              f"обновление Xray — по ключу, без окна: {r}")
+        check(b"SECRET" in calls["batch"][0][0] and "xray.enigma-old" in calls["batch"][0][1], "ключ передан ssh, скрипт — обновление")
+        if sys.platform != "win32":
+            check(calls["batch"][0][2] == "0o600", "временный ключ — только для себя")
+        check(not [x for x in os.listdir(os.path.join(tmp, "data", "vps")) if x.startswith("k-")], "временный ключ удалён")
+        check(e.vps_view()[0]["status"]["version"] == "26.12.1", "версия в карточке обновилась")
+        calls["batch_lines"] = ["PULT_RESULT:ok"]
+        e.vps_restart(h["id"])
+        e.vps_reboot(h["id"])
+        check(len(calls["batch"]) == 3 and "systemctl reboot" in calls["batch"][-1][1], "перезапуск и перезагрузка — по ключу")
+        # ключ на сервере больше не принят — окно пароля, ключ снова дописывается
+        calls["batch_lines"], calls["batch_code"], calls["batch_err"] = [], 255, "root@203.0.113.10: Permission denied (publickey)."
+        calls["lines"] = ["PULT_RESULT:ok"]
+        e.vps_restart(h["id"])
+        check(len(calls["window"]) == 2 and e.vps_view()[0]["key"], "ключ не принят — окно для пароля, ключ дописан снова")
+        # сервер не отвечает — окно пароля не открывается зря
+        calls["batch_err"] = "ssh: connect to host 203.0.113.10 port 22: Connection timed out"
+        try:
+            e.vps_restart(h["id"])
+            check(False, "недоступный сервер — ошибка")
+        except RuntimeError as exc:
+            check("не отвечает" in str(exc) and len(calls["window"]) == 2, f"сервер не отвечает: {exc}")
+        # только по паролю: ключ убирается с сервера и больше не дописывается
+        calls["batch_code"], calls["batch_err"], calls["batch_lines"] = 0, "", ["PULT_RESULT:ok"]
+        e.vps_key_forget(h["id"])
+        check("grep -vxF" in calls["batch"][-1][1] and not e.vps_view()[0]["key"], "ключ убран с сервера")
+        calls["lines"] = ["PULT_RESULT:ok"]
+        e.vps_restart(h["id"])
+        check(len(calls["window"]) == 3 and pub not in calls["window"][-1], "дальше — только по паролю, ключ не дописывается")
+        # выключено в настройках — ключ не создаётся и не используется
+        e.settings["vps_key_login"] = False
+        check(e._vps_pub() == "", "вход по ключу можно выключить")
+    finally:
+        engmod.vps.start, engmod.vps.start_batch, engmod.vps.make_key = orig
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Мастер своего сервера: скрипт, ход установки, ссылки и проверка")
 def t_vps():
     import subprocess as sp

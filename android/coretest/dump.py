@@ -244,6 +244,12 @@ elif mode == "vpsextra":
     sys.stdout.write(vps.friend_script("remove", "11111111-2222-3333-4444-555555555555"))
     print(canon(vps.parse_status("90061|0.15 0.10 0.05|310/1987|3.1G/25G|123456|654321|active|4|1")))
     print(canon(vps.parse_status("x|<b>|9999999999999999999|a;b|-1|2|act$ive|٣|0")))
+    print(canon(vps.parse_status("90061|0.15 0.10 0.05|310/1987|3.1G/25G|123456|654321|active|4|1|26.11.9")))
+    print(canon(vps.parse_status("1|2|3|4|5|6|active|7|8|v1.2;rm")))
+elif mode == "vpspanel":
+    for a in ("update", "restart", "reboot"):
+        sys.stdout.write(vps.panel_script(a))
+    print(canon(list(vps.parse_update("26.11.9|26.12.1"))))
 elif mode == "vpslinks":
     print(canon(vps.make_links("203.0.113.10", "11111111-2222-3333-4444-555555555555|AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde|0123abcd|a1b2c3d4e5f6", "Мой сервер")))
 elif mode == "warp":

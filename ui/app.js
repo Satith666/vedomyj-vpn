@@ -1695,8 +1695,8 @@ function vpsStatusLines(st) {
   if (!st || !st.ts) return [t("vps_st_never"), ""];
   const up = st.uptime_s >= 86400 ? t("vps_up_d", { n: Math.floor(st.uptime_s / 86400) }) : t("vps_up_h", { n: Math.floor(st.uptime_s / 3600) });
   return [`${st.xray === "active" ? t("vps_st_ok") : t("vps_st_down")}, ${t("vps_st_conns", { n: st.conns })} · ${ago(st.ts, "ago")}`,
-    cap([t("vps_st_load", { v: st.load.split(" ")[0] || "?" }), t("vps_st_mem", { v: st.mem_mb }), t("vps_st_disk", { v: st.disk }),
-      t("vps_st_traffic", { v: bytes(st.rx + st.tx) }), up].join(", "))];
+    cap([st.version ? `Xray ${st.version}` : "", t("vps_st_load", { v: st.load.split(" ")[0] || "?" }), t("vps_st_mem", { v: st.mem_mb }), t("vps_st_disk", { v: st.disk }),
+      t("vps_st_traffic", { v: bytes(st.rx + st.tx) }), up].filter(Boolean).join(", "))];
 }
 
 function renderVpsBox() {
@@ -1719,7 +1719,7 @@ function renderVpsBox() {
       </div>`).join("");
     return `<div class="vps-item">
       <div class="vps-head"><span class="list-ico">${icon(down ? "alert" : "vpn")}</span>
-        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}</span>
+        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}</span>
         <button class="icon-btn plain" data-vmore="${esc(h.id)}" aria-label="${esc(t("vps_actions"))}">${icon("more")}</button></div>
       <div class="toolbar">
         <button class="btn btn-small" data-vstat="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("refresh")}${t("vps_check")}</button>
@@ -1766,7 +1766,24 @@ function renderVpsBox() {
     const r = await act("vps_friend_remove", { id: b.dataset.vid, friend: b.dataset.vdel });
     if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
+  const vpsAct = async (action, id) => {
+    const r = await act(action, { id });
+    if (r.ok) toast(t("vw_started"), "info", 9000);
+  };
   box.querySelectorAll("[data-vmore]").forEach(b => b.addEventListener("click", () => openMenu(b, [
+    { icon: "updates", label: t("vps_update"), run: async () => {
+      if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
+      vpsAct("vps_update", b.dataset.vmore);
+    } },
+    { icon: "refresh", label: t("vps_restart"), run: () => vpsAct("vps_restart", b.dataset.vmore) },
+    { icon: "power", label: t("vps_reboot"), run: async () => {
+      if (!await confirmModal(t("vps_reboot"), t("vps_reboot_text"), t("vps_reboot_go"))) return;
+      vpsAct("vps_reboot", b.dataset.vmore);
+    } },
+    ...((vpsList.find(h => h.id === b.dataset.vmore) || {}).key ? [{ icon: "lock", label: t("vps_key_forget"), run: async () => {
+      if (!await confirmModal(t("vps_key_forget"), t("vps_key_forget_text"), t("vps_key_forget_go"))) return;
+      vpsAct("vps_key_forget", b.dataset.vmore);
+    } }] : []),
     { icon: "trash", label: t("vps_forget"), run: async () => {
       if (!await confirmModal(t("vps_forget"), t("vps_forget_text"), t("vps_forget_ok"))) return;
       await act("vps_forget", { id: b.dataset.vmore });

@@ -91,6 +91,8 @@ public final class Vps {
                     "the server has no Xray installed by the program — set up the server with the wizard first");
             case "python": return Text.t("на сервере нет python3, и его не удалось установить",
                     "the server has no python3 and it could not be installed");
+            case "newconfig": return Text.t("новая версия Xray не приняла настройки сервера — вернул прежнюю, всё работает как раньше",
+                    "the new Xray version rejected the server settings — the previous one is back, everything works as before");
             default: return key;
         }
     }
@@ -193,7 +195,8 @@ public final class Vps {
             + "xr=$(systemctl is-active xray 2>/dev/null)\n"
             + "conns=$(ss -tn state established 2>/dev/null | grep -cE ':(__PORT_TCP__|__PORT_XHTTP__)\\b')\n"
             + "clients=$(grep -o '\"id\": *\"[0-9a-fA-F-]\\{36\\}\"' /usr/local/etc/xray/config.json 2>/dev/null | sort -u | wc -l)\n"
-            + "echo \"PULT_RESULT:${up:-0}|${load:-?}|${mem:-?}|${disk:-?}|${rx:-0}|${tx:-0}|${xr:-unknown}|${conns:-0}|${clients:-0}\"\n";
+            + "xv=$(/usr/local/bin/xray version 2>/dev/null | head -n1 | awk '{print $2}')\n"
+            + "echo \"PULT_RESULT:${up:-0}|${load:-?}|${mem:-?}|${disk:-?}|${rx:-0}|${tx:-0}|${xr:-unknown}|${conns:-0}|${clients:-0}|${xv:-?}\"\n";
 
     static final String FRIEND_SCRIPT = "#!/bin/bash\n"
             + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
@@ -236,6 +239,94 @@ public final class Vps {
             + "PUB=$($XRAY x25519 -i \"$PRIV\" | grep -iE 'public|password' | grep -vi 'private' | head -n1 | sed 's/.*: *//' | tr -d ' \\r')\n"
             + "echo \"PULT_RESULT:$TARGET|$PUB|$SID|$XPATH\"\n";
 
+    // 1.35.1: панель своего сервера — те же скрипты, что в программе для Windows (сверяет coretest)
+    static final String UPDATE_SCRIPT = "#!/bin/bash\n"
+            + "# Enigma: updates Xray with the official XTLS installer. Keys and settings stay as they are.\n"
+            + "say()  { echo \"PULT_STEP:$1\"; }\n"
+            + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
+            + "[ \"$(id -u)\" = \"0\" ] || fail root\n"
+            + "X=/usr/local/bin/xray\n"
+            + "[ -x \"$X\" ] || fail noxray\n"
+            + "command -v curl >/dev/null 2>&1 || fail install\n"
+            + "ver() { \"$X\" version 2>/dev/null | head -n1 | awk '{print $2}'; }\n"
+            + "restart_all() {\n"
+            + "  systemctl restart xray >/dev/null 2>&1\n"
+            + "  for s in vedomyj-xdns vedomyj-proto; do\n"
+            + "    systemctl is-enabled --quiet \"$s\" 2>/dev/null && systemctl restart \"$s\" >/dev/null 2>&1\n"
+            + "  done\n"
+            + "}\n"
+            + "OLD=$(ver)\n"
+            + "say update\n"
+            + "cp -f \"$X\" /usr/local/bin/xray.enigma-old || fail install\n"
+            + "XI=https://github.com/XTLS/Xray-install/raw/main/install-release.sh\n"
+            + "ok=0\n"
+            + "for a in 1 2 3; do\n"
+            + "  bash -c \"$(curl -fsSL --retry 3 $XI)\" @ install >/tmp/enigma-xray-update.log 2>&1 && { ok=1; break; }\n"
+            + "  sleep 5\n"
+            + "done\n"
+            + "if [ \"$ok\" != 1 ] || [ ! -x \"$X\" ]; then\n"
+            + "  tail -n 15 /tmp/enigma-xray-update.log 2>/dev/null | sed 's/^/PULT_LOG:/'\n"
+            + "  [ -x \"$X\" ] || cp -f /usr/local/bin/xray.enigma-old \"$X\"\n"
+            + "  rm -f /usr/local/bin/xray.enigma-old; restart_all; fail install\n"
+            + "fi\n"
+            + "say check\n"
+            + "bad=0\n"
+            + "for c in /usr/local/etc/xray/config.json /usr/local/etc/xray-xdns/config.json /usr/local/etc/xray-proto/config.json; do\n"
+            + "  [ -f \"$c\" ] || continue\n"
+            + "  XRAY_LOCATION_ASSET=/usr/local/share/xray \"$X\" run -test -c \"$c\" >/dev/null 2>&1 || bad=1\n"
+            + "done\n"
+            + "if [ \"$bad\" = 1 ]; then\n"
+            + "  cp -f /usr/local/bin/xray.enigma-old \"$X\"; rm -f /usr/local/bin/xray.enigma-old; restart_all; fail newconfig\n"
+            + "fi\n"
+            + "rm -f /usr/local/bin/xray.enigma-old\n"
+            + "say start\n"
+            + "restart_all\n"
+            + "sleep 2\n"
+            + "systemctl is-active --quiet xray || fail service\n"
+            + "echo \"PULT_RESULT:${OLD:-?}|$(ver)\"\n";
+    static final String RESTART_SCRIPT = "#!/bin/bash\n"
+            + "# Enigma: restarts Xray (and the extra Enigma services, if they are on).\n"
+            + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
+            + "[ \"$(id -u)\" = \"0\" ] || fail root\n"
+            + "[ -x /usr/local/bin/xray ] || fail noxray\n"
+            + "systemctl restart xray >/dev/null 2>&1\n"
+            + "for s in vedomyj-xdns vedomyj-proto; do\n"
+            + "  systemctl is-enabled --quiet \"$s\" 2>/dev/null && systemctl restart \"$s\" >/dev/null 2>&1\n"
+            + "done\n"
+            + "sleep 2\n"
+            + "systemctl is-active --quiet xray || fail service\n"
+            + "echo \"PULT_RESULT:ok\"\n";
+    static final String REBOOT_SCRIPT = "#!/bin/bash\n"
+            + "# Enigma: reboots the server.\n"
+            + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
+            + "[ \"$(id -u)\" = \"0\" ] || fail root\n"
+            + "echo \"PULT_RESULT:ok\"\n"
+            + "nohup setsid sh -c 'sleep 3; systemctl reboot || reboot' >/dev/null 2>&1 </dev/null &\n"
+            + "exit 0\n";
+
+    public static String panelScript(String action) throws VpsError {
+        if ("update".equals(action)) {
+            return UPDATE_SCRIPT;
+        }
+        if ("restart".equals(action)) {
+            return RESTART_SCRIPT;
+        }
+        if ("reboot".equals(action)) {
+            return REBOOT_SCRIPT;
+        }
+        throw new VpsError(Text.t("неизвестное действие", "unknown action"));
+    }
+
+    /** «старая|новая» версия Xray после обновления. */
+    public static String[] parseUpdate(String result) throws VpsError {
+        String[] p = result.split("\\|", -1);
+        String rx = "[0-9]{1,4}(\\.[0-9]{1,4}){1,3}";
+        if (p.length != 2 || !(p[0].matches(rx) || "?".equals(p[0])) || !(p[1].matches(rx) || "?".equals(p[1]))) {
+            throw new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
+        }
+        return p;
+    }
+
     public static String statusScript() {
         return STATUS_SCRIPT.replace("__PORT_TCP__", String.valueOf(PORT_TCP)).replace("__PORT_XHTTP__", String.valueOf(PORT_XHTTP));
     }
@@ -251,11 +342,13 @@ public final class Vps {
     /** Строка состояния сервера → понятные поля (все значения проверяются). */
     public static java.util.Map<String, Object> parseStatus(String result) throws VpsError {
         String[] p = result.split("\\|", -1);
-        if (p.length != 9) {
+        if (p.length != 9 && p.length != 10) { // 10-е поле (версия Xray) — с 1.35.1; старый ответ тоже понятен
             throw new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
         }
+        String ver = p.length == 10 && p[9].matches("[0-9]{1,4}(\\.[0-9]{1,4}){1,3}") ? p[9] : "";
         return Json.obj("uptime_s", num(p[0]), "load", clean(p[1]), "mem_mb", clean(p[2]), "disk", clean(p[3]),
-                "rx", num(p[4]), "tx", num(p[5]), "xray", clean(p[6]), "conns", num(p[7]), "clients", num(p[8]));
+                "rx", num(p[4]), "tx", num(p[5]), "xray", clean(p[6]), "conns", num(p[7]), "clients", num(p[8]),
+                "version", ver);
     }
 
     private static long num(String v) {

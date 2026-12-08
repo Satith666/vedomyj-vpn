@@ -6296,6 +6296,57 @@ public final class Engine {
         });
     }
 
+    /** 1.35.1: панель своего сервера — обновить Xray (ключи и настройки остаются), перезапустить Xray, перезагрузить. */
+    @SuppressWarnings("unchecked")
+    public void vpsPanel(final String id, final String password, final String action) throws Vps.VpsError {
+        final Map<String, Object> h = vpsFind(id);
+        needPassword(password);
+        final String body = Vps.panelScript(action);
+        final boolean update = "update".equals(action), restart = "restart".equals(action);
+        vpsTask(update ? "Свой сервер: обновляю Xray" : restart ? "Свой сервер: перезапускаю Xray" : "Свой сервер: перезагрузка",
+                update ? "Own server: updating Xray" : restart ? "Own server: restarting Xray" : "Own server: rebooting",
+                new Runnable() {
+            @Override
+            public void run() {
+                String result = vpsRun(h, password, body,
+                        update ? "Xray на сервере не обновился" : restart ? "Xray на сервере не перезапустился" : "Сервер не перезагрузился",
+                        update ? "Xray was not updated on the server" : restart ? "Xray did not restart on the server" : "The server did not reboot");
+                String name = Json.str(h, "name");
+                if (update) {
+                    String[] v;
+                    try {
+                        v = Vps.parseUpdate(result);
+                    } catch (Vps.VpsError e) {
+                        throw new UserError(Text.t("Xray на сервере не обновился: ", "Xray was not updated on the server: ") + e.getMessage());
+                    }
+                    synchronized (lock) {
+                        Object st = h.get("status");
+                        if (st instanceof Map && !"?".equals(v[1])) {
+                            ((Map<String, Object>) st).put("version", v[1]);
+                        }
+                    }
+                    if (v[0].equals(v[1])) {
+                        log("Свой сервер «" + name + "»: Xray уже последней версии (" + v[1] + ").",
+                                "Own server “" + name + "”: Xray is already the latest (" + v[1] + ").");
+                        say(Text.t("Xray уже последней версии.", "Xray is already the latest."), "ok");
+                    } else {
+                        log("Свой сервер «" + name + "»: Xray обновлён " + v[0] + " → " + v[1] + ". Ключи и настройки прежние.",
+                                "Own server “" + name + "”: Xray updated " + v[0] + " → " + v[1] + ". Keys and settings are the same.");
+                        say(Text.t("Xray обновлён: ", "Xray updated: ") + v[1], "ok");
+                    }
+                } else if (restart) {
+                    log("Свой сервер «" + name + "»: Xray перезапущен.", "Own server “" + name + "”: Xray restarted.");
+                    say(Text.t("Xray перезапущен.", "Xray restarted."), "ok");
+                } else {
+                    log("Свой сервер «" + name + "» перезагружается — через 1–2 минуты он снова заработает.",
+                            "Own server “" + name + "” is rebooting — it will work again in 1–2 minutes.");
+                    say(Text.t("Сервер перезагружается.", "The server is rebooting."), "ok");
+                }
+                saveSettings();
+            }
+        });
+    }
+
     /** Отдельный ключ для друга на своём сервере: его можно отозвать, не меняя свой. */
     public void vpsFriendAdd(final String id, final String password, final String friendName) throws Vps.VpsError {
         final Map<String, Object> h = vpsFind(id);

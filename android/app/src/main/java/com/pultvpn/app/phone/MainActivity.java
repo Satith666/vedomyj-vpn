@@ -867,6 +867,9 @@ public final class MainActivity extends Activity {
             case "vps_status":
                 e.vpsStatus(Json.str(a, "id"), Json.str(a, "password"));
                 return true;
+            case "vps_panel":
+                e.vpsPanel(Json.str(a, "id"), Json.str(a, "password"), Json.str(a, "action"));
+                return true;
             case "vps_friend_add":
                 e.vpsFriendAdd(Json.str(a, "id"), Json.str(a, "password"), Json.str(a, "name"));
                 return true;

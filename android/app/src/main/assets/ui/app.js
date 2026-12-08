@@ -841,8 +841,8 @@
   function vpsLines(st) {
     if (!st || !st.ts) return [t("vps_st_never"), ""];
     const up = st.uptime_s >= 86400 ? t("vps_up_d", { n: Math.floor(st.uptime_s / 86400) }) : t("vps_up_h", { n: Math.floor(st.uptime_s / 3600) });
-    const d = [t("vps_st_load", { v: (st.load || "").split(" ")[0] || "?" }), t("vps_st_mem", { v: st.mem_mb }), t("vps_st_disk", { v: st.disk }),
-      t("vps_st_traffic", { v: bytesText((st.rx || 0) + (st.tx || 0)) }), up].join(", ");
+    const d = [st.version ? `Xray ${st.version}` : "", t("vps_st_load", { v: (st.load || "").split(" ")[0] || "?" }), t("vps_st_mem", { v: st.mem_mb }), t("vps_st_disk", { v: st.disk }),
+      t("vps_st_traffic", { v: bytesText((st.rx || 0) + (st.tx || 0)) }), up].filter(Boolean).join(", ");
     return [`${st.xray === "active" ? t("vps_st_ok") : t("vps_st_down")}, ${t("vps_st_conns", { n: st.conns })} · ${ago(st.ts * 1000)}`,
       d.charAt(0).toUpperCase() + d.slice(1)];
   }
@@ -865,6 +865,9 @@
           <button class="icon-btn" data-act="vps-forget" data-id="${esc(h.id)}" aria-label="${esc(t("vps_forget"))}">${icon("trash")}</button></div>
         <div class="btns"><button class="btn" data-act="vps-check" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("refresh")}${esc(t("vps_check"))}</button>
           <button class="btn" data-act="vps-friend" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("plus")}${esc(t("vps_friend_add"))}</button></div>
+        <div class="btns"><button class="btn" data-act="vps-panel" data-a="update" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${esc(t("vps_update_s"))}</button>
+          <button class="btn" data-act="vps-panel" data-a="restart" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${esc(t("vps_restart_s"))}</button>
+          <button class="btn" data-act="vps-panel" data-a="reboot" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${esc(t("vps_reboot_s"))}</button></div>
         ${h.bridge_of ? `<p class="hint">${esc(t("vps_is_bridge"))}</p>` : `<button class="btn wide" data-act="vps-bridge" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("server")}${esc(t("vps_bridge_short"))}</button>`}
         ${h.awg ? `<button class="btn wide" data-act="vps-awgdev" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("plus")}${esc(t("vps_awg_dev_btn"))}</button>`
           : `<button class="btn wide" data-act="vps-awg" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("shield")}${esc(t("vps_awg_btn"))}</button>`}
@@ -1854,6 +1857,10 @@
     "vps-check"(el) {
       const id = el.dataset.id;
       vpsPassSheet(t("vps_check"), "", "", (pw) => act("vps_status", { id, password: pw }));
+    },
+    "vps-panel"(el) {
+      const id = el.dataset.id, a = el.dataset.a;
+      vpsPassSheet(t("vps_" + a), t("vps_" + a + "_text"), "", (pw) => act("vps_panel", { id, password: pw, action: a }));
     },
     "vps-friend"(el) {
       const id = el.dataset.id;

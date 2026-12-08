@@ -4773,27 +4773,17 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except vps.VpsError as exc:
             raise RuntimeError(str(exc)) from exc
         name = (name or "").strip()[:60] or i18n.tr("Свой VPS")
-        script_path = os.path.join(self.paths.data_dir, "vps_install.sh")
-        out_path = os.path.join(self.paths.data_dir, "vps_install.log")
-        self.progress("Открываю окно для входа на сервер — введи там пароль")
         self.log("Мастер своего сервера: подключаюсь к серверу.")
+        h = self._vps_known(host, port, user)
+        result = self._vps_run(h, body if body is not None else vps.script(), "Сервер не настроился", timeout=900)
         try:
-            hint = i18n.tr("Enigma: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
-                           "так и должно быть.")
-            proc = vps.start(host, port, user, script_path, out_path, hint, body)
-            result = vps.wait(proc, out_path, self.progress, self.stop_event.is_set)
             links = vps.make_links(host, result, name, sni)
         except vps.VpsError as exc:
-            if str(exc) == "остановлено":
-                raise Cancelled() from exc
             raise RuntimeError(f"Сервер не настроился: {exc}") from exc
-        finally:
-            for path in (script_path, out_path):  # в ответе сервера — ключ подключения, на диске его не оставляем
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-        self._vps_entry(host, port, user, name)
+        key = h.get("key", "")
+        entry = self._vps_entry(host, port, user, name)
+        entry["key"] = key
+        self.save()
         added = self.add_servers("\n".join(links))
         self.log(f"Мастер своего сервера: сервер настроен и добавлен ({added} подключения). Проверяю его.")
         mine = [s for s in self.servers if s.link in links]
@@ -4837,6 +4827,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Свои серверы для окна программы (без ключей друзей — их отдаёт только QR-код)."""
         return [{"id": h["id"], "name": h.get("name", ""), "host": h["host"], "port": h.get("port", 22),
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
+                 "key": bool(h.get("key")),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""),
                  "proto": int((h.get("proto") or {}).get("port") or 0),
                  "proto_ports": {k: int((h.get("proto") or {}).get(k) or 0) for k in ("http", "udp", "hop")},
@@ -4845,27 +4836,125 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                              for f in h.get("friends") or []]}
                 for h in self.settings.get("vps_hosts") or []]
 
+    # ---------- 1.35.1: вход на свой сервер без пароля (ключ ed25519) ----------
+    # Закрытый ключ — в data/vps/key.bin, зашифрован DPAPI (прочитать может только этот пользователь Windows);
+    # на диск в открытом виде попадает только на время входа (файл с доступом только для себя) и сразу удаляется.
+    # Открытая часть дописывается на сервер при ближайшем входе по паролю. Выключить — настройка vps_key_login.
+
+    def _vps_key_dir(self) -> str:
+        return os.path.join(self.paths.data_dir, "vps")
+
+    def _vps_pub(self, create: bool = True) -> str:
+        """Открытый ключ этого компьютера (одной строкой) или ''. create — создать, если ключа ещё нет."""
+        if not self.settings.get("vps_key_login", True):
+            return ""
+        d = self._vps_key_dir()
+        pub_path, key_path = os.path.join(d, "key.pub"), os.path.join(d, "key.bin")
+        try:
+            if os.path.isfile(pub_path) and os.path.isfile(key_path):
+                with open(pub_path, encoding="ascii", errors="replace") as f:
+                    return vps.check_pubkey(f.read())
+        except (OSError, vps.VpsError):
+            pass
+        if not create:
+            return ""
+        try:
+            priv, pub = vps.make_key(d)
+            data = secure.protect(priv) if secure.available() else priv
+            os.makedirs(d, exist_ok=True)
+            with open(key_path, "wb") as f:
+                f.write(data)
+            if not secure.IS_WINDOWS:
+                os.chmod(key_path, 0o600)
+            with open(pub_path, "w", encoding="ascii") as f:
+                f.write(pub + "\n")
+            self.log("Свой сервер: создан ключ для входа без пароля (закрытая часть остаётся на этом компьютере).")
+            return pub
+        except (OSError, vps.VpsError, secure.SecureError) as exc:
+            self.log(f"Свой сервер: ключ для входа без пароля не создан ({exc}) — вход по паролю, как раньше.")
+            return ""
+
+    @staticmethod
+    def _vps_key_id(pub: str) -> str:
+        import hashlib
+        return hashlib.sha256(pub.encode()).hexdigest()[:12] if pub else ""
+
+    def _vps_key_file(self) -> str:
+        """Закрытый ключ во временный файл (доступ — только этому пользователю). Удаляет вызывающий."""
+        with open(os.path.join(self._vps_key_dir(), "key.bin"), "rb") as f:
+            data = f.read()
+        priv = secure.unprotect(data) if secure.available() else data
+        path = os.path.join(self._vps_key_dir(), f"k-{secrets.token_hex(6)}")
+        vps.write_private_key(path, priv)
+        return path
+
     def _vps_run(self, h: dict, body: str, what: str, timeout: float = 300.0) -> str:
-        """Выполняет скрипт на своём сервере через окно ssh и возвращает строку PULT_RESULT."""
+        """Выполняет скрипт на своём сервере и возвращает строку PULT_RESULT. 1.35.1: сначала — по ключу, без окна;
+        ключа на сервере нет или он не принят — окно ssh для пароля, и заодно ключ дописывается на сервер."""
         script_path = os.path.join(self.paths.data_dir, "vps_task.sh")
         out_path = os.path.join(self.paths.data_dir, "vps_task.log")
-        self.progress("Открываю окно для входа на сервер — введи там пароль")
-        hint = i18n.tr("Enigma: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
-                       "так и должно быть.")
+        err_path = os.path.join(self.paths.data_dir, "vps_task.err")
+        host, port, user = h["host"], int(h.get("port", 22)), h.get("user", "root")
+        pub = "" if h.get("no_key") else self._vps_pub()
+        kid = self._vps_key_id(pub)
         try:
-            proc = vps.start(h["host"], int(h.get("port", 22)), h.get("user", "root"), script_path, out_path,
-                             hint, body=body)
-            return vps.wait(proc, out_path, self.progress, self.stop_event.is_set, timeout=timeout)
+            key_path = ""
+            if pub and h.get("key") == kid:
+                try:
+                    key_path = self._vps_key_file()
+                except (OSError, secure.SecureError, vps.VpsError) as exc:
+                    self.log(f"Свой сервер: ключ не прочитался ({exc}) — вход по паролю.")
+                    h["key"] = ""
+            if key_path:
+                try:
+                    self.progress("Вхожу на сервер по ключу")
+                    proc = vps.start_batch(host, port, user, key_path, script_path, out_path, err_path, body)
+                    try:
+                        return vps.wait(proc, out_path, self.progress, self.task_stop().is_set, timeout=timeout)
+                    except vps.VpsError as exc:
+                        step, error, result = vps.read_progress(out_path)
+                        if str(exc) == "остановлено" or step or error or result or proc.returncode != 255:
+                            raise
+                        why = vps.batch_failure(err_path)
+                        if why == "hostkey":
+                            raise vps.VpsError("ключ сервера изменился (сервер переустановили?) — удали сервер из "
+                                               "программы и добавь заново") from None
+                        if why == "net":
+                            raise vps.VpsError("сервер не отвечает — проверь, включён ли он") from None
+                        h["key"] = ""
+                        self.log("Свой сервер: вход по ключу не принят — открываю окно для пароля.")
+                finally:
+                    try:
+                        os.remove(key_path)
+                    except OSError:
+                        pass
+            full = vps.with_key(body, pub) if pub else body
+            self.progress("Открываю окно для входа на сервер — введи там пароль")
+            hint = i18n.tr("Enigma: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
+                           "так и должно быть.")
+            proc = vps.start(host, port, user, script_path, out_path, hint, body=full)
+            try:
+                return vps.wait(proc, out_path, self.progress, self.task_stop().is_set, timeout=timeout)
+            finally:
+                if pub and vps.key_installed(out_path):
+                    h["key"] = kid
         except vps.VpsError as exc:
             if str(exc) == "остановлено":
                 raise Cancelled() from exc
             raise RuntimeError(f"{what}: {exc}") from exc
         finally:
-            for path in (script_path, out_path):
+            for path in (script_path, out_path, err_path):
                 try:
                     os.remove(path)
                 except OSError:
                     pass
+
+    def _vps_known(self, host: str, port: int, user: str) -> dict:
+        """Уже сохранённый сервер с этим адресом (чтобы взять его ключ) или новая запись без сохранения."""
+        for h in self.settings.get("vps_hosts") or []:
+            if h.get("host") == host and int(h.get("port", 22)) == port and h.get("user") == user:
+                return h
+        return {"host": host, "port": port, "user": user}
 
     def vps_add(self, host: str, port, user: str, name: str = "") -> dict:
         """Запомнить уже настроенный сервер (например, настроенный раньше) и сразу проверить его состояние."""
@@ -4873,9 +4962,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             host, port, user = vps.check_input(host, port, user)
         except vps.VpsError as exc:
             raise RuntimeError(str(exc)) from exc
-        status = self._vps_status_of({"host": host, "port": port, "user": user})
+        tmp = dict(self._vps_known(host, port, user))
+        status = self._vps_status_of(tmp)
         h = self._vps_entry(host, port, user, (name or "").strip()[:40])
         h["status"] = status
+        h["key"] = tmp.get("key", "")
         self.save()
         self.notify("vps")
         return status
@@ -4901,6 +4992,55 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                      f"пользователей {status['clients']}.")
         self.notify("vps")
         return status
+
+    # ---------- 1.35.1: панель своего сервера ----------
+
+    def vps_update(self, vps_id: str) -> dict:
+        """Обновить Xray на сервере официальным установщиком. Ключи и настройки остаются — все устройства и друзья
+        подключаются как раньше. Новая версия не приняла настройки — сервер сам возвращает прежнюю."""
+        h = self._vps_find(vps_id)
+        result = self._vps_run(h, vps.panel_script("update"), "Xray на сервере не обновился", timeout=600)
+        try:
+            old, new = vps.parse_update(result)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Xray на сервере не обновился: {exc}") from exc
+        if old == new:
+            self.log(f"Свой сервер «{h['name']}»: Xray уже последней версии ({new}).")
+        else:
+            self.log(f"Свой сервер «{h['name']}»: Xray обновлён {old} → {new}. Ключи и настройки прежние.")
+        st = dict(h.get("status") or {})
+        if st:
+            st["version"] = new if new != "?" else st.get("version", "")
+            h["status"] = st
+        self.save()
+        self.notify("vps")
+        return {"old": old, "new": new}
+
+    def vps_restart(self, vps_id: str) -> None:
+        h = self._vps_find(vps_id)
+        self._vps_run(h, vps.panel_script("restart"), "Xray на сервере не перезапустился", timeout=120)
+        self.log(f"Свой сервер «{h['name']}»: Xray перезапущен.")
+        self.save()
+        self.notify("vps")
+
+    def vps_reboot(self, vps_id: str) -> None:
+        h = self._vps_find(vps_id)
+        self._vps_run(h, vps.panel_script("reboot"), "Сервер не перезагрузился", timeout=120)
+        self.log(f"Свой сервер «{h['name']}» перезагружается — через 1–2 минуты он снова заработает.")
+        self.save()
+        self.notify("vps")
+
+    def vps_key_forget(self, vps_id: str) -> None:
+        """Больше не входить на этот сервер ключом: ключ этого компьютера убирается с сервера."""
+        h = self._vps_find(vps_id)
+        pub = self._vps_pub(create=False)
+        if pub and h.get("key"):
+            self._vps_run(h, vps.key_remove_script(pub), "Ключ с сервера не убран", timeout=120)
+        h["key"] = ""
+        h["no_key"] = True  # 1.35.1: этот сервер — только по паролю (ключ не дописывается снова)
+        self.save()
+        self.log(f"Свой сервер «{h['name']}»: вход без пароля выключен, ключ этого компьютера с сервера убран.")
+        self.notify("vps")
 
     def vps_friend_add(self, vps_id: str, name: str) -> dict:
         """Отдельный ключ для друга на своём сервере: его можно отозвать, не меняя свой."""
@@ -5057,8 +5197,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.notify("vps")
 
     def vps_forget(self, vps_id: str) -> None:
-        """Убрать сервер из списка программы (на самом сервере ничего не меняется)."""
-        self._vps_find(vps_id)
+        """Убрать сервер из списка программы (на самом сервере ничего не меняется). 1.35.1: забывается и его отпечаток
+        в known_hosts — сервер переустановили, его добавляют заново, и ssh не отказывает «ключ сервера изменился»."""
+        h = self._vps_find(vps_id)
+        if not any(x.get("host") == h["host"] for x in self.settings["vps_hosts"] if x.get("id") != vps_id):
+            vps.forget_hostkey(h["host"], int(h.get("port", 22)))
         self.settings["vps_hosts"] = [h for h in self.settings["vps_hosts"] if h.get("id") != vps_id]
         self.save()
         self.notify("vps")
@@ -6363,7 +6506,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         t = t or ""
         for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
                            ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
-                           ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"),
+                           ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"), ("Вхожу на сервер по ключу", "vps"), ("Свой сервер", "vps"), ("Скачиваю новую версию Xray", "vps"), ("Проверяю настройки сервера", "vps"), ("Перезапускаю Xray", "vps"),
                            ("Ставлю списки сайтов", "geo_file"), ("Ставлю обновление", "app_update"), ("Ставлю", "vps"), ("Создаю ключи", "vps"), ("Записываю настройки сервера", "vps"),
                            ("Включаю ускорение", "vps"), ("Запускаю Xray на сервере", "vps"),
                            ("Выключаю раздачу", "hotspot"),

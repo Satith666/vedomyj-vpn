@@ -312,6 +312,15 @@ public class Dump {
             out.print(Vps.friendScript("remove", "11111111-2222-3333-4444-555555555555"));
             out.println(Json.canonical(Vps.parseStatus("90061|0.15 0.10 0.05|310/1987|3.1G/25G|123456|654321|active|4|1")));
             out.println(Json.canonical(Vps.parseStatus("x|<b>|9999999999999999999|a;b|-1|2|act$ive|٣|0")));
+            out.println(Json.canonical(Vps.parseStatus("90061|0.15 0.10 0.05|310/1987|3.1G/25G|123456|654321|active|4|1|26.11.9")));
+            out.println(Json.canonical(Vps.parseStatus("1|2|3|4|5|6|active|7|8|v1.2;rm")));
+        }
+        if (mode.equals("vpspanel")) {
+            for (String act : new String[]{"update", "restart", "reboot"}) {
+                out.print(Vps.panelScript(act));
+            }
+            String[] u = Vps.parseUpdate("26.11.9|26.12.1");
+            out.println(Json.canonical(Json.arr(u[0], u[1])));
         }
         if (mode.equals("services")) {
             List<Object> l = new ArrayList<Object>();

@@ -30,6 +30,8 @@ STEPS = {
     "config": "Записываю настройки сервера",
     "tune": "Включаю ускорение BBR и открываю порты",
     "start": "Запускаю Xray на сервере",
+    "update": "Скачиваю новую версию Xray",
+    "check": "Проверяю настройки сервера с новой версией",
 }
 ERRORS = {
     "root": "нужен вход под пользователем root (в панели хостинга он обычно и выдаётся)",
@@ -41,6 +43,8 @@ ERRORS = {
     "service": "Xray на сервере не запустился",
     "noxray": "на сервере нет Xray, установленного программой — сначала настрой сервер мастером",
     "python": "на сервере нет python3, и его не удалось установить",
+    "newconfig": "новая версия Xray не приняла настройки сервера — вернул прежнюю, всё работает как раньше",
+    "key": "не удалось убрать ключ входа с сервера",
 }
 
 SCRIPT = r"""#!/bin/bash
@@ -138,7 +142,8 @@ fi
 xr=$(systemctl is-active xray 2>/dev/null)
 conns=$(ss -tn state established 2>/dev/null | grep -cE ':(__PORT_TCP__|__PORT_XHTTP__)\b')
 clients=$(grep -o '"id": *"[0-9a-fA-F-]\{36\}"' /usr/local/etc/xray/config.json 2>/dev/null | sort -u | wc -l)
-echo "PULT_RESULT:${up:-0}|${load:-?}|${mem:-?}|${disk:-?}|${rx:-0}|${tx:-0}|${xr:-unknown}|${conns:-0}|${clients:-0}"
+xv=$(/usr/local/bin/xray version 2>/dev/null | head -n1 | awk '{print $2}')
+echo "PULT_RESULT:${up:-0}|${load:-?}|${mem:-?}|${disk:-?}|${rx:-0}|${tx:-0}|${xr:-unknown}|${conns:-0}|${clients:-0}|${xv:-?}"
 """
 
 # доступ для друга: отдельный пользователь (свой ключ UUID) в обоих входах; убрать — по UUID
@@ -198,13 +203,277 @@ def friend_script(action: str, uuid: str = "") -> str:
 def parse_status(result: str) -> dict:
     """Строка состояния сервера → понятные поля (все значения проверяются)."""
     parts = result.split("|")
-    if len(parts) != 9:
+    if len(parts) not in (9, 10):  # 10-е поле (версия Xray) — с 1.35; старый ответ тоже понятен
         raise VpsError("сервер прислал непонятный ответ")
     num = lambda v: int(v) if re.fullmatch(r"[0-9]{1,18}", v) else 0  # noqa: E731
     clean = lambda v: re.sub(r"[^0-9A-Za-z./ ,:-]", "", v)[:40]  # noqa: E731
+    ver = parts[9] if len(parts) == 10 else ""
     return {"uptime_s": num(parts[0]), "load": clean(parts[1]), "mem_mb": clean(parts[2]), "disk": clean(parts[3]),
             "rx": num(parts[4]), "tx": num(parts[5]), "xray": clean(parts[6]), "conns": num(parts[7]),
-            "clients": num(parts[8])}
+            "clients": num(parts[8]), "version": ver if re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}", ver) else ""}
+
+
+# ---------- панель своего сервера (1.35): обновить Xray, перезапустить, перезагрузить ----------
+# Обновление — официальным установщиком: он заменяет только программу Xray, настройки и ключи не трогает
+# (config.json пишется им, только если папки настроек ещё нет). Новая версия проверяет все настройки сервера
+# (основные, DNS-туннель, новые протоколы); не приняла — возвращается старая.
+
+UPDATE_SCRIPT = r"""#!/bin/bash
+# Enigma: updates Xray with the official XTLS installer. Keys and settings stay as they are.
+say()  { echo "PULT_STEP:$1"; }
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+X=/usr/local/bin/xray
+[ -x "$X" ] || fail noxray
+command -v curl >/dev/null 2>&1 || fail install
+ver() { "$X" version 2>/dev/null | head -n1 | awk '{print $2}'; }
+restart_all() {
+  systemctl restart xray >/dev/null 2>&1
+  for s in vedomyj-xdns vedomyj-proto; do
+    systemctl is-enabled --quiet "$s" 2>/dev/null && systemctl restart "$s" >/dev/null 2>&1
+  done
+}
+OLD=$(ver)
+say update
+cp -f "$X" /usr/local/bin/xray.enigma-old || fail install
+XI=https://github.com/XTLS/Xray-install/raw/main/install-release.sh
+ok=0
+for a in 1 2 3; do
+  bash -c "$(curl -fsSL --retry 3 $XI)" @ install >/tmp/enigma-xray-update.log 2>&1 && { ok=1; break; }
+  sleep 5
+done
+if [ "$ok" != 1 ] || [ ! -x "$X" ]; then
+  tail -n 15 /tmp/enigma-xray-update.log 2>/dev/null | sed 's/^/PULT_LOG:/'
+  [ -x "$X" ] || cp -f /usr/local/bin/xray.enigma-old "$X"
+  rm -f /usr/local/bin/xray.enigma-old; restart_all; fail install
+fi
+say check
+bad=0
+for c in /usr/local/etc/xray/config.json /usr/local/etc/xray-xdns/config.json /usr/local/etc/xray-proto/config.json; do
+  [ -f "$c" ] || continue
+  XRAY_LOCATION_ASSET=/usr/local/share/xray "$X" run -test -c "$c" >/dev/null 2>&1 || bad=1
+done
+if [ "$bad" = 1 ]; then
+  cp -f /usr/local/bin/xray.enigma-old "$X"; rm -f /usr/local/bin/xray.enigma-old; restart_all; fail newconfig
+fi
+rm -f /usr/local/bin/xray.enigma-old
+say start
+restart_all
+sleep 2
+systemctl is-active --quiet xray || fail service
+echo "PULT_RESULT:${OLD:-?}|$(ver)"
+"""
+
+RESTART_SCRIPT = r"""#!/bin/bash
+# Enigma: restarts Xray (and the extra Enigma services, if they are on).
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+[ -x /usr/local/bin/xray ] || fail noxray
+systemctl restart xray >/dev/null 2>&1
+for s in vedomyj-xdns vedomyj-proto; do
+  systemctl is-enabled --quiet "$s" 2>/dev/null && systemctl restart "$s" >/dev/null 2>&1
+done
+sleep 2
+systemctl is-active --quiet xray || fail service
+echo "PULT_RESULT:ok"
+"""
+
+# перезагрузка в фоне через 3 секунды — чтобы ssh успел получить ответ и закрыться
+REBOOT_SCRIPT = r"""#!/bin/bash
+# Enigma: reboots the server.
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+echo "PULT_RESULT:ok"
+nohup setsid sh -c 'sleep 3; systemctl reboot || reboot' >/dev/null 2>&1 </dev/null &
+exit 0
+"""
+
+
+
+def panel_script(action: str) -> str:
+    """Скрипт для кнопки панели сервера: update | restart | reboot."""
+    scripts = {"update": UPDATE_SCRIPT, "restart": RESTART_SCRIPT, "reboot": REBOOT_SCRIPT}
+    if action not in scripts:
+        raise VpsError("неизвестное действие")
+    return scripts[action]
+
+
+def parse_update(result: str) -> tuple[str, str]:
+    """«старая|новая» версия Xray после обновления."""
+    parts = result.split("|")
+    rx = r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}"
+    if len(parts) != 2 or not all(re.fullmatch(rx, p) or p == "?" for p in parts):
+        raise VpsError("сервер прислал непонятный ответ")
+    return parts[0], parts[1]
+
+
+# ---------- вход без пароля (1.35) ----------
+# Программа один раз создаёт пару ключей ed25519. Закрытый ключ остаётся на компьютере (в Windows зашифрован
+# так, что прочитать его может только этот пользователь), на диск в открытом виде попадает лишь на время входа.
+# Открытая часть дописывается на сервер при ближайшем входе по паролю. Не сработал ключ — снова окно пароля.
+
+KEY_COMMENT = "enigma"
+_RX_PUBKEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{60,80}={0,2} " + KEY_COMMENT)
+
+KEY_SNIPPET = r"""
+# Enigma: passwordless login from this computer (only the public key is added here)
+if [ -n "$HOME" ] && mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh" && touch "$HOME/.ssh/authorized_keys" \
+   && chmod 600 "$HOME/.ssh/authorized_keys"; then
+  grep -qxF '__KEY__' "$HOME/.ssh/authorized_keys" || echo '__KEY__' >> "$HOME/.ssh/authorized_keys"
+  command -v restorecon >/dev/null 2>&1 && restorecon -R "$HOME/.ssh" >/dev/null 2>&1
+  grep -qxF '__KEY__' "$HOME/.ssh/authorized_keys" && echo "PULT_KEY:ok"
+fi
+"""
+
+KEY_REMOVE_SCRIPT = r"""#!/bin/bash
+# Enigma: removes this computer's key (passwordless login) from the server.
+A="$HOME/.ssh/authorized_keys"
+if [ -f "$A" ]; then
+  grep -vxF '__KEY__' "$A" > "$A.enigma-tmp"
+  cat "$A.enigma-tmp" > "$A"; rm -f "$A.enigma-tmp"
+fi
+grep -qxF '__KEY__' "$A" 2>/dev/null && { echo "PULT_ERROR:key"; exit 1; }
+echo "PULT_RESULT:ok"
+"""
+
+
+def check_pubkey(pub: str) -> str:
+    pub = (pub or "").strip()
+    if not _RX_PUBKEY.fullmatch(pub):
+        raise VpsError("неверный ключ для входа")
+    return pub
+
+
+def with_key(body: str, pub: str) -> str:
+    """Скрипт + в начале — добавить открытый ключ на сервер (после строки #!, до любой проверки с exit)."""
+    snippet = KEY_SNIPPET.replace("__KEY__", check_pubkey(pub))
+    if body.startswith("#!"):
+        first, _, rest = body.partition("\n")
+        return f"{first}\n{snippet.lstrip(chr(10))}{rest}"
+    return snippet.lstrip("\n") + body
+
+
+def key_remove_script(pub: str) -> str:
+    return KEY_REMOVE_SCRIPT.replace("__KEY__", check_pubkey(pub))
+
+
+def key_installed(out_path: str) -> bool:
+    try:
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            return any(line.strip() == "PULT_KEY:ok" for line in f)
+    except OSError:
+        return False
+
+
+def keygen_path() -> str:
+    found = shutil.which("ssh-keygen")
+    if found:
+        return found
+    win = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh-keygen.exe")
+    return win if os.path.isfile(win) else ""
+
+
+def make_key(tmp_dir: str) -> tuple[bytes, str]:
+    """Новая пара ключей ed25519 → (закрытый ключ, открытый ключ одной строкой). Файлы сразу удаляются."""
+    kg = keygen_path()
+    if not kg:
+        raise VpsError("нет ssh-keygen")
+    os.makedirs(tmp_dir, exist_ok=True)
+    path = os.path.join(tmp_dir, "enigma-new-key")
+    for p in (path, path + ".pub"):
+        if os.path.exists(p):
+            os.remove(p)
+    flags = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
+    try:
+        r = subprocess.run([kg, "-q", "-t", "ed25519", "-N", "", "-C", KEY_COMMENT, "-f", path],
+                           capture_output=True, timeout=30, creationflags=flags)
+        if r.returncode != 0 or not os.path.isfile(path):
+            raise VpsError("ssh-keygen не создал ключ")
+        with open(path, "rb") as f:
+            priv = f.read()
+        with open(path + ".pub", encoding="ascii", errors="replace") as f:
+            pub = check_pubkey(f.read())
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise VpsError(f"ssh-keygen: {exc}") from None
+    finally:
+        for p in (path, path + ".pub"):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    if b"PRIVATE KEY" not in priv:
+        raise VpsError("ssh-keygen не создал ключ")
+    return priv, pub
+
+
+def write_private_key(path: str, priv: bytes) -> None:
+    """Закрытый ключ на время входа. ssh не возьмёт ключ, который могут читать другие, поэтому права
+    ставятся до записи: в Windows — только текущий пользователь, иначе — 600."""
+    if os.path.exists(path):
+        os.remove(path)
+    if IS_WINDOWS:
+        open(path, "wb").close()
+        user = os.environ.get("USERNAME", "")
+        dom = os.environ.get("USERDOMAIN", "")
+        who = f"{dom}\\{user}" if dom and user else user
+        r = subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", f"{who}:F"], capture_output=True,
+                           timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+        if r.returncode != 0:
+            os.remove(path)
+            raise VpsError("не удалось закрыть доступ к ключу")
+        with open(path, "r+b") as f:
+            f.write(priv)
+    else:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(priv)
+
+
+def start_batch(host: str, port: int, user: str, key_path: str, script_path: str, out_path: str, err_path: str,
+                body: str) -> subprocess.Popen:
+    """Вход по ключу без окна: BatchMode — ssh ничего не спрашивает; ключ не подошёл — сразу выходит (код 255)."""
+    ssh = ssh_path()
+    if not ssh:
+        raise VpsError("В Windows не включён клиент OpenSSH")
+    with open(script_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(body)
+    args = [ssh, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PasswordAuthentication=no",
+            "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=15",
+            "-i", key_path, "-p", str(port), f"{user}@{host}", "bash -s"]
+    flags = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
+    with open(script_path, "rb") as fin, open(out_path, "wb") as fout, open(err_path, "wb") as ferr:
+        return subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr, creationflags=flags)
+
+
+def forget_hostkey(host: str, port: int = 22) -> None:
+    """Убрать отпечаток сервера из known_hosts этого пользователя (ssh-keygen -R). Ошибки — молча."""
+    kg = keygen_path()
+    if not kg or not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}|[0-9A-Fa-f:]{2,39}", host or ""):
+        return
+    name = host if int(port) == 22 else f"[{host}]:{int(port)}"
+    try:
+        subprocess.run([kg, "-R", name], capture_output=True, timeout=20,
+                       creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+
+def batch_failure(err_path: str) -> str:
+    """Почему не вошли по ключу: "key" — ключ не принят (тогда окно пароля), "hostkey" — сменился ключ сервера,
+    "net" — сервер не отвечает, "" — непонятно."""
+    try:
+        with open(err_path, encoding="utf-8", errors="replace") as f:
+            err = f.read(20000).lower()
+    except OSError:
+        return ""
+    if "identification has changed" in err or "host key verification failed" in err:
+        return "hostkey"
+    if "permission denied" in err or "no more authentication methods" in err or "too many authentication" in err:
+        return "key"
+    if any(x in err for x in ("timed out", "connection refused", "no route", "could not resolve", "network is unreachable",
+                              "connection reset", "connection closed")):
+        return "net"
+    return ""
 
 
 class VpsError(RuntimeError):
