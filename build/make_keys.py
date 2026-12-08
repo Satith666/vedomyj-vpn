@@ -172,6 +172,11 @@ def make(folder: str, release_bits: int = 3072, android_bits: int = 3072) -> dic
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):  # консоль Windows бывает не в UTF-8 — русский текст не должен ронять
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     folder = sys.argv[1] if len(sys.argv) > 1 else default_folder()
     print("VEDOMYJ VPN — создаю ключи подписи (это займёт до минуты)…", flush=True)
     try:

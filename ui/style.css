@@ -1362,3 +1362,98 @@ html[data-theme="light"] { --ctl: #F4F6FB; --ctl-hover: #E9EDF6; --ctl-line: #C3
 .upd-app .upd-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; flex: none; max-width: 50%; }
 .upd-notes { display: block; margin-top: 6px; white-space: pre-line; max-height: 9.5em; overflow: auto; }
 @media (max-width: 640px) { .upd-app { flex-wrap: wrap; } .upd-app .upd-btns { max-width: none; width: 100%; justify-content: flex-start; } }
+
+/* ======================================================================================================
+   1.34 «Пульт»: кнопки — клавиши пульта (плоский верх, светлая кромка, тёмный «подол» снизу, при нажатии
+   клавиша опускается на 1 px); поля и списки — утопленные окошки; переключатели — ползунки в пазу;
+   метки — штампы с маленьким скруглением, а не «таблетки». Цвета прежние: тёмно-синий и янтарь.
+   ====================================================================================================== */
+:root, html[data-theme="dark"] {
+  --key-top: #202C4A; --key-bot: #18223A; --key-line: #33446B; --key-edge: #060A13; --key-hl: rgba(255, 255, 255, .07);
+  --well: #0D1426; --well-line: #2A3858; --well-shade: rgba(0, 0, 0, .38);
+  --amber-top: #F7BB5C; --amber-bot: #ED9E2D; --amber-line: #C98420; --amber-edge: #6E420A;
+  --thumb-top: #3B4B72; --thumb-bot: #2B3958;
+}
+html[data-theme="light"] {
+  --key-top: #FFFFFF; --key-bot: #EEF2F8; --key-line: #C3CCDF; --key-edge: #A9B4CB; --key-hl: rgba(255, 255, 255, .95);
+  --well: #E8ECF4; --well-line: #C6CFE0; --well-shade: rgba(20, 30, 60, .12);
+  --amber-top: #DE9024; --amber-bot: #C47713; --amber-line: #A9660E; --amber-edge: #6F4107;
+  --thumb-top: #FFFFFF; --thumb-bot: #E3E8F1;
+}
+
+/* клавиши */
+:is(.btn, .con-main .btn, .icon-btn:not(.plain)) {
+  background: linear-gradient(180deg, var(--key-top), var(--key-bot));
+  border: 1px solid var(--key-line);
+  box-shadow: inset 0 1px 0 var(--key-hl), 0 1px 0 var(--key-edge);
+  transition: transform .06s ease-out, box-shadow .06s ease-out, border-color .12s, filter .12s;
+}
+:is(.btn, .con-main .btn, .icon-btn:not(.plain)):hover:not(:disabled) { border-color: var(--ctl-line-hover); filter: brightness(1.06); }
+:is(.btn, .con-main .btn, .icon-btn:not(.plain)):active:not(:disabled) {
+  transform: translateY(1px); box-shadow: inset 0 1px 2px var(--well-shade); filter: none; }
+:is(.btn, .icon-btn):disabled { box-shadow: none; filter: saturate(.6); }
+
+/* главная клавиша — янтарная */
+:is(.btn, .con-main .btn).btn-primary, .icon-btn.accent {
+  background: linear-gradient(180deg, var(--amber-top), var(--amber-bot)); border-color: var(--amber-line); color: var(--accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 1px 0 var(--amber-edge); text-shadow: 0 1px 0 rgba(255, 255, 255, .18); }
+:is(.btn, .con-main .btn).btn-primary:hover:not(:disabled), .icon-btn.accent:hover:not(:disabled) { border-color: var(--amber-edge); }
+:is(.btn, .con-main .btn).btn-stop, .icon-btn.stop {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bad) 22%, var(--key-top)), color-mix(in srgb, var(--bad) 14%, var(--key-bot)));
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--key-line)); color: var(--bad); }
+:is(.btn, .con-main .btn).btn-ghost { background: transparent; box-shadow: none; border-color: var(--key-line); }
+
+/* поля и выпадающие списки — утопленные окошки */
+:is(.dd-btn, .con-main .dd-btn, .search, .input) {
+  background: var(--well); border: 1px solid var(--well-line); box-shadow: inset 0 1px 2px var(--well-shade); }
+:is(.dd-btn, .con-main .dd-btn):hover { border-color: var(--ctl-line-hover); background: var(--well); }
+:is(.dd-btn, .con-main .dd-btn)[aria-expanded="true"], .search:focus-within, .input:focus {
+  border-color: var(--accent-line); box-shadow: inset 0 1px 2px var(--well-shade), 0 0 0 3px var(--accent-soft); }
+.dd-btn .i { color: var(--soft); }
+
+/* переключатель — ползунок в пазу; включён — паз подсвечен янтарём, ползунок с огоньком */
+.switch-ctl { background: var(--well); border: 1px solid var(--well-line); box-shadow: inset 0 1px 2px var(--well-shade);
+  width: 44px; height: 24px; }
+.switch-ctl::after { top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 5px;
+  background: linear-gradient(180deg, var(--thumb-top), var(--thumb-bot)); box-shadow: 0 1px 0 var(--key-edge), inset 0 1px 0 var(--key-hl); }
+.switch-ctl[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 24%, var(--well)); border-color: var(--amber-line); }
+.switch-ctl[aria-checked="true"]::after { left: 23px; background: linear-gradient(180deg, var(--amber-top), var(--amber-bot));
+  box-shadow: 0 1px 0 var(--amber-edge), inset 0 1px 0 rgba(255, 255, 255, .4); }
+.switch-ctl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* вкладки и группы кнопок — направляющая с выдвинутой клавишей */
+.seg, .chips { border-radius: 10px; padding: 3px; gap: 3px; background: var(--well); border: 1px solid var(--well-line);
+  box-shadow: inset 0 1px 2px var(--well-shade); }
+.seg button, .chips button { border-radius: 7px; border: 1px solid transparent; }
+.seg button:hover, .chips button:hover { color: var(--text); }
+.seg button:is([aria-checked="true"], [aria-pressed="true"]), .chips button[aria-pressed="true"] {
+  background: linear-gradient(180deg, var(--key-top), var(--key-bot)); border-color: var(--key-line); color: var(--text);
+  box-shadow: inset 0 1px 0 var(--key-hl), 0 1px 0 var(--key-edge); }
+
+/* метки — штампы */
+.tag { border-radius: 4px; padding: 1px 6px; letter-spacing: .01em; }
+.tag.cur { box-shadow: 0 1px 0 var(--amber-edge); }
+.ping { border-radius: 6px; }
+.cc { border-radius: 4px; box-shadow: inset 0 0 0 1px var(--key-line); }
+.upd-chip, .problems-btn { border-radius: 7px; }
+
+/* кнопка подключения — большая круглая клавиша; кольцо — индикатор, без расплывчатого свечения */
+.power, .con-main .power { background: linear-gradient(180deg, var(--key-top), var(--key-bot));
+  box-shadow: inset 0 1px 0 var(--key-hl), 0 2px 0 var(--key-edge), 0 0 0 1px var(--key-line); }
+.power:hover { background: linear-gradient(180deg, var(--key-top), var(--key-top)); }
+.power:active { transform: translateY(1px); box-shadow: inset 0 1px 3px var(--well-shade), 0 0 0 1px var(--key-line); }
+.power.is-on, .con-main .power.is-on { box-shadow: inset 0 1px 0 var(--key-hl), 0 2px 0 var(--key-edge),
+  0 0 0 1px color-mix(in srgb, var(--good) 55%, var(--key-line)), 0 0 18px color-mix(in srgb, var(--good) 22%, transparent); }
+.power.is-weak, .con-main .power.is-weak { box-shadow: inset 0 1px 0 var(--key-hl), 0 2px 0 var(--key-edge),
+  0 0 0 1px color-mix(in srgb, var(--warn) 55%, var(--key-line)); }
+.power .ring-bg { stroke: var(--well); }
+.power:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn, .icon-btn, .power):active { transform: none; }
+}
+
+/* 1.34: в широком окне внутренние страницы занимают место рядом с панелью разделов, а не узкую колонку
+   по центру (было 820 px и пустые поля по бокам). Главная — своя сетка (серверы + панель подключения). */
+@media (min-width: 1000px) {
+  .page:not(:has(> .console)) { max-width: 1160px; padding-left: 28px; padding-right: 28px; }
+}

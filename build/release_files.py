@@ -94,6 +94,11 @@ def post_text(version: str, android: str = "") -> str:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):  # консоль Windows бывает не в UTF-8 — русский текст не должен ронять
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     if len(sys.argv) < 3:
         print(__doc__)
         return 2

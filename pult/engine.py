@@ -5424,7 +5424,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.update_file = found
         if changed:
             self.notify("settings")
-        if found and self._update_file_told != found["version"]:
+        if found and self._update_file_told != found["version"] and self.settings.get("app_update", True):
             self._update_file_told = found["version"]
             self.tell(f"Найдено обновление {found['version']} в «Загрузках» — открой программу, чтобы установить.")
         return found
