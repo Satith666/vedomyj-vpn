@@ -204,7 +204,9 @@ def _test_group(paths: Paths, exe: str, candidates: list[Server], ping_host: str
             on_result(srv)
         cancelled = False
         try:
-            pool = ThreadPoolExecutor(max_workers=12)
+            # 1.35.1: все серверы порции — сразу (раньше по 12): неработающий сервер ждёт ответа до 16 с, и при
+            # 200+ серверах проверка шла минутами. Замеры — короткие запросы через одно ядро, нагрузка небольшая.
+            pool = ThreadPoolExecutor(max_workers=max(1, len(chunk)))
             futures = {pool.submit(_ping_with_retry, ping_host, ping_path, port, stop_event): srv
                        for srv, port in zip(chunk, ports)}
             pending = set(futures)
