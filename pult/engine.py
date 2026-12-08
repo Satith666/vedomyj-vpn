@@ -138,7 +138,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.admin = elevated.AdminHelper(app_dir, self.paths.data_dir, {
             "winws": self.dpi_paths.winws1, "winws2": self.dpi_paths.winws2, "singbox": self.tun_paths.singbox, "tun2proxy": self.tun_paths.tun2proxy,
             "xray": self.paths.xray, "xray_legacy": self.paths.legacy_xray})
-        self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin, iface=tun.physical_ifindex)
+        self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin, iface=tun.physical_ifindex,
+                                        tun_on=lambda: bool(self.tun_active))
         self.byedpi = dpi.ByeDpiRunner(self.dpi_paths)
         self.dpi_mode = ""  # кто сейчас ведёт YouTube и Discord: "zapret", "byedpi", "warp" или "" (как всё остальное)
         self.dpi_errors: dict[str, str] = {}
@@ -1613,6 +1614,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.tun_active = engine or ""
         if self.tun_active != was:
             self._rebind_byedpi()
+            if self.tun_active and self.dpi_mode == "zapret":
+                threading.Thread(target=self._zapret_iface_check, daemon=True).start()
             if self.hotspot.get("on"):  # раздача должна идти с того адаптера, через который сейчас интернет
                 threading.Thread(target=self._hotspot_restart, daemon=True).start()
 
@@ -3754,14 +3757,23 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self.log(f"Zapret: {exc}")
 
     def _zapret_iface_check(self) -> None:
-        """Сменилась сеть (Wi-Fi ↔ кабель): zapret привязан к номеру адаптера — перезапустить на новом."""
+        """Сменилась сеть (Wi-Fi ↔ кабель) или включился TUN: zapret привязан к номеру адаптера — перезапустить на
+        нужном. 1.34: zapret работал без привязки (адаптер не нашёлся), а теперь включён TUN — тоже перезапуск; если
+        адаптер так и не нашёлся — zapret выключается: на адаптере VPN он ломает сайты (Google)."""
+        if self.dpi_mode != "zapret" or not self.zapret.running_name:
+            return
         idx = tun.physical_ifindex()
-        if idx and self.dpi_mode == "zapret" and self.zapret.running_iface and idx != self.zapret.running_iface:
-            try:
-                self._start_zapret(self.settings.get("zapret_strategy", ""))
-                self.log("Zapret: сеть сменилась — перезапущен на новом адаптере.")
-            except (dpi.DpiError, RuntimeError, OSError) as exc:
-                self.log(f"Zapret: {exc}")
+        if idx and idx == self.zapret.running_iface:
+            return
+        if not idx and (self.zapret.running_iface or not self.tun_active):
+            return
+        try:
+            self._start_zapret(self.settings.get("zapret_strategy", ""))
+            self.log("Zapret: сеть сменилась — перезапущен на новом адаптере.")
+        except (dpi.DpiError, RuntimeError, OSError) as exc:
+            self.zapret.stop()
+            self.dpi_errors["zapret"] = str(exc)
+            self.log(f"Zapret: {exc}")
 
     def _start_byedpi(self, args: str) -> bool:
         if not args:
@@ -5598,7 +5610,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self._net_cache = None  # другая сеть — у неё может быть другой провайдер
             self._way_saved = ""
             net_moved = True
-            if self.dpi_mode == "zapret" and self.zapret.running_iface:
+            if self.dpi_mode == "zapret" and self.zapret.running_name:
                 threading.Thread(target=self._zapret_iface_check, daemon=True).start()
         else:
             net_moved = False

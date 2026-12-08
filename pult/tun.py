@@ -34,6 +34,8 @@ XRAY_TUN_MIN = (26, 3, 27)  # с этой версии в Xray есть авто
 ENGINES = ("xray", "singbox", "tun2proxy")
 ENGINE_NAMES = {"xray": "Xray TUN", "singbox": "Sing-box", "tun2proxy": "tun2proxy"}
 ADAPTER = "VedomyjVPN"
+# адаптеры туннелей (свой TUN, WireGuard/AmneziaWG, OpenVPN, другие VPN) — не «настоящая» сеть для zapret
+TUNNEL_RX = "Wintun|WireGuard|AmneziaWG|TAP-Windows|OpenVPN|sing-box|Tunnel"
 V4_ADDR = "172.19.0.1/30"
 V6_ADDR = "fdfe:dcba:9876::1/126"
 DNS_REMOTE = ["1.1.1.1", "1.0.0.1"]
@@ -245,11 +247,17 @@ def physical_ifindex() -> int:
     протокол»). 0 — не удалось узнать."""
     if not IS_WINDOWS:
         return 0
+    # 1.34: сначала настоящий адаптер (Ethernet, Wi-Fi); нет такого с маршрутом в интернет (PPPoE у провайдера,
+    # внешний коммутатор Hyper-V, модем) — лучший маршрут в интернет не через туннели (свой TUN, WireGuard, TAP…)
     cmd = ("$p = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | "
            "ForEach-Object { $_.ifIndex }); "
+           "$t = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { "
+           f"$_.Name -eq '{ADAPTER}' -or $_.InterfaceDescription -match '{TUNNEL_RX}' }} | ForEach-Object {{ $_.ifIndex }}); "
            "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | "
-           f"Where-Object {{ $_.InterfaceAlias -ne '{ADAPTER}' }} | Sort-Object {{ $_.RouteMetric + $_.InterfaceMetric }}; "
+           f"Where-Object {{ $_.InterfaceAlias -ne '{ADAPTER}' -and $_.InterfaceAlias -notmatch 'Loopback' -and "
+           "$t -notcontains $_.InterfaceIndex } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric }; "
            "$best = $r | Where-Object { $p -contains $_.InterfaceIndex } | Select-Object -First 1; "
+           "if (-not $best) { $best = $r | Select-Object -First 1 }; "
            "if ($best) { $best.InterfaceIndex } else { 0 }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,

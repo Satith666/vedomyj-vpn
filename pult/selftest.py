@@ -2861,6 +2861,30 @@ def t_zapret_iface():
     z = engmod.dpi.ZapretRunner(P(), h, iface=broken)
     z.start({"name": "general", "args": ["--wf-tcp=443"]})
     check(h.calls[-1] == ["--wf-tcp=443"] and z.running_iface == 0, "номер не узнать — zapret всё равно запускается")
+    # 1.34: номер не узнать, а TUN включён — не запускаем (иначе zapret ломает сайты внутри туннеля)
+    n = len(h.calls)
+    z = engmod.dpi.ZapretRunner(P(), h, iface=lambda: 0, tun_on=lambda: True)
+    try:
+        z.start({"name": "general", "args": ["--wf-tcp=443"]})
+        check(False, "без адаптера и с TUN zapret не должен запускаться")
+    except engmod.dpi.DpiError as exc:
+        check(len(h.calls) == n and not z.running_name, "без адаптера и с TUN — не запущен")
+        prev = i18n.lang()
+        i18n.set_lang("en")
+        try:
+            en = i18n.tr(str(exc))
+        finally:
+            i18n.set_lang(prev)
+        check(en != str(exc) and "Ports only" in en, f"причина переводится: {en}")
+    z = engmod.dpi.ZapretRunner(P(), h, iface=lambda: 12, tun_on=lambda: True)
+    z.start({"name": "general", "args": ["--wf-tcp=443"]})
+    check(h.calls[-1][0] == "--wf-iface=12", "с TUN и найденным адаптером — запуск на нём")
+    # в поиске адаптера туннели (свой TUN, WireGuard, TAP…) исключены, есть запасной путь без «-Physical» (PPPoE)
+    import re as _re
+    check(all(x in engmod.tun.TUNNEL_RX for x in ("Wintun", "WireGuard", "TAP-Windows")), "туннели в исключениях")
+    check(not _re.search(engmod.tun.TUNNEL_RX, "Intel(R) Ethernet Connection I219-V", _re.I)
+          and not _re.search(engmod.tun.TUNNEL_RX, "Realtek PCIe GbE Family Controller", _re.I)
+          and not _re.search(engmod.tun.TUNNEL_RX, "WAN Miniport (PPPOE)", _re.I), "настоящие адаптеры не исключаются")
     # адреса VPN-серверов — в исключения zapret (своя часть файла; строки пользователя остаются)
     d = tempfile.mkdtemp(prefix="pult-selftest-")
     try:

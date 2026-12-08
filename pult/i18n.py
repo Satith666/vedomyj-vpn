@@ -1793,6 +1793,10 @@ RULES: list[tuple[str, str]] = [
     (r"^Не открывается ни одним путём: проверил текущий сервер, другие серверы \((\d+)\) и напрямую\. Скорее всего, сломан сам сайт или его закрыли для всех VPN — попробуй позже\.$",
      r"Doesn't open by any path: checked the current server, other servers (\1) and directly. Most likely the site itself is broken or closed to all VPNs — try later."),
     (r"^Zapret: сеть сменилась — перезапущен на новом адаптере\.$", "Zapret: the network changed — restarted on the new adapter."),
+    (r"zapret не запущен: не удалось найти основной адаптер сети, а без него zapret ломает сайты внутри VPN \(TUN\) — "
+     r"Google, «неподдерживаемый протокол»\. С подключением «Только порты» zapret работает\.",
+     "zapret was not started: the main network adapter was not found, and without it zapret breaks sites inside the "
+     "VPN (TUN) — Google shows “unsupported protocol”. With the “Ports only” connection zapret works."),
     (r"^Zapret: новый VPN-сервер добавлен в исключения — zapret его не трогает\.$",
      "Zapret: the new VPN server was added to exclusions — zapret doesn't touch it."),
     (r"^Без VPN: ускорение YouTube и Discord$", "No VPN: YouTube and Discord boost"),

@@ -58,6 +58,7 @@ window.__audit = function () {
     const r = el.getBoundingClientRect();
     if (r.right > W + 0.5 || r.left < -0.5) out.push(["offscreen", desc(el)]);
     if (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) {
+      if (el.type === "checkbox" || el.type === "radio") continue;   // галочка — квадратик без текста
       const cs = getComputedStyle(el);
       if (parseFloat(cs.paddingLeft) < 8) out.push(["input-pad", desc(el) + ` padL=${cs.paddingLeft}`]);
       continue;

@@ -613,10 +613,14 @@ class ZapretRunner:
 
     NAME = "zapret"
 
-    def __init__(self, paths: DpiPaths, helper, iface=None):
+    NO_IFACE_WITH_TUN = ("zapret не запущен: не удалось найти основной адаптер сети, а без него zapret ломает "
+                         "сайты внутри VPN (TUN) — Google, «неподдерживаемый протокол». С подключением «Только порты» zapret работает.")
+
+    def __init__(self, paths: DpiPaths, helper, iface=None, tun_on=None):
         self.paths = paths
         self.helper = helper  # elevated.AdminHelper
         self.iface = iface  # () -> номер настоящего адаптера (0 — неизвестен); см. with_iface
+        self.tun_on = tun_on  # () -> работает ли сейчас адаптер VPN (TUN)
         self.running_name = ""
         self.running_iface = 0
         self._lock = threading.Lock()
@@ -641,6 +645,9 @@ class ZapretRunner:
                     index = int(self.iface() or 0)
                 except (OSError, ValueError, TypeError):
                     index = 0
+            if not index and self.tun_on and self.tun_on():
+                # 1.34: без привязки к адаптеру winws обрабатывает и пакеты внутри туннеля — лучше не запускать
+                raise DpiError(self.NO_IFACE_WITH_TUN)
             args = self.with_iface(strategy["args"], index)
             try:
                 r = self.helper.start(self.NAME, self.paths.winws_kind, args, os.path.dirname(self.paths.winws))

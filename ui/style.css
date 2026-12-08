@@ -1221,7 +1221,7 @@ textarea.input { height: auto; }
    С 1120 px: слева узкая панель (значок + подпись), на главной — две колонки: серверы и карточка подключения,
    которая не уезжает при прокрутке списка. Уже 1120 px — всё как раньше: одна колонка, кнопки разделов сверху. */
 .rail { display: none; }
-@media (min-width: 1000px) {
+@media (min-width: 900px) {
   .app { display: grid; grid-template-columns: 76px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .app > .topbar { grid-column: 1 / -1; }
   .rail { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 8px; grid-column: 1; grid-row: 2;
@@ -1256,7 +1256,7 @@ textarea.input { height: auto; }
    С 1000 px: слева разделы, по центру серверы (их список листается внутри своей рамки), справа — панель
    подключения постоянной ширины (400 px) во всю высоту окна. Окно растягивают — растёт только список серверов,
    панель не меняется; низ панели и низ списка — по краю окна. Окно невысокое — панель листается сама. */
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .main:has(> .page > .console) { overflow: hidden; }
   .page:has(> .console) { max-width: none; height: 100%; padding: 16px 20px 16px; display: grid;
     grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: minmax(0, 1fr); align-items: stretch; gap: 16px; }
@@ -1341,15 +1341,15 @@ html[data-theme="light"] { --ctl: #F4F6FB; --ctl-hover: #E9EDF6; --ctl-line: #C3
 .dd-btn:hover, .search:focus-within, .input:hover { border-color: var(--ctl-line-hover); }
 .input:focus { border-color: var(--accent-line); }
 
-/* 1.33: невысокое окно — подписи слева от списков и плотнее отступы, чтобы низ панели помещался без прокрутки */
-@media (min-width: 1000px) and (max-height: 720px) {
-  #hero .con-main { gap: 8px; padding-top: 12px; padding-bottom: 12px; }
-  #hero .con-main .home-selects { row-gap: 8px; }
-  #hero .con-main .sel-wrap { flex-direction: row; align-items: center; gap: 10px; }
-  #hero .con-main .sel-wrap > .sel-label { flex: 0 0 104px; }
-  #hero .con-main .sel-wrap > :not(.sel-label) { flex: 1 1 auto; min-width: 0; }
-  #hero .con-main .con-foot { padding-top: 8px; gap: 8px; }
-}
+/* 1.33 → 1.34: подписи слева от списков и плотные отступы — всегда, а не только в невысоком окне:
+   панель одного вида при любом размере окна; высокое окно — лишнее место между списками и подвалом */
+#hero .con-main { gap: 10px; padding: 18px; }
+#hero .con-main .home-selects { row-gap: 8px; }
+#hero .con-main .sel-wrap { flex-direction: row; align-items: center; gap: 10px; }
+#hero .con-main .sel-wrap > .sel-label { flex: 0 0 104px; }
+#hero .con-main .sel-wrap > :not(.sel-label) { flex: 1 1 auto; min-width: 0; }
+#hero .con-main .con-foot { padding-top: 10px; gap: 8px; }
+@media (max-height: 640px) and (min-width: 760px) { #hero .con-main { gap: 8px; padding-top: 12px; padding-bottom: 12px; } }
 
 /* 1.33: обновление из Telegram-файла — значок в шапке и кнопки в «Обновлениях» */
 .upd-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px;
@@ -1452,8 +1452,83 @@ html[data-theme="light"] {
   :is(.btn, .icon-btn, .power):active { transform: none; }
 }
 
+/* выключенный переключатель — ползунок светлее паза, чтобы его было видно на тёмной карточке */
+:root, html[data-theme="dark"] { --thumb-top: #5A6B93; --thumb-bot: #44557C; --well-line: #31416A; }
+.switch-ctl:not([aria-checked="true"]):hover { border-color: var(--ctl-line-hover); }
+.switch-ctl:disabled { opacity: .45; }
+
+/* выключенная главная клавиша — обычная серая, без «грязного» янтаря */
+:is(.btn, .con-main .btn).btn-primary:disabled, .icon-btn.accent:disabled {
+  background: linear-gradient(180deg, var(--key-top), var(--key-bot)); border-color: var(--key-line); color: var(--muted);
+  text-shadow: none; filter: none; }
+
+/* выпадающие списки браузера — своё окошко и своя стрелка вместо системной
+   (двойной класс: правило окошек выше через :is(.con-main .dd-btn) весит 0,2,0) */
+select.input.input { appearance: none; -webkit-appearance: none; padding: 0 30px 0 10px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238A97B4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; }
+select.input:hover:not(:disabled) { border-color: var(--ctl-line-hover); }
+select.input:disabled { opacity: .55; cursor: default; }
+select.input option { background: var(--panel); color: var(--text); }
+
+/* галочки — утопленный квадратик, отмеченный — янтарная клавиша с галкой */
+.check-row input[type="checkbox"], input[type="checkbox"].chk {
+  appearance: none; -webkit-appearance: none; width: 18px; height: 18px; border-radius: 5px; cursor: pointer;
+  background: var(--well); border: 1px solid var(--well-line); box-shadow: inset 0 1px 2px var(--well-shade);
+  display: inline-grid; place-content: center; }
+.check-row input[type="checkbox"]::after, input[type="checkbox"].chk::after {
+  content: ""; width: 9px; height: 5px; border: solid var(--accent-ink); border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg) scale(0); transition: transform .08s ease-out; }
+.check-row input[type="checkbox"]:checked, input[type="checkbox"].chk:checked {
+  background: linear-gradient(180deg, var(--amber-top), var(--amber-bot)); border-color: var(--amber-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 0 var(--amber-edge); }
+.check-row input[type="checkbox"]:checked::after, input[type="checkbox"].chk:checked::after { transform: translateY(-1px) rotate(-45deg) scale(1); }
+.check-row input[type="checkbox"]:focus-visible, input[type="checkbox"].chk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.check-row:hover input[type="checkbox"]:not(:checked) { border-color: var(--ctl-line-hover); }
+@media (prefers-reduced-motion: reduce) { .check-row input[type="checkbox"]::after { transition: none; } }
+
 /* 1.34: в широком окне внутренние страницы занимают место рядом с панелью разделов, а не узкую колонку
    по центру (было 820 px и пустые поля по бокам). Главная — своя сетка (серверы + панель подключения). */
-@media (min-width: 1000px) {
+@media (min-width: 900px) {
   .page:not(:has(> .console)) { max-width: 1160px; padding-left: 28px; padding-right: 28px; }
 }
+
+/* ---------- 1.34: панель подключения — один вид при любом размере окна ----------
+   Панель всегда шириной 400 px (уже — только если само окно уже), поэтому её раскладка одна и та же:
+   кнопка и сервер, под ними две клавиши, цифры в ряд, путь значками, «Способ», три списка, подвал.
+   Окно сужают — сначала уменьшается список серверов (без колонки протокола), уже 760 px панель встаёт сверху
+   по центру, а список — под ней. Внутри панели ничего не переезжает: только обрезаются длинные подписи. */
+#hero { width: 100%; max-width: 400px; }
+#srvSection { container: list / inline-size; }
+@container list (max-width: 520px) {
+  .srv { grid-template-columns: 34px minmax(0, 1fr) 64px 32px; }
+  .srv .proto { display: none; }
+  #srvSection .srv-head { flex-wrap: wrap; row-gap: 8px; }
+  #srvSection .srv-head .search { order: 3; flex: 1 1 100%; max-width: none; }
+}
+@container list (max-width: 400px) {
+  .srv-name .tag:not(.cur) { display: none; }   /* узкий список: имя сервера важнее меток; метки видны, когда окно шире */
+}
+@media (max-width: 759.98px) {
+  .page:has(> .console) { max-width: 760px; }
+  .page:has(> .console) > #hero { margin-left: auto; margin-right: auto; }
+  /* шапка карточки при узком окне не переносится — у панели своя сетка (container card) */
+  #hero .con-main .hero-top { flex-wrap: nowrap; }
+}
+/* совсем узкое окно (панель уже 400 px): та же раскладка, только плотнее и без значков в клавишах */
+@container card (max-width: 340px) {
+  .con-main .hero-actions .auto-split > .hero-auto > .i, .con-main .quick-btn > .i { display: none; }
+  .con-main .hero-actions .auto-split > .hero-auto { padding: 0 8px; }
+  .con-main .quick-btn { padding: 0 8px; }
+  .con-main .method-row .m-pick small { display: none; }
+  .con-main .power { width: 64px; height: 64px; }
+  .con-main .hero-state { font-size: 22px; }
+  .live-strip .lv { padding: 7px 9px; }
+}
+@media (max-width: 440px) {
+  #hero .con-main { padding: 14px; }
+  .page:has(> .console) { padding-left: 10px; padding-right: 10px; }
+}
+#hero .con-main .method-row { gap: 8px; }
+#hero .con-main .m-pick { padding-left: 10px; padding-right: 10px; gap: 7px; }
+#hero .con-main .method-row > .btn { padding: 0 11px; }
