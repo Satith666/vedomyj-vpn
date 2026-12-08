@@ -236,11 +236,56 @@ def stage_file(path: str, data_dir: str, key: dict | None = None) -> dict:
     return info
 
 
+KNOWN_FOLDERS = {  # FOLDERID_* Windows: настоящие «Загрузки», рабочий стол и документы (могут быть на D: или в OneDrive)
+    "downloads": "{374DE290-123F-4565-9164-39C4925E467B}",
+    "desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}",
+    "documents": "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+}
+
+
+def known_folder(name: str) -> str:
+    """Путь папки Windows по её FOLDERID (SHGetKnownFolderPath). Не Windows или не вышло — ""."""
+    if os.name != "nt":
+        return ""
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+        u = uuid.UUID(KNOWN_FOLDERS[name])
+        g = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        out = ctypes.c_wchar_p()
+        shell32, ole32 = ctypes.windll.shell32, ctypes.windll.ole32
+        if shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) != 0:
+            return ""
+        try:
+            return out.value or ""
+        finally:
+            ole32.CoTaskMemFree(out)
+    except Exception:
+        return ""
+
+
 def download_dirs() -> list[str]:
-    """Где обычно оказывается файл из Telegram: «Загрузки», «Загрузки/Telegram Desktop», рабочий стол."""
+    """Где обычно оказывается файл из Telegram. 1.35: настоящая папка «Загрузки» Windows (её переносят на другой диск
+    или в OneDrive), рабочий стол оттуда же, папки Telegram Desktop в «Загрузках» и «Документах»; плюс обычные пути."""
     home = os.path.expanduser("~")
-    dl = os.path.join(home, "Downloads")
-    return [d for d in (dl, os.path.join(dl, "Telegram Desktop"), os.path.join(home, "Desktop")) if os.path.isdir(d)]
+    downloads = [known_folder("downloads"), os.path.join(home, "Downloads"), os.path.join(home, "Загрузки")]
+    desktops = [known_folder("desktop"), os.path.join(home, "Desktop"), os.path.join(home, "OneDrive", "Desktop")]
+    docs = [known_folder("documents"), os.path.join(home, "Documents")]
+    cands = [d for d in downloads if d] + [os.path.join(d, "Telegram Desktop") for d in downloads + docs if d] + \
+        [d for d in desktops if d]
+    out, seen = [], set()
+    for d in cands:
+        key = os.path.normcase(os.path.abspath(d))
+        if key in seen or not os.path.isdir(d):
+            continue
+        seen.add(key)
+        out.append(d)
+    return out
 
 
 def find_files(dirs: list[str] | None = None) -> list[dict]:

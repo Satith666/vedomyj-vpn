@@ -552,6 +552,10 @@ class UIServer:
             e.update_file_scan()
             e.geo_file_scan()
             return True
+        if action == "dpi_redownload":
+            return task("Скачиваю ускорение заново", e.dpi_redownload)
+        if action == "conflicts_stop":
+            return task("Останавливаю чужой обход замедлений", e.conflicts_stop)
         if action == "window_size":
             # 1.34.3: кнопка в шапке — компактный вид (узкое окно, одна колонка) или обратно широкий
             mode = str(a.get("mode", ""))

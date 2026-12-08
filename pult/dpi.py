@@ -382,6 +382,27 @@ def _save_verified(paths: DpiPaths, hashes: dict[str, str]) -> None:
         pass
 
 
+def missing_files(paths: DpiPaths, which: str) -> list[str]:
+    """1.35: каких файлов скачанной сборки не хватает (обычно их удалил антивирус: WinDivert64.sys, winws.exe,
+    ciadpi.exe). Ничего не скачано — пусто (это не поломка, а «ещё не скачан»)."""
+    if which == "zapret":
+        if not os.path.isdir(paths.zapret_dir):
+            return []
+        verified = _load_verified(paths)
+        if verified:
+            return sorted(rel for rel in verified if not os.path.isfile(os.path.join(paths.zapret_dir, *rel.split("/"))))
+        return [] if paths.zapret_installed() or not os.path.isdir(os.path.join(paths.zapret_dir, "bin")) else ["bin/winws.exe"]
+    if os.path.isfile(os.path.join(paths.byedpi_dir, "version.txt")) and not paths.byedpi_installed():
+        return [os.path.basename(paths.ciadpi)]
+    return []
+
+
+def looks_quarantined(error: str) -> bool:
+    """Ошибка запуска похожа на работу антивируса (Windows: ошибка 225 «файл содержит вирус»)."""
+    low = (error or "").lower()
+    return any(w in low for w in ("winerror 225", "error 225", "virus", "вирус", "potentially unwanted"))
+
+
 def download_zapret(paths: DpiPaths, proxy_port: int | None = None, release: dict | None = None) -> str:
     try:
         release = release or latest_release(ZAPRET_REPO, proxy_port)

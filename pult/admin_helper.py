@@ -26,6 +26,10 @@ import threading
 import time
 
 IS_WINDOWS = sys.platform == "win32"
+# 1.35: чужой обход замедлений, который помощник может остановить по кнопке «Остановить» (только эти имена;
+# процессы из папки программы не трогаются). Тот же список читает pult/conflicts.py.
+FOREIGN_DPI_SERVICES = ("zapret", "GoodbyeDPI", "winws1", "winws2")
+FOREIGN_DPI_EXES = ("winws.exe", "winws2.exe", "goodbyedpi.exe")
 
 
 def pid_alive(pid: int) -> bool:
@@ -319,6 +323,8 @@ class Helper:
             return "" if dns_commands(list(args)) else "неверные параметры"
         if kind == "kill_own":
             return "" if not args else "неверные параметры"
+        if kind == "stop_foreign_dpi":
+            return "" if not args else "неверные параметры"
         if kind == "awg_unpack":
             if len(args) != 1 or not isinstance(args[0], str):
                 return "неверные параметры"
@@ -364,6 +370,8 @@ class Helper:
             return self._awg_unpack(str(args[0]))
         if kind == "kill_own":
             return self._kill_own()
+        if kind == "stop_foreign_dpi":
+            return self._stop_foreign_dpi()
         exe = self.awg_exe()
         if not exe:
             return {"ok": False, "error": "клиент AmneziaWG не установлен"}
@@ -384,6 +392,28 @@ class Helper:
         own = find_own(list(self.allowed.values()), self.list_processes(), {os.getpid()})
         killed = [os.path.basename(path) for pid, path in own if self.kill_pid(pid)]
         return {"ok": True, "killed": killed}
+
+    def _stop_foreign_dpi(self) -> dict:
+        """1.35: остановить чужой zapret / GoodbyeDPI: службы из списка — стоп и «вручную» (чтобы не вернулись после
+        перезагрузки), процессы winws / goodbyedpi не из папки программы — закрыть. Ничего со стороны не принимается."""
+        own_root = _norm(os.path.dirname(self.allowed.get("xray", "") or ""))  # папка bin программы
+        stopped: list[str] = []
+        for name in FOREIGN_DPI_SERVICES:
+            try:
+                r = self._exec(["sc", "stop", name], 20)
+                if r.returncode == 0:
+                    stopped.append(name)
+                if r.returncode in (0, 1062):  # 1062 — служба есть, но уже остановлена
+                    self._exec(["sc", "config", name, "start=", "demand"], 20)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        killed: list[str] = []
+        for pid, path in self.list_processes():
+            base = os.path.basename(path or "").lower()
+            if base in FOREIGN_DPI_EXES and not (own_root and _norm(path).startswith(own_root + os.sep)) \
+                    and self.kill_pid(pid):
+                killed.append(base)
+        return {"ok": True, "stopped": stopped, "killed": killed}
 
     def _awg_unpack(self, path: str) -> dict:
         """Распаковать официальный установщик AmneziaWG в Program Files → VEDOMYJ → AmneziaWG.

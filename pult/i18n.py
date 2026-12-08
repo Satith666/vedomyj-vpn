@@ -1850,6 +1850,55 @@ RULES: list[tuple[str, str]] = [
     (r"теперь напрямую", "now directly"),
     (r"теперь через «(.+?)»", r"now via “\1”"),
     (r" → открывается ", " → opens "),
+    # 1.35: чужой zapret и другие VPN, антивирус, «Стоп», вытеснение автоматики, установка обновления
+    (r"Работает чужой обход замедлений: ([^—]+?)(?= —|$)", r"Another DPI bypass is running: \1"),
+    (r"Два обхода сразу \(свой Zapret программы и чужой\) портят друг другу пакеты: YouTube и Discord то открываются, то нет\.",
+     "Two bypasses at once (the app's own Zapret and another one) spoil each other's packets: YouTube and Discord "
+     "open only sometimes."),
+    (r"^Нажми «Остановить» — программа остановит его \(службу переведёт на ручной запуск, вернуть можно в её программе\)\.$",
+     "Press “Stop” — the app will stop it (its service is set to manual start; you can turn it back on in its own app)."),
+    (r"Включён другой VPN: ([^—]+?)(?= —|$)", r"Another VPN is on: \1"),
+    (r"Два VPN сразу перехватывают одни и те же маршруты — сайты могут идти мимо Enigma или не открываться совсем\.",
+     "Two VPNs at once grab the same routes — sites may bypass Enigma or not open at all."),
+    (r"^Выключи другой VPN \(или закрой его программу\)\.$", "Turn off the other VPN (or close its app)."),
+    (r"Антивирус удалил файлы ([^—]+?)(?= —|$)", r"The antivirus deleted the \1 files"),
+    (r"Не хватает: ", "Missing: "),
+    (r"Это обычное дело: антивирусы не любят программы, которые меняют сетевые пакеты \(WinDivert\)\.",
+     "This is common: antiviruses dislike programs that change network packets (WinDivert)."),
+    (r"^Добавь папку (.+) в исключения антивируса \(Безопасность Windows → Защита от вирусов и угроз → Управление "
+     r"настройками → Исключения\), потом нажми «Скачать заново»\.$",
+     r"Add the folder \1 to the antivirus exclusions (Windows Security → Virus & threat protection → Manage settings → "
+     r"Exclusions), then press “Download again”."),
+    (r"^Скачиваю ([A-Za-z0-9]\S*) заново$", r"Downloading \1 again"),
+    (r"^(\S+) скачан заново: версия (.+)\.$", r"\1 downloaded again: version \2."),
+    (r"^Файлы снова пропали — антивирус удаляет их сразу\. Добавь папку программы в исключения антивируса и нажми "
+     r"«Скачать заново» ещё раз\.$",
+     "The files are gone again — the antivirus deletes them right away. Add the app folder to the antivirus "
+     "exclusions and press “Download again” once more."),
+    (r"^Проверка чужого обхода не удалась: (.+)$", r"Checking for another bypass failed: \1"),
+    (r"^Останавливаю чужой обход замедлений$", "Stopping the other DPI bypass"),
+    (r"^Не получилось остановить: (.+)$", r"Couldn't stop it: \1"),
+    (r"^Чужой обход замедлений остановлен: (.+)\.$", r"The other DPI bypass is stopped: \1."),
+    (r"^ничего не нашлось$", "nothing was found"),
+    (r"^Скачиваю ускорение заново$", "Downloading the boost again"),
+    (r"^Остановить$", "Stop"),
+    (r"^Скачать заново$", "Download again"),
+    (r"^Взять из «Загрузок»$", "Take from “Downloads”"),
+    (r"^Останавливаю «(.+?)» \(автоматика\), чтобы выполнить «(.+?)»\.$", r"Stopping “\1” (automatic) to run “\2”."),
+    (r"^Автоматика не остановилась за (\d+) с — «(.+?)» не начато\. Если так повторяется, нажми «Выгрузить процессы» в «Ещё»\.$",
+     r"The automatic task didn't stop in \1 s — “\2” was not started. If this repeats, press “Unload processes” in “More”."),
+    (r"^«(.+?)» не останавливается\. Подожди ещё немного или нажми «Ещё» → «Выгрузить процессы» — это остановит всё сразу\.$",
+     r"“\1” doesn't stop. Wait a little more or press “More” → “Unload processes” — it stops everything at once."),
+    (r"^Убрал то, что осталось от прерванной «Проверки всего»(.*)$", r"Cleaned up what was left by an interrupted “Check everything”\1"),
+    (r"^Уборка после «Проверки всего»: AmneziaWG — (.+)$", r"Cleanup after “Check everything”: AmneziaWG — \1"),
+    (r"^Уборка после «Проверки всего»: (.+)$", r"Cleanup after “Check everything”: \1"),
+    (r"^Обновление не установилось, осталась прежняя версия: (.+)\. Программа скачает его снова; если повторится — "
+     r"поставь архив через «Обновить\.bat»\.$",
+     r"The update didn't install, the previous version stays: \1. The app will download it again; if it repeats, "
+     r"install the archive with the update .bat file."),
+    (r"в архиве нет файлов программы", "the archive has no app files"),
+    (r"не удалось заменить файл (\S+) \((.+?)\) — всё вернул как было", r"couldn't replace the file \1 (\2) — everything is restored"),
+    (r"файл (\S+) в архиве повреждён \((\w+)\)", r"the file \1 in the archive is damaged (\2)"),
 ]
 
 # Длинные фразы заменяем раньше коротких: иначе «Автонастройка» испортит предложение, где это слово — часть.

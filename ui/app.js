@@ -471,6 +471,9 @@ function renderProblemsBadge() {
   btn.innerHTML = `${icon("alert")}<span>${n}</span>`;
 }
 
+/* 1.35: кнопка в карточке проблемы — только эти действия (их же разрешает программа: Engine.PROBLEM_ACTIONS) */
+const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file"]);
+
 function problemsModal() {
   const list = (S && S.problems) || [];
   const body = list.length ? list.map(p => `<div class="problem ${p.level}">
@@ -478,6 +481,7 @@ function problemsModal() {
         <button class="btn btn-small btn-ghost" data-dismiss="${esc(p.key)}">${t("problem_hide")}</button></div>
       ${p.where ? `<div class="hint">${esc(t("problem_where", { w: p.where }))}</div>` : ""}
       ${p.fix ? `<div>${esc(t("problem_fix", { f: p.fix }))}</div>` : ""}
+      ${p.action && PROBLEM_ACTS.has(p.action.act) ? `<div class="toolbar"><button class="btn btn-small btn-primary" data-pact="${esc(p.action.act)}">${esc(p.action.label)}</button></div>` : ""}
       ${p.detail ? details("prob-" + p.key, "", `<pre class="pre">${esc(p.detail)}</pre>`) : ""}
     </div>`).join("") : `<p class="modal-text">${t("problems_none")}</p>`;
   openModal(`<h2>${t("problems")}</h2><div class="problems-list">${body}</div>
@@ -487,6 +491,12 @@ function problemsModal() {
       const r = await act("problem_report");
       if (r.ok) copy(r.result, t("report_copied"));
     });
+    m.querySelectorAll("[data-pact]").forEach(b => b.addEventListener("click", async () => {
+      b.disabled = true;
+      const r = await act(b.dataset.pact);
+      if (r.ok) closeModal();
+      else b.disabled = false;
+    }));
     m.querySelectorAll("[data-dismiss]").forEach(b => b.addEventListener("click", async () => {
       await act("dismiss_problem", { key: b.dataset.dismiss }, { quiet: true });
       b.closest(".problem").remove();

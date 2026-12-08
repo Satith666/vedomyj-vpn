@@ -38,7 +38,7 @@ import urllib.request
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
 
-from pult import APP_VERSION, geofile, i18n, netutil, services, tun, update  # noqa: E402
+from pult import APP_VERSION, amneziawg, geofile, i18n, netutil, services, tun, unload, update  # noqa: E402
 from pult.engine import Engine  # noqa: E402
 
 # сайты: как их открывает браузер. Любой ответ сервера (даже 403) — «открывается»; ошибка сети или TLS — нет.
@@ -418,6 +418,7 @@ def stage_awg(r: Report, e) -> None:
     if not awg:
         r.add("skip", "Конфигов AmneziaWG нет")
         return
+    unload.write_livecheck_mark(APP_DIR, awg=True)  # прервут здесь — туннель уберёт следующий запуск
     for srv in awg[:2]:
         t0 = time.monotonic()
         try:
@@ -453,6 +454,29 @@ def copy_data(dst: str) -> None:
     shutil.copytree(src, dst, ignore=lambda d, names: [n for n in names if d == src and n in skip])
 
 
+JOB: list = []    # задание Windows «закрыть всё вместе с проверкой» (дескриптор нельзя отпускать)
+CLOSE: list = []  # обработчик закрытия окна (ссылку нужно хранить)
+_closing: list = []
+
+
+def close_cleanup(e) -> None:
+    """Окно проверки закрывают крестиком: у Windows на уборку ~5 секунд. Процессы проверки закроет само
+    задание Windows; здесь — то, что живёт отдельно: туннель AmneziaWG, ускорение и копия data с подписками."""
+    if _closing:
+        return
+    _closing.append(1)
+    if e.admin.port and (e.awg_active or (e.awg.client and e.awg.running())):  # без помощника — не спрашивать права
+        try:
+            e.admin.run("awg", ["/uninstalltunnelservice", amneziawg.TUNNEL], timeout=3)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        e.admin.shutdown()  # помощник с правами сам остановит zapret и TUN, которые запускал
+    except Exception:  # noqa: BLE001
+        pass
+    shutil.rmtree(unload.livecheck_dir(APP_DIR), ignore_errors=True)
+
+
 def main(args: list[str]) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -472,12 +496,30 @@ def main(args: list[str]) -> int:
     if not os.path.isfile(os.path.join(APP_DIR, "data", "settings.json")):
         print("Программу ещё ни разу не запускали — сначала запусти её и добавь подписку.")
         return 2
-    base = os.path.join(APP_DIR, "data", "livecheck")
+    state = unload.livecheck_state(APP_DIR)
+    if state == "running":
+        print("«Проверка всего» уже идёт в другом окне — дождись её конца.")
+        return 2
+    before = unload.read_livecheck_mark(APP_DIR) or {}
+    # 1.35: всё, что запустит проверка, закроется вместе с ней — даже если окно закрыть крестиком
+    JOB.append(unload.kill_children_on_exit())
+    base = unload.livecheck_dir(APP_DIR)
+    if state == "leftover":  # прошлую проверку прервали — сначала убрать, что от неё осталось
+        left = unload.kill_in_dir(os.path.join(APP_DIR, "bin"), {os.getpid()}) if os.name == "nt" else []
+        print("Убрал остатки прерванной проверки" + (f": {', '.join(sorted(set(left)))}" if left else "") + ".")
     shutil.rmtree(base, ignore_errors=True)
     work = os.path.join(base, "data")
     os.makedirs(base, exist_ok=True)
+    unload.write_livecheck_mark(APP_DIR)
     copy_data(work)
     e = Engine(APP_DIR, lambda *a, **k: None, data_dir=work)
+    if before.get("awg") and e.awg.client and e.awg.running():
+        try:
+            e.admin.run("awg", ["/uninstalltunnelservice", amneziawg.TUNNEL])
+        except Exception:  # noqa: BLE001
+            pass
+    CLOSE.append(unload.on_console_close(lambda: close_cleanup(e)))
+    print("Остановить проверку — Ctrl+C в этом окне (или просто закрой окно: всё выключится само).\n")
     i18n.set_lang("ru")
     s = e.settings
     USER.update({k: s.get(k) for k in ("tun_enabled", "tun_engine", "mode")})
@@ -510,11 +552,11 @@ def main(args: list[str]) -> int:
     except KeyboardInterrupt:
         r.add("warn", "Проверку остановили вручную")
     finally:
-        try:
-            e.stop_dpi()
-            e.shutdown()
-        except Exception:  # noqa: BLE001
-            pass
+        for step in (e.stop_dpi, lambda: e.disconnect_awg(quiet=True) if e.awg_active else None, e.shutdown):
+            try:
+                step()
+            except BaseException:  # noqa: BLE001 — второй Ctrl+C во время уборки не должен её оборвать
+                pass
         log_tail = [e._scrub_secrets(ln) for ln in list(e.logs)[-80:]]
     minutes = (time.monotonic() - started) / 60
     head = [f"Enigma {APP_VERSION} — проверка всего {t_text}, заняла {minutes:.0f} мин",
@@ -528,13 +570,13 @@ def main(args: list[str]) -> int:
     path = os.path.join(out_dir, f"live-check-{time.strftime('%Y%m%d-%H%M')}.txt")
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
-    shutil.rmtree(base, ignore_errors=True)  # копия данных (с подписками) не остаётся на диске
+    shutil.rmtree(base, ignore_errors=True)  # копия данных (с подписками) и метка запуска не остаются на диске
     print("\n" + "=" * 60)
     print(head[1])
     print("Отчёт:", path)
     print("В нём нет ссылок, ключей и адресов — его можно целиком отправить в чат.")
     if os.name == "nt" and "--no-open" not in args:
-        subprocess.Popen(["notepad.exe", path])
+        subprocess.Popen(["notepad.exe", path], creationflags=unload.BREAKAWAY)  # Блокнот переживает проверку
     return 1 if r.counts["fail"] else 0
 
 

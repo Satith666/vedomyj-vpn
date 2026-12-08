@@ -153,25 +153,96 @@ def backup_settings() -> str:
     return dest
 
 
-def install(z: zipfile.ZipFile, root: str) -> int:
-    """Распаковывает код поверх старого. Каждый файл — через временный, чтобы сбой не оставил половину файла."""
-    count = 0
-    for info in z.infolist():
-        if not info.filename.startswith(root) or info.is_dir():
+def load_core(z: zipfile.ZipFile, root: str):
+    """Установщик (pult/apply_update.py) — из самого архива: обновление ставится по правилам новой версии.
+    В старом архиве его нет или он старый (без replace_files) — берётся установленный."""
+    import types
+    for src in (lambda: z.read(root + "pult/apply_update.py"),
+                lambda: open(os.path.join(APP_DIR, "pult", "apply_update.py"), "rb").read()):
+        try:
+            code = src()
+            mod = types.ModuleType("enigma_apply_update")
+            exec(compile(code, "apply_update.py", "exec"), mod.__dict__)
+            if hasattr(mod, "replace_files"):
+                return mod
+        except (KeyError, OSError, SyntaxError):
             continue
-        target = safe_target(info.filename[len(root):])
+    return None
+
+
+def install(z: zipfile.ZipFile, root: str) -> int:
+    """Код из архива — поверх старого. 1.35: «всё или ничего» — см. pult/apply_update.py."""
+    items = [(info.filename[len(root):], z.read(info)) for info in z.infolist()
+             if info.filename.startswith(root) and not info.is_dir()]
+    core = load_core(z, root)
+    if core is not None:
+        try:
+            return core.replace_files(APP_DIR, items)
+        except core.InstallError as exc:
+            raise RuntimeError(str(exc)) from None
+    count = 0  # запасной путь (установщик не загрузился): по файлу через временный
+    for rel, data in items:
+        target = safe_target(rel)
         if not target:
             continue
         os.makedirs(os.path.dirname(target), exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".upd-")
-        with os.fdopen(fd, "wb") as out, z.open(info) as src:
-            shutil.copyfileobj(src, out)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
         os.replace(tmp, target)
         count += 1
-    # старые скомпилированные копии кода — пусть Python соберёт их заново из новых файлов
     for cache in glob.glob(os.path.join(APP_DIR, "pult", "__pycache__")):
         shutil.rmtree(cache, ignore_errors=True)
     return count
+
+
+def livecheck_running() -> bool:
+    """Идёт «Проверка всего» (метка data/livecheck/running.json с живым процессом)."""
+    try:
+        with open(os.path.join(APP_DIR, "data", "livecheck", "running.json"), encoding="utf-8") as f:
+            pid = int(json.load(f).get("pid") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    if pid <= 0 or sys.platform != "win32":
+        return False
+    import ctypes
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return code.value == 259
+
+
+def kill_leftovers() -> list[str]:
+    """Процессы из папки bin этой программы, оставшиеся после сбоя (Xray, ByeDPI, sing-box), — закрыть,
+    чтобы новая версия запустилась начисто. Чужие программы (по полному пути) не трогаются."""
+    if sys.platform != "win32":
+        return []
+    ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    try:
+        out = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command",
+                              "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | "
+                              "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"],
+                             capture_output=True, timeout=30, creationflags=0x08000000).stdout.decode("utf-8", "replace")
+        data = json.loads(out or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    data = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
+    base = os.path.normcase(os.path.join(APP_DIR, "bin")) + os.sep
+    killed = []
+    for x in data:
+        try:
+            pid, path = int(x.get("ProcessId")), str(x.get("ExecutablePath") or "")
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if path and os.path.normcase(os.path.abspath(path)).startswith(base):
+            r = subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"], capture_output=True, timeout=10,
+                               creationflags=0x08000000)
+            if r.returncode == 0:
+                killed.append(os.path.basename(path))
+    return killed
 
 
 def start_program() -> None:
@@ -208,8 +279,15 @@ def main(args: list[str]) -> int:
         if reply in ("n", "н", "no", "нет"):
             say("Ничего не менял.")
             return 0
+    if livecheck_running():
+        say()
+        say("Сейчас идёт «Проверка всего» — дождись её конца или закрой её окно, потом запусти обновление снова.")
+        return 1
     try:
         was_running = stop_program()
+        left = kill_leftovers()
+        if left:
+            say(f"Закрыл зависшие процессы программы: {', '.join(sorted(set(left)))}")
         saved = backup_settings()
         if saved:
             say(f"Копия настроек: {os.path.relpath(saved, APP_DIR)}")
@@ -217,7 +295,8 @@ def main(args: list[str]) -> int:
     except (OSError, RuntimeError) as exc:
         say()
         say(f"Не получилось: {exc}.")
-        say("Старая версия и все данные на месте. Закрой программу и антивирусные проверки папки и попробуй ещё раз.")
+        say("Старая версия и все данные на месте. Закрой программу, подожди минуту и попробуй ещё раз.")
+        say("Если повторится — добавь папку программы в исключения антивируса.")
         return 1
     finally:
         z.close()

@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import select
+import subprocess
 import shutil
 import socket
 import socketserver
@@ -494,6 +495,7 @@ def make_engine(tmp: str):
                       stall_check=False,   # фоновая проверка «16 КБ» включается только в своём тесте
                       warp_fallback=False)  # запасной WARP (регистрация у Cloudflare) — только в своём тесте
     e.events = events
+    e.conflicts_on = False  # 1.35: поиск чужого zapret и других VPN — в своём тесте
     e.hot_apply_on = False  # 1.34: правка ядра на лету — в своём тесте (поддельное ядро не меняет поведение по API)
     e._fam_dht_loop_on = False  # «Семья» через сеть торрентов — без настоящей сети (свой тест зовёт family_dht_tick сам)
     # 1.29: роутер настоящей сети (на Windows в GitHub он есть) и настоящая очистка DNS — только в своём тесте:
@@ -1499,7 +1501,7 @@ def t_lanes():
         while e.is_busy() and time.time() - t0 < 10:
             time.sleep(0.05)
         check(done["bg"], "долгая задача дошла до конца — её не прервали")
-        # «Остановить» останавливает долгую задачу, а не подключение
+        # «Остановить» останавливает долгую задачу (подключение сейчас не идёт)
         check(e.run_task("Подбираю стратегию zapret", long_job), "снова долгая задача")
         time.sleep(0.05)
         done["bg"] = False
@@ -1509,6 +1511,107 @@ def t_lanes():
             time.sleep(0.02)
         check(not done["bg"] and not e.bg_busy(), "«Остановить» прервал долгую задачу")
         wait_idle(e)
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Движок 1.35: «Стоп» — обе очереди, задача человека вытесняет автоматику, кнопка «Стоп» не пропадает")
+def t_stop_preempt():
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        e = make_engine(tmp)
+        e.startup()
+        state = {"bg": "", "conn": "", "user": False}
+
+        def job(key, n=200):
+            def run():
+                for i in range(n):
+                    if i == 3:
+                        e.progress("Проверяю серверы (3)")  # шаг задачи — название кнопки от него не меняется
+                    e.check_stop()
+                    time.sleep(0.02)
+                state[key] = "done"
+            return run
+
+        # автоматика в фоне, человек нажал свою задачу — автоматика останавливается, задача человека идёт
+        check(e.run_task("Автообновление списков сайтов", job("bg")), "автоматика запущена")
+        time.sleep(0.1)
+        check(not e.run_task("Обновляю списки", lambda: None), "автоматика не вытесняет автоматику")
+        check(e.run_task("Автонастройка", lambda: state.update(user=True), user=True),
+              "задача человека принята, хоть очередь и занята")
+        t0 = time.time()
+        while not state["user"] and time.time() - t0 < 5:
+            time.sleep(0.02)
+        check(state["user"] and state["bg"] != "done", "автоматику остановили, задача человека выполнилась")
+        wait_idle(e)
+        # задачу человека не вытесняет ни автоматика, ни другая задача человека
+        check(e.run_task("Автонастройка", job("bg"), user=True), "задача человека")
+        time.sleep(0.15)
+        check(e._busy_kind() == "auto", f"«Остановить» остаётся на «Автонастройке» и на шаге проверки: {e._busy_kind()}")
+        check(not e.run_task("Проверяю серверы", lambda: None, user=True), "вторая задача человека ждёт")
+        # «Стоп» останавливает и долгую задачу, и подключение
+        check(e.run_task("Подключаюсь", job("conn"), lane="conn", user=True), "подключение идёт параллельно")
+        time.sleep(0.1)
+        e.stop_current()
+        t0 = time.time()
+        while e.is_busy() and time.time() - t0 < 5:
+            time.sleep(0.02)
+        check(not e.is_busy() and state["bg"] != "done" and state["conn"] != "done", "«Стоп» остановил обе очереди")
+        check(e.busy_title == "" and e.conn_title == "", "названия задач очищены")
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("1.35: остатки прерванной «Проверки всего» убираются; метка запуска")
+def t_livecheck_leftovers():
+    from pult import unload
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        check(unload.livecheck_state(tmp) == "", "проверки не было")
+        base = unload.livecheck_dir(tmp)
+        os.makedirs(os.path.join(base, "data"))
+        with open(os.path.join(base, "data", "settings.json"), "w") as f:
+            f.write("{}")
+        check(unload.livecheck_state(tmp) == "leftover", "папка без метки — остатки")
+        with open(unload.livecheck_mark(tmp), "w") as f:
+            json.dump({"pid": 0x7FFFFFF0, "awg": True}, f)
+        check(unload.livecheck_state(tmp) == "leftover", "метка мёртвого процесса — остатки")
+        if sys.platform != "win32":
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            try:
+                with open(unload.livecheck_mark(tmp), "w") as f:
+                    json.dump({"pid": child.pid}, f)
+                check(unload.livecheck_state(tmp) == "running", "живой Python по метке — проверка идёт")
+                sl = subprocess.Popen(["sleep", "30"])
+                with open(unload.livecheck_mark(tmp), "w") as f:
+                    json.dump({"pid": sl.pid}, f)
+                check(unload.livecheck_state(tmp) == "leftover", "номер процесса достался не Python — это остатки")
+                sl.kill()
+            finally:
+                child.kill()
+        killed = []
+        procs = [(11, os.path.join(tmp, "bin", "xray.exe")), (12, os.path.join(tmp, "bin", "byedpi", "ciadpi.exe")),
+                 (13, os.path.join(tmp, "binx", "xray.exe")), (14, r"C:\Other\xray.exe"), (15, "")]
+        names = unload.kill_in_dir(os.path.join(tmp, "bin"), {12}, procs, killer=lambda pid: killed.append(pid) or True)
+        check(killed == [11] and names == ["xray.exe"], f"закрыты только наши процессы из bin: {killed}")
+        with open(unload.livecheck_mark(tmp), "w") as f:
+            json.dump({"pid": 0x7FFFFFF0}, f)
+        e = make_engine(tmp)
+        e.startup()  # уборка — первым шагом запуска
+        check(not os.path.exists(base), "копия data с подписками удалена при запуске программы")
+        check(any("прерванной «Проверки всего»" in x for x in list(e.logs)), "в журнале — что убрано")
+        check(not e.livecheck_cleanup(), "второй раз убирать нечего")
+        # движок самой проверки (data — копия) ничего не убирает
+        e2 = engmod.Engine(tmp, lambda *a, **k: None, data_dir=os.path.join(tmp, "data", "livecheck", "data"))
+        os.makedirs(base, exist_ok=True)
+        check(not e2.livecheck_cleanup() and os.path.isdir(base), "проверка не убирает сама себя")
+        shutil.rmtree(base, ignore_errors=True)
     finally:
         if e:
             e.shutdown()
@@ -2641,6 +2744,142 @@ def t_live_check():
         lc.SITES[:], lc.YT[:] = old_sites, old_yt
         lc.USER.clear()
         lc.USER.update(old_user)
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Файлы из Telegram ищутся в настоящих «Загрузках» Windows (D:, OneDrive) и в папках Telegram Desktop")
+def t_download_dirs():
+    from pult import update
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    old_kf, old_env = update.known_folder, {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+    try:
+        dl = os.path.join(tmp, "D", "Мои загрузки")        # «Загрузки» перенесены на другой диск
+        docs = os.path.join(tmp, "OneDrive", "Документы")
+        desk = os.path.join(tmp, "OneDrive", "Рабочий стол")
+        for d in (dl, os.path.join(dl, "Telegram Desktop"), os.path.join(docs, "Telegram Desktop"), desk):
+            os.makedirs(d)
+        update.known_folder = lambda name: {"downloads": dl, "documents": docs, "desktop": desk}[name]
+        os.environ["HOME"] = os.environ["USERPROFILE"] = os.path.join(tmp, "home")  # обычных папок нет
+        got = update.download_dirs()
+        want = [dl, os.path.join(dl, "Telegram Desktop"), os.path.join(docs, "Telegram Desktop"), desk]
+        check(got == want, f"папки: {got}")
+        update.known_folder = lambda name: dl  # одна и та же папка дважды — один раз
+        check(update.download_dirs().count(dl) == 1, "без повторов")
+        check(old_kf("downloads") == "" or os.name == "nt", "не Windows — пусто")
+    finally:
+        update.known_folder = old_kf
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Чужой zapret и GoodbyeDPI: найти, «!» с кнопкой «Остановить», помощник трогает только свой список; другой VPN — предупреждение")
+def t_conflicts():
+    import subprocess as _sp
+    from pult import admin_helper, conflicts
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    old = (conflicts.processes, conflicts.services, conflicts.vpn_adapters)
+    e = None
+    try:
+        bin_dir = os.path.join(tmp, "bin")
+        procs = [{"name": "winws.exe", "pid": 11, "path": os.path.join(bin_dir, "zapret", "bin", "winws.exe")},  # свой
+                 {"name": "goodbyedpi.exe", "pid": 12, "path": os.path.join(tmp, "GoodbyeDPI", "goodbyedpi.exe")},
+                 {"name": "happ.exe", "pid": 13, "path": os.path.join(tmp, "Happ", "Happ.exe")}]
+        conflicts.processes = lambda names: [p for p in procs if p["name"] in names]
+        conflicts.services = lambda names: ["zapret"]
+        conflicts.vpn_adapters = lambda own_name="VedomyjVPN": ["Wintun Userspace Tunnel"]
+        r = conflicts.scan([bin_dir])
+        check(r["dpi"] == ["GoodbyeDPI", "zapret"] and r["dpi_pids"] == [12] and r["vpn"] == ["Happ"],
+              f"свой winws не считается чужим: {r}")
+        e = make_engine(tmp)
+        e.conflicts_on = True
+        e.conflicts_check(force=True)
+        probs = {p["key"]: p for p in e.problems_list()}
+        check(probs.get("foreign_dpi", {}).get("action", {}).get("act") == "conflicts_stop", f"«!» с кнопкой: {probs.get('foreign_dpi')}")
+        check("Happ" in probs.get("other_vpn", {}).get("title", ""), "другой VPN назван")
+        calls = []
+
+        def fake_run(kind, args, timeout=40.0):
+            calls.append((kind, list(args)))
+            procs.pop(1)
+            return {"ok": True, "stopped": ["zapret"], "killed": ["goodbyedpi.exe"]}
+        e.admin.run = fake_run
+        conflicts.services = lambda names: []
+        conflicts.vpn_adapters = lambda own_name="VedomyjVPN": []
+        e.conflicts_stop()
+        keys = {p["key"] for p in e.problems_list()}
+        check(calls == [("stop_foreign_dpi", [])] and "foreign_dpi" not in keys and "other_vpn" not in keys,
+              f"остановлено и «!» ушли: {calls} {keys}")
+        check("conflicts_stop" in e.PROBLEM_ACTIONS, "кнопка разрешена")
+        # помощник: команда без параметров; свои winws не трогаются, чужие — да
+        h = admin_helper.Helper("t", {"xray": os.path.join(bin_dir, "xray.exe")}, 0, tmp)
+        check(h._check_run("stop_foreign_dpi", []) == "" and h._check_run("stop_foreign_dpi", ["x"]) != "",
+              "помощник не принимает параметров")
+        h.list_processes = lambda: [(21, os.path.join(bin_dir, "zapret", "bin", "winws.exe")),
+                                    (22, os.path.join(tmp, "zapret-discord-youtube", "bin", "winws.exe")),
+                                    (23, os.path.join(tmp, "notepad.exe"))]
+        killed = []
+        h.kill_pid = lambda pid: killed.append(pid) or True
+        execs = []
+        h._exec = lambda cmd, timeout: execs.append(cmd) or _sp.CompletedProcess(cmd, 1060)  # служб нет
+        res = h.run("stop_foreign_dpi", [])
+        check(res["ok"] and killed == [22], f"закрыт только чужой winws: {killed}")
+        check(all(c[:2] == ["sc", "stop"] for c in execs) and {c[2] for c in execs} == set(admin_helper.FOREIGN_DPI_SERVICES),
+              f"службы — только из списка: {execs}")
+    finally:
+        conflicts.processes, conflicts.services, conflicts.vpn_adapters = old
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Антивирус удалил файлы Zapret или ByeDPI: «!» с инструкцией и «Скачать заново», после скачивания — снова работает")
+def t_av_deleted():
+    from pult import dpi as dpimod
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    old_dl = dpimod.download_zapret
+    try:
+        e = make_engine(tmp)
+        e.dpi_supported = True
+        p = e.dpi_paths
+        os.makedirs(os.path.join(p.zapret_dir, "bin"))
+        files = {"bin/winws.exe": "x", "bin/windivert.dll": "x", "bin/windivert64.sys": "x"}
+        for rel, body in files.items():
+            with open(os.path.join(p.zapret_dir, *rel.split("/")), "w") as f:
+                f.write(body)
+        dpimod._save_verified(p, {rel: "0" * 64 for rel in files})
+        check(dpimod.missing_files(p, "zapret") == [] and e.dpi_files_check() == [], "всё на месте — «!» нет")
+        os.remove(os.path.join(p.zapret_dir, "bin", "windivert64.sys"))
+        check(dpimod.missing_files(p, "zapret") == ["bin/windivert64.sys"], "пропавший файл найден")
+        e.dpi_files_check()
+        prob = next((x for x in e.problems_list() if x["key"] == "av_deleted"), {})
+        check("Антивирус" in prob.get("title", "") and prob.get("action", {}).get("act") == "dpi_redownload"
+              and "windivert64.sys" in prob.get("detail", "") and "Исключения" in prob.get("fix", ""), f"«!»: {prob}")
+        check(dpimod.looks_quarantined("[WinError 225] Операция не была успешно завершена, так как файл содержит вирус")
+              and not dpimod.looks_quarantined("порт занят"), "ошибка 225 — это антивирус")
+
+        def fake_download(paths, proxy_port=None, release=None):
+            with open(os.path.join(paths.zapret_dir, "bin", "windivert64.sys"), "w") as f:
+                f.write("x")
+            return "9.9"
+        dpimod.download_zapret = fake_download
+        e._fetch_any = lambda func, title: func(None)
+        e.settings["dpi_main"] = "off"
+        check(e.dpi_redownload() == "Zapret" and not any(x["key"] == "av_deleted" for x in e.problems_list()),
+              "скачано заново — «!» ушёл")
+        # ByeDPI: папка со сборкой есть, а программы нет
+        os.makedirs(p.byedpi_dir)
+        with open(os.path.join(p.byedpi_dir, "version.txt"), "w") as f:
+            f.write("1")
+        check(dpimod.missing_files(p, "byedpi") == [os.path.basename(p.ciadpi)], "ByeDPI: пропал ciadpi")
+    finally:
+        dpimod.download_zapret = old_dl
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -5172,6 +5411,103 @@ def t_update_zip():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("1.35 Установка обновления «всё или ничего»: битый файл, занятый файл, лишние старые файлы, установщик из архива")
+def t_update_atomic():
+    from pult import apply_update as au
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    try:
+        app = os.path.join(tmp, "app")
+
+        def old_app():
+            shutil.rmtree(app, ignore_errors=True)
+            for rel, text in (("main.py", "old = 1\n"), ("pult/__init__.py", 'APP_VERSION = "1.0.0"\n'),
+                              ("pult/engine.py", "old = 1\n"), ("pult/gone_module.py", "x = 1\n"),
+                              ("pult/__pycache__/engine.cpython-312.pyc", "pyc"), ("ui/index.html", "old"),
+                              ("ui/app.js", "old"), ("ui/old.css", "old"), ("data/settings.json", "{}"),
+                              ("bin/xray.exe", "core"), ("Мой файл.txt", "мой")):
+                path = os.path.join(app, *rel.split("/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+        def read(rel):
+            with open(os.path.join(app, *rel.split("/")), encoding="utf-8") as f:
+                return f.read()
+        new = [("main.py", b"new = 1\n"), ("pult/__init__.py", b'APP_VERSION = "2.0.0"\n'), ("pult/engine.py", b"new = 2\n"),
+               ("pult/apply_update.py", open(au.__file__, "rb").read()), ("ui/index.html", b"new"), ("ui/app.js", b"new"),
+               ("data/settings.json", b"EVIL"), ("bin/xray.exe", b"EVIL"), ("../escape.txt", b"x")]
+        old_app()
+        n = au.replace_files(app, new)
+        check(n == 6 and read("main.py") == "new = 1\n" and read("pult/engine.py") == "new = 2\n", f"файлы заменены: {n}")
+        check(not os.path.exists(os.path.join(app, "pult", "gone_module.py")) and not os.path.exists(os.path.join(app, "ui", "old.css")),
+              "файлы прежней версии, которых нет в новой, удалены")
+        check(not os.path.isdir(os.path.join(app, "pult", "__pycache__")), "старые скомпилированные копии удалены")
+        check(read("data/settings.json") == "{}" and read("bin/xray.exe") == "core" and read("Мой файл.txt") == "мой"
+              and not os.path.exists(os.path.join(tmp, "escape.txt")), "данные, ядро и свои файлы не тронуты")
+        check(not [x for x in os.listdir(os.path.join(app, "pult")) if x.startswith(".upd-")], "временных файлов не осталось")
+        # битый .py в архиве — не тронуто ничего
+        old_app()
+        try:
+            au.replace_files(app, new[:2] + [("pult/engine.py", b"def broken(:\n")] + new[3:])
+            check(False, "битый файл должен отклоняться")
+        except au.InstallError as exc:
+            check("engine.py" in str(exc), f"битый файл: {exc}")
+        check(read("main.py") == "old = 1\n" and os.path.exists(os.path.join(app, "pult", "gone_module.py")),
+              "после битого архива программа прежняя")
+        # файл не заменить (на его месте папка — как «занят») — уже заменённые возвращаются
+        old_app()
+        os.remove(os.path.join(app, "ui", "app.js"))
+        os.makedirs(os.path.join(app, "ui", "app.js", "x"))
+        try:
+            au.replace_files(app, new)
+            check(False, "незаменяемый файл должен давать ошибку")
+        except au.InstallError as exc:
+            check("как было" in str(exc), f"ошибка замены: {exc}")
+        check(read("main.py") == "old = 1\n" and read("pult/engine.py") == "old = 1\n" and read("ui/index.html") == "old",
+              "откат: ни одного файла новой версии")
+        check(not os.path.exists(os.path.join(app, "pult", "apply_update.py")), "новые файлы откатаны (удалены)")
+        # неполный архив (нет pult/engine.py) — лишние файлы pult не удаляются
+        old_app()
+        au.replace_files(app, [("pult/extra.py", b"x = 1\n")])
+        check(os.path.exists(os.path.join(app, "pult", "gone_module.py")), "неполный архив ничего не удаляет")
+        # «Обновить.bat» берёт установщик из архива: старый установщик в программе — новый из архива
+        old_app()
+        shutil.copy(os.path.join(APP_DIR, "update_from_zip.py"), app)
+        zpath = os.path.join(tmp, "Enigma-2.0.0.zip")
+        with zipfile.ZipFile(zpath, "w") as z:
+            for rel, data in new:
+                if not rel.startswith(".."):
+                    z.writestr("Enigma/" + rel, data)
+            z.writestr("Enigma/update_from_zip.py", open(os.path.join(APP_DIR, "update_from_zip.py"), "rb").read())
+        r = subprocess.run([sys.executable, os.path.join(app, "update_from_zip.py"), zpath, "--yes", "--no-start"],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        check(r.returncode == 0 and read("pult/engine.py") == "new = 2\n", f"обновление архивом: {r.stdout} {r.stderr}")
+        check(not os.path.exists(os.path.join(app, "pult", "gone_module.py")), "установщик из архива удалил старые файлы")
+        # скачанное обновление (data/update/files) ставится тем же способом
+        old_app()
+        files = os.path.join(app, "data", "update", "files")
+        for rel, data in new[:6]:
+            path = os.path.join(files, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        with open(os.path.join(app, "data", "update", "ready.json"), "w") as f:
+            json.dump({"version": "2.0.0"}, f)
+        check(au.apply(app) == "2.0.0" and read("pult/engine.py") == "new = 2\n"
+              and not os.path.exists(os.path.join(app, "pult", "gone_module.py")), "скачанное обновление встало")
+        # не встало — версия прежняя, записка для журнала
+        old_app()
+        os.makedirs(os.path.join(files, "pult"))
+        with open(os.path.join(files, "pult", "engine.py"), "wb") as f:
+            f.write(b"def broken(:\n")
+        with open(os.path.join(app, "data", "update", "ready.json"), "w") as f:
+            json.dump({"version": "2.0.0"}, f)
+        check(au.apply(app) == "" and read("pult/engine.py") == "old = 1\n"
+              and os.path.isfile(os.path.join(app, "data", "update-failed.txt")), "битое скачанное обновление не встало, записка есть")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Код: нет необъявленных имён (ошибки вида «name … is not defined»)")
 def t_names():
     import builtins
@@ -5225,12 +5561,12 @@ def t_i18n_static():
     import re
     cyr = re.compile("[А-Яа-яЁё]")
     # служебные слова (поиск по тексту, внутренние статусы, названия сервисов) показывать не нужно
-    skip_funcs = {"problem_report", "_busy_kind", "status_code", "human_bytes", "describe", "_collect_report",
+    skip_funcs = {"problem_report", "_busy_kind", "_kind_of", "status_code", "human_bytes", "describe", "_collect_report",
                   "_hours_text"}
     skip_strings = set(links.STUB_WORDS) | {s["name"] for s in services.SERVICES} | {
         "Enigma", "работает", "не отвечает", "не поддерживается", "сообщение провайдера", "ошибка настроек",
         "ошибка ядра", "медленно/обрыв", "проверяю…", "замер скорости…", "перестал отвечать", "<ссылка на подписку>",
-        "Провайдер:", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
+        "Провайдер:", "Загрузки", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
         *subscription.BLOCK_PAGE_MARKS, "страницу блокировки", *xray.VIRUS_WORDS,
         __import__("pult.collect", fromlist=["x"])._IMPORTANT.pattern}
     i18n.set_lang("en")

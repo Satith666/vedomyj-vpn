@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, quote
 
 from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
-from . import geofile, links
+from . import conflicts, geofile, links
 from .links import Server, is_private_host, parse_link
 from .settings import Settings
 from .xray import Paths, XrayError, XrayProcess
@@ -79,12 +79,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._busy = threading.Lock()
         self._conn_lock = threading.RLock()
         self.busy_text = ""
+        self.busy_title = ""     # название задачи (busy_text меняется по ходу — это текущий шаг)
+        self._bg_user = False    # задачу начал человек (её не вытесняет автоматика)
         self.stop_event = threading.Event()
         # Вторая очередь — короткие действия с VPN (подключить, отключить, сменить сервер, применить настройки).
         # Идёт параллельно с долгими задачами: пока подбирается zapret или качаются списки, VPN можно
         # включать и переключать. Само ядро запускается и останавливается под _conn_lock — по очереди.
         self._conn_busy = threading.Lock()
         self.conn_text = ""
+        self.conn_title = ""
+        self._conn_user = False
         self.conn_stop = threading.Event()
         self._lane = threading.local()
         self.logs: collections.deque = collections.deque(maxlen=500)
@@ -101,6 +105,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.update_file: dict | None = None  # 1.33: найденный в «Загрузках» файл обновления (из Telegram)
         self._update_file_told = ""
         self.window_sizer = None  # 1.34.3: размер окна программы (pult/winsize.py; есть только в Windows)
+        self.conflicts_on = conflicts.IS_WINDOWS  # 1.35: искать чужой zapret и другие VPN (в самопроверке — в своём тесте)
         self.hot_apply_on = True  # 1.34: менять настройки ядра на лету (_hot_apply); в самопроверке — в своём тесте
         self.geo_file: dict | None = None  # 1.34: найденный в «Загрузках» файл списков сайтов (из Telegram)
         self._geo_file_told = ""
@@ -203,13 +208,19 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     # ---------- проблемы (жёлтый значок в интерфейсе) ----------
 
+    # 1.35: кнопка в карточке проблемы — только эти действия (окно шлёт их как обычные действия)
+    PROBLEM_ACTIONS = {"conflicts_stop": "Остановить", "dpi_redownload": "Скачать заново", "awg_from_file": "Взять из «Загрузок»"}
+
     def problem(self, key: str, title: str, detail: str = "", where: str = "", fix: str = "",
-                level: str = "warn") -> None:
-        """Программа не справляется с чем-то важным — показываем значок с объяснением."""
+                level: str = "warn", action: str = "") -> None:
+        """Программа не справляется с чем-то важным — показываем значок с объяснением.
+        action — кнопка в карточке (из PROBLEM_ACTIONS), например «Остановить» для чужого zapret."""
         old = self.problems.get(key)
         self.problems[key] = {"key": key, "title": title, "detail": str(detail)[:600], "where": where, "fix": fix,
                               "level": level, "since": old["since"] if old else time.time(),
                               "count": (old["count"] + 1) if old else 1}
+        if action in self.PROBLEM_ACTIONS:
+            self.problems[key]["action"] = {"act": action, "label": self.PROBLEM_ACTIONS[action]}
         if not old:
             self.log("Проблема: " + title + (f" — {detail}" if detail else ""))
             self.errors.record("problem", title, str(detail), where=key)
@@ -231,8 +242,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def problems_list(self) -> list[dict]:
         out = []
         for p in sorted(self.problems.values(), key=lambda x: (x["level"] != "error", x["since"])):
-            out.append({k: (i18n.tr(v) if isinstance(v, str) and k in ("title", "detail", "where", "fix") else v)
-                        for k, v in p.items()})
+            item = {k: (i18n.tr(v) if isinstance(v, str) and k in ("title", "detail", "where", "fix") else v)
+                    for k, v in p.items()}
+            if isinstance(item.get("action"), dict):
+                item["action"] = dict(item["action"], label=i18n.tr(item["action"]["label"]))
+            out.append(item)
         return out
 
     def problem_report(self) -> str:
@@ -296,58 +310,82 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _in_conn_lane(self) -> bool:
         return getattr(self._lane, "name", "") == "conn"
 
+    PREEMPT_WAIT = 20.0  # с: столько задача человека ждёт, пока остановится фоновая автоматика
+
     def run_task(self, title: str, func, *args, lane: str = "bg", user: bool = False) -> bool:
         """Запускает операцию в фоне. lane="conn" — действия с VPN (подключение, смена сервера, применение
         настроек): они идут параллельно с долгими задачами (lane="bg"). В каждой очереди — одна задача за раз.
-        user=True — задачу начал человек (кнопкой), а не автоматика: так и пишется в журнале подключения."""
+        user=True — задачу начал человек (кнопкой), а не автоматика: так и пишется в журнале подключения.
+        1.35: очередь занята автоматикой (автообновление, фоновый подбор…), а нажал человек — автоматика
+        останавливается, и задача человека начинается следом, без «Подожди»."""
         conn = lane == "conn"
         lock = self._conn_busy if conn else self._busy
+        stop = self.conn_stop if conn else self.stop_event
         if not lock.acquire(blocking=False):
-            self.notify("error", text=f"Подожди: сейчас выполняется «{self.conn_text if conn else self.busy_text}».")
-            return False
-
-        def worker():
-            self._lane.name = "conn" if conn else "bg"
-            self._lane.task, self._lane.user, self._lane.why = title, user, ""
-            if user and conn:
-                self.note_user_conn()  # человек сам что-то делает с VPN — автоматика минуту молчит
-            if conn:
-                self.conn_text = title
-                self.conn_stop.clear()
-                self.notify("conn", active=True, text=title)
-            else:
-                self.busy_text = title
-                self.stop_event.clear()
-                self.notify("busy", active=True, text=title)
-            try:
-                func(*args)
-            except Busy:
-                pass
-            except Cancelled:
-                self.log("Остановлено.")
-                self.notify("info", text="Остановлено.")
-            except Exception as exc:  # показываем человеку понятную ошибку
-                if errorlog.is_bug(exc):
-                    self.errors.record_exc(exc, f"задача: {title}")
-                self.log(f"Ошибка: {exc}")
-                self.notify("error", text=str(exc))
-                self.problem("task:" + title, f"Не получилось: {title}", str(exc), where=title,
-                             fix="Повтори действие. Если ошибка повторяется — скопируй отчёт и пришли его.")
-            else:
-                self.resolve("task:" + title)
-            finally:
-                if conn:
-                    self.conn_text = ""
-                    lock.release()
-                    self.notify("conn", active=False, text="")
-                else:
-                    self.busy_text = ""
-                    lock.release()
-                    self.notify("busy", active=False, text="")
-                self.save()
-
-        threading.Thread(target=worker, daemon=True).start()
+            running_user = self._conn_user if conn else self._bg_user
+            if not user or running_user:
+                self.notify("error", text=f"Подожди: сейчас выполняется «{self.conn_text if conn else self.busy_text}».")
+                return False
+            self.log(f"Останавливаю «{self.conn_title if conn else self.busy_title}» (автоматика), чтобы выполнить «{title}».")
+            stop.set()
+            threading.Thread(target=self._task_after_preempt, args=(lock, title, func, args, conn, user),
+                             daemon=True).start()
+            return True
+        threading.Thread(target=self._task_worker, args=(lock, title, func, args, conn, user), daemon=True).start()
         return True
+
+    def _task_after_preempt(self, lock, title, func, args, conn, user) -> None:
+        if lock.acquire(timeout=self.PREEMPT_WAIT):
+            self._task_worker(lock, title, func, args, conn, user)
+            return
+        self.log(f"Автоматика не остановилась за {int(self.PREEMPT_WAIT)} с — «{title}» не начато. "
+                 "Если так повторяется, нажми «Выгрузить процессы» в «Ещё».")
+        self.notify("error", text=f"Подожди: сейчас выполняется «{self.conn_text if conn else self.busy_text}».")
+
+    def _task_worker(self, lock, title, func, args, conn, user) -> None:
+        """Тело фоновой задачи; lock уже взят и здесь отпускается."""
+        self._lane.name = "conn" if conn else "bg"
+        self._lane.task, self._lane.user, self._lane.why = title, user, ""
+        if user and conn:
+            self.note_user_conn()  # человек сам что-то делает с VPN — автоматика минуту молчит
+        if conn:
+            self.conn_text = self.conn_title = title
+            self._conn_user = user
+            self.conn_stop.clear()
+            self.notify("conn", active=True, text=title)
+        else:
+            self.busy_text = self.busy_title = title
+            self._bg_user = user
+            self.stop_event.clear()
+            self.notify("busy", active=True, text=title)
+        try:
+            func(*args)
+        except Busy:
+            pass
+        except Cancelled:
+            self.log("Остановлено.")
+            self.notify("info", text="Остановлено.")
+        except Exception as exc:  # показываем человеку понятную ошибку
+            if errorlog.is_bug(exc):
+                self.errors.record_exc(exc, f"задача: {title}")
+            self.log(f"Ошибка: {exc}")
+            self.notify("error", text=str(exc))
+            self.problem("task:" + title, f"Не получилось: {title}", str(exc), where=title,
+                         fix="Повтори действие. Если ошибка повторяется — скопируй отчёт и пришли его.")
+        else:
+            self.resolve("task:" + title)
+        finally:
+            if conn:
+                self.conn_text = self.conn_title = ""
+                self._conn_user = False
+                lock.release()
+                self.notify("conn", active=False, text="")
+            else:
+                self.busy_text = self.busy_title = ""
+                self._bg_user = False
+                lock.release()
+                self.notify("busy", active=False, text="")
+            self.save()
 
     def check_stop(self) -> None:
         if (self.conn_stop if self._in_conn_lane() else self.stop_event).is_set():
@@ -361,16 +399,35 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.busy_text = text
         self.notify("busy", active=True, text=text)
 
+    STOP_GRACE = 15.0  # с: задача не остановилась за это время — подсказка про «Выгрузить процессы»
+
     def stop_current(self) -> None:
-        """Кнопка «Остановить»: долгая фоновая задача, а если её нет — подключение."""
+        """Кнопка «Остановить»: всё, что сейчас выполняется, — и долгая задача, и подключение.
+        (До 1.35 останавливалась только долгая задача, а подключение шло дальше — «Стоп не работает».)"""
+        watch = []
         if self.bg_busy():
             self.stop_event.set()
+            watch.append(("bg", self.busy_title))
             self.busy_text = "Останавливаю"
             self.notify("busy", active=True, text=self.busy_text)
-        elif self.conn_busy():
+        if self.conn_busy():
             self.conn_stop.set()
+            watch.append(("conn", self.conn_title))
             self.conn_text = "Останавливаю"
             self.notify("conn", active=True, text=self.conn_text)
+        if watch:
+            threading.Thread(target=self._stop_watch, args=(watch,), daemon=True).start()
+
+    def _stop_watch(self, watch: list) -> None:
+        time.sleep(self.STOP_GRACE)
+        stuck = [title for lane, title in watch
+                 if title and (self.conn_title if lane == "conn" else self.busy_title) == title
+                 and (self.conn_busy() if lane == "conn" else self.bg_busy())]
+        if stuck:
+            text = (f"«{stuck[0]}» не останавливается. Подожди ещё немного или нажми «Ещё» → «Выгрузить процессы» — "
+                    "это остановит всё сразу.")
+            self.log(text)
+            self.notify("error", text=text)
 
     def save(self) -> None:
         self.settings["results"] = {s.key: s.result for s in self.servers if s.result}
@@ -385,6 +442,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.safe_start_begin()  # прошлые запуски падали — этот без необязательной автоматики (protect.py)
         if self.safe_mode:
             self.settings.overlay = {k: False for k in protect.SAFE_OFF}
+        self.livecheck_cleanup()
+        self._update_failed_note()
         if xray.kill_stale(self.paths):
             self.log("Остановлен Xray, оставшийся от прошлого запуска.")
         self._install_pending_core()
@@ -1367,6 +1426,45 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             return r.returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
+
+    def _update_failed_note(self) -> None:
+        """Скачанное обновление не встало (файл занят и т. п.) — установщик оставил записку: сказать об этом."""
+        path = os.path.join(self.paths.data_dir, "update-failed.txt")
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read(400).strip()
+            os.remove(path)
+        except OSError:
+            return
+        self.log(f"Обновление не установилось, осталась прежняя версия: {text}. Программа скачает его снова; "
+                 "если повторится — поставь архив через «Обновить.bat».")
+
+    def livecheck_cleanup(self) -> bool:
+        """1.35: «Проверку всего» прервали (закрыли окно, выключили компьютер) — убрать, что от неё осталось:
+        её процессы (по полному пути к нашим файлам), туннель AmneziaWG, копию папки data с подписками.
+        Сама проверка работает на копии data — у неё этот шаг пропускается."""
+        import shutil
+        if os.path.normcase(os.path.abspath(self.paths.data_dir)) != \
+                os.path.normcase(os.path.abspath(os.path.join(self.paths.app_dir, "data"))):
+            return False
+        if unload.livecheck_state(self.paths.app_dir) != "leftover":
+            return False
+        mark = unload.read_livecheck_mark(self.paths.app_dir) or {}
+        killed = []
+        if unload.IS_WINDOWS:
+            try:
+                killed += unload.kill_in_dir(self.paths.bin_dir, {os.getpid()})
+            except Exception as exc:  # noqa: BLE001 — уборка не должна мешать запуску
+                self.log(f"Уборка после «Проверки всего»: {exc}")
+        if mark.get("awg") and self.awg.client and self.awg.running():
+            try:
+                self.admin.run("awg", ["/uninstalltunnelservice", amneziawg.TUNNEL])
+                killed.append("AmneziaWG")
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Уборка после «Проверки всего»: AmneziaWG — {exc}")
+        shutil.rmtree(unload.livecheck_dir(self.paths.app_dir), ignore_errors=True)
+        self.log("Убрал то, что осталось от прерванной «Проверки всего»" + (f": {', '.join(sorted(set(killed)))}." if killed else "."))
+        return True
 
     def own_exes(self) -> list[str]:
         """Файлы программ, которые запускает программа: по ним «Выгрузить процессы» ищет зависшие."""
@@ -3640,6 +3738,108 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             return {"mode": "warp", "outbound": self._warp_accel_ob, "domains": self.dpi_domains()}
         return None
 
+    # ---------- 1.35: чужой обход замедлений и другие VPN ----------
+
+    CONFLICTS_TTL = 120  # с: свежесть последней проверки (её зовут перед запуском zapret)
+
+    def conflicts_check(self, force: bool = False) -> dict:
+        """Ищет чужой zapret / GoodbyeDPI и включённые адаптеры других VPN; показывает или убирает «!»."""
+        now = time.time()
+        last = getattr(self, "_conflicts", None)
+        if last and not force and now - last.get("at", 0) < self.CONFLICTS_TTL:
+            return last
+        own = [self.paths.bin_dir]
+        res = dict(conflicts.scan(own), at=now)
+        res["adapters"] = [] if self.awg_active else conflicts.vpn_adapters()
+        self._conflicts = res
+        if res["dpi"]:
+            names = ", ".join(res["dpi"])
+            self.problem("foreign_dpi", f"Работает чужой обход замедлений: {names}",
+                         "Два обхода сразу (свой Zapret программы и чужой) портят друг другу пакеты: YouTube и Discord "
+                         "то открываются, то нет.", where="Ускорение",
+                         fix="Нажми «Остановить» — программа остановит его (службу переведёт на ручной запуск, "
+                             "вернуть можно в её программе).", action="conflicts_stop")
+        else:
+            self.resolve("foreign_dpi")
+        if res["adapters"]:
+            who = ", ".join(res["vpn"]) or ", ".join(res["adapters"])
+            self.problem("other_vpn", f"Включён другой VPN: {who}",
+                         "Два VPN сразу перехватывают одни и те же маршруты — сайты могут идти мимо Enigma или не "
+                         "открываться совсем.", where="Подключение", fix="Выключи другой VPN (или закрой его программу).")
+        else:
+            self.resolve("other_vpn")
+        return res
+
+    DPI_TITLE_FILES = {"zapret": "Zapret", "byedpi": "ByeDPI"}
+
+    def dpi_files_check(self, error: str = "") -> list[str]:
+        """1.35: файлы Zapret или ByeDPI пропали (их удалил антивирус) — «!» с инструкцией и «Скачать заново».
+        error — текст ошибки запуска: «файл содержит вирус» тоже значит антивирус."""
+        broken = [w for w in ("zapret", "byedpi") if dpi.missing_files(self.dpi_paths, w)]
+        if error and dpi.looks_quarantined(error):
+            broken = broken or [w for w in ("zapret", "byedpi") if self.DPI_TITLE_FILES[w] in error or w in error.lower()] \
+                or ["zapret"]
+        if not broken:
+            self.resolve("av_deleted")
+            return []
+        names = ", ".join(self.DPI_TITLE_FILES[w] for w in broken)
+        files = sorted({f for w in broken for f in dpi.missing_files(self.dpi_paths, w)})
+        self.problem("av_deleted", f"Антивирус удалил файлы {names}",
+                     (("Не хватает: " + ", ".join(files[:6]) + ". ") if files else "") +
+                     "Это обычное дело: антивирусы не любят программы, которые меняют сетевые пакеты (WinDivert).",
+                     where="Ускорение",
+                     fix=f"Добавь папку {self.paths.bin_dir} в исключения антивируса (Безопасность Windows → Защита от "
+                         "вирусов и угроз → Управление настройками → Исключения), потом нажми «Скачать заново».",
+                     level="error", action="dpi_redownload")
+        return broken
+
+    def dpi_redownload(self) -> str:
+        """Кнопка «Скачать заново»: заново скачать Zapret и ByeDPI, у которых пропали файлы, и включить ускорение."""
+        broken = [w for w in ("zapret", "byedpi") if dpi.missing_files(self.dpi_paths, w)] or \
+            [w for w in ("zapret", "byedpi") if self.dpi_errors.get(w) and dpi.looks_quarantined(self.dpi_errors[w])]
+        if not broken:
+            broken = ["zapret"] if self.dpi_main() == "zapret" else ["byedpi"]
+        for which in broken:
+            if which == "zapret" and not self.dpi_supported:
+                continue
+            self.progress(f"Скачиваю {self.DPI_TITLE_FILES[which]} заново")
+            if which == "zapret":
+                ver = self._fetch_any(lambda p: dpi.download_zapret(self.dpi_paths, p), "zapret")
+            else:
+                ver = self._fetch_any(lambda p: dpi.download_byedpi(self.dpi_paths, p), "ByeDPI")
+            self.log(f"{self.DPI_TITLE_FILES[which]} скачан заново: версия {ver or '?'}.")
+        still = self.dpi_files_check()
+        if still:
+            raise RuntimeError("Файлы снова пропали — антивирус удаляет их сразу. Добавь папку программы в исключения "
+                               "антивируса и нажми «Скачать заново» ещё раз.")
+        if self.dpi_main() != "off":
+            self.start_dpi(verify=True)
+        return ", ".join(self.DPI_TITLE_FILES[w] for w in broken)
+
+    def _conflicts_quiet(self) -> None:
+        try:
+            self.dpi_files_check()
+            self.conflicts_check(force=True)
+        except Exception as exc:
+            self.log(f"Проверка чужого обхода не удалась: {exc}")
+
+    def conflicts_stop(self) -> str:
+        """Кнопка «Остановить»: чужой обход — через помощника с правами (только службы и процессы из его списка)."""
+        from .elevated import AdminError
+        self.progress("Останавливаю чужой обход замедлений")
+        try:
+            r = self.admin.run("stop_foreign_dpi", [])
+        except AdminError as exc:
+            raise RuntimeError(f"Не получилось остановить: {exc}") from exc
+        if not r.get("ok"):
+            raise RuntimeError(f"Не получилось остановить: {r.get('error') or 'неизвестная ошибка'}")
+        what = ", ".join(list(r.get("stopped") or []) + list(r.get("killed") or [])) or "ничего не нашлось"
+        self.log(f"Чужой обход замедлений остановлен: {what}.")
+        res = self.conflicts_check(force=True)
+        if not res["dpi"] and self.dpi_main() == "zapret" and self.dpi_supported:
+            self.start_dpi(verify=True)  # теперь Zapret программы работает один — включаем заново
+        return what
+
     def _set_dpi_mode(self, mode: str, force: bool = False) -> None:
         """force — способ тот же, но путь другой (например, WARP с другими обманками): ядро перезапустить."""
         changed = mode != self.dpi_mode
@@ -3888,6 +4088,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "warp": bool(self.paths.xray_exists() and (verify or self.own_warp())),
         }
         mode, fallback, checked = "", "", None
+        self.dpi_files_check()  # 1.35: антивирус удалил файлы — сразу «!» с «Скачать заново» (проверка — список файлов)
+        if ready["zapret"] and self.dpi_supported and self.conflicts_on:
+            try:
+                self.conflicts_check()  # 1.35: чужой zapret или GoodbyeDPI — сразу «!» с кнопкой «Остановить»
+            except Exception as exc:  # проверка не должна мешать включению
+                self.log(f"Проверка чужого обхода не удалась: {exc}")
         for name in [n for n in order if ready[n]]:
             try:
                 if name == "zapret":
@@ -3911,6 +4117,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             except (dpi.DpiError, RuntimeError, OSError) as exc:
                 self.dpi_errors[name] = str(exc)
                 self.log(f"{self.DPI_TITLES[name]}: {exc}")
+                if dpi.looks_quarantined(str(exc)):
+                    self.dpi_files_check(f"{self.DPI_TITLES[name]}: {exc}")
                 continue
             if not verify:
                 mode = name
@@ -5213,6 +5421,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             threading.Thread(target=self.geo_file_scan, daemon=True).start()
         if tick % 3600 == 90:
             threading.Thread(target=self._clock_check, daemon=True).start()
+        if tick % 1800 == 45 and self.conflicts_on:  # 1.35: чужой обход и другие VPN — через 45 с после запуска и раз в 30 мин
+            threading.Thread(target=self._conflicts_quiet, daemon=True).start()
         if tick % 21600 == 240 and self.settings.get("cert_watch", True):
             threading.Thread(target=self._cert_watch, daemon=True).start()
         if tick % 300 == 60 and self.whitelist_mode:
@@ -6073,8 +6283,14 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     "tuic": "TUIC", "anytls": "AnyTLS", "amneziawg": "AmneziaWG", "wireguard": "WARP"}
 
     def _busy_kind(self) -> str:
-        """Что именно сейчас выполняется — чтобы интерфейс показал «Остановить» на нужной кнопке."""
-        t = self.busy_text
+        """Что именно сейчас выполняется — чтобы интерфейс показал «Остановить» на нужной кнопке.
+        1.35: сначала по названию задачи (оно не меняется), потом по текущему шагу. Раньше — только по шагу:
+        «Автонастройка» на шаге «Проверяю серверы» превращалась в «test», и «Остановить» пропадала с её кнопки."""
+        return self._kind_of(self.busy_title) if self._kind_of(self.busy_title) != "other" else self._kind_of(self.busy_text)
+
+    @staticmethod
+    def _kind_of(t: str) -> str:
+        t = t or ""
         for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
                            ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
                            ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"),

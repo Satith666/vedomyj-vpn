@@ -25,6 +25,10 @@ def _apply_update() -> str:
     """Скачанное обновление ставится до загрузки кода программы — новая версия запускается целиком новой."""
     import importlib.util
     path = os.path.join(APP_DIR, "pult", "apply_update.py")
+    # 1.35: установщик из самого обновления — ставит по правилам новой версии
+    staged = os.path.join(APP_DIR, "data", "update", "files", "pult", "apply_update.py")
+    if os.path.isfile(staged):
+        path = staged
     if not os.path.isdir(os.path.join(APP_DIR, "data", "update")) or not os.path.isfile(path):
         return ""
     try:
@@ -38,7 +42,7 @@ def _apply_update() -> str:
 
 UPDATED_TO = _apply_update()
 
-from pult import autostart, errorlog  # noqa: E402
+from pult import autostart, errorlog, unload  # noqa: E402
 from pult.engine import Engine  # noqa: E402
 from pult.tray import Tray  # noqa: E402
 from pult.winsize import MinSize  # noqa: E402
@@ -104,6 +108,14 @@ def existing_instance(ui_file: str) -> str | None:
     return None
 
 
+def _message(title: str, text: str) -> None:
+    if IS_WINDOWS:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
+    else:
+        print(text)
+
+
 def _arg_hours(flag: str) -> float:
     """--collect 24 → 24.0; флаг без числа — 24; нет флага — 0."""
     if flag not in sys.argv:
@@ -144,6 +156,12 @@ def main() -> None:
                 open_window(url, profile_dir)  # окно закрыто пин-кодом — включить сбор можно в самом окне
             return
         open_window(url, profile_dir)
+        return
+
+    if unload.livecheck_state(APP_DIR) == "running":
+        # 1.35: «Проверка всего» сама включает и выключает VPN — две программы сразу мешали бы друг другу
+        _message("Enigma", "Сейчас идёт «Проверка всего». Дождись её конца (отчёт откроется сам) "
+                           "или закрой её окно — и запусти Enigma снова.")
         return
 
     token = secrets.token_urlsafe(24)

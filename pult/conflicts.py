@@ -1,0 +1,94 @@
+"""1.35: что на компьютере мешает программе — чужой обход замедлений (zapret, GoodbyeDPI) и другие VPN-программы.
+
+Два WinDivert сразу (свой zapret и чужой) портят друг другу пакеты: YouTube то открывается, то нет, а человек
+видит «ускорение не работает». Другой VPN перехватывает маршруты, и сайты идут не через программу.
+Чужой обход программа может остановить сама (через помощника с правами: только службы и процессы из списка ниже,
+никаких путей и имён со стороны). Другие VPN — только называет: закрыть их человек решает сам.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+
+IS_WINDOWS = os.name == "nt"
+NO_WINDOW = 0x08000000
+
+from .admin_helper import FOREIGN_DPI_EXES as DPI_EXES, FOREIGN_DPI_SERVICES as DPI_SERVICES  # noqa: E402
+
+# чужой обход замедлений: процессы и службы (Flowseal ставит службу «zapret», GoodbyeDPI — «GoodbyeDPI»)
+# другие VPN-клиенты: имя процесса → как назвать человеку
+VPN_EXES = {
+    "happ.exe": "Happ", "v2rayn.exe": "v2rayN", "nekoray.exe": "NekoRay", "nekobox.exe": "NekoBox",
+    "hiddify.exe": "Hiddify", "throne.exe": "Throne", "amneziavpn.exe": "AmneziaVPN", "outline.exe": "Outline",
+    "clash-verge.exe": "Clash Verge", "clash verge.exe": "Clash Verge", "mihomo-party.exe": "Mihomo Party",
+    "karing.exe": "Karing", "v2raytun.exe": "v2RayTun", "invisible man - xray.exe": "Invisible Man",
+    "windscribe.exe": "Windscribe", "protonvpn.exe": "Proton VPN", "nordvpn.exe": "NordVPN",
+    "expressvpn.exe": "ExpressVPN", "openvpn-gui.exe": "OpenVPN", "wireguard.exe": "WireGuard",
+}
+
+
+def _ps(cmd: str, timeout: float = 20.0) -> str:
+    try:
+        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
+                              text=True, timeout=timeout, creationflags=NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _json_list(text: str) -> list:
+    try:
+        data = json.loads(text) if text.strip() else []
+    except ValueError:
+        return []
+    return data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+
+
+def processes(names: tuple[str, ...]) -> list[dict]:
+    """[{"name", "pid", "path"}] запущенных процессов с этими именами (без регистра)."""
+    if not IS_WINDOWS or not names:
+        return []
+    flt = " or ".join(f"Name='{n}'" for n in names if "'" not in n)
+    out = _ps(f'Get-CimInstance Win32_Process -Filter "{flt}" -ErrorAction SilentlyContinue | '
+              "Select-Object ProcessId,Name,ExecutablePath | ConvertTo-Json -Compress")
+    return [{"name": str(x.get("Name") or "").lower(), "pid": int(x.get("ProcessId") or 0),
+             "path": str(x.get("ExecutablePath") or "")} for x in _json_list(out)]
+
+
+def services(names: tuple[str, ...]) -> list[str]:
+    """Имена запущенных служб из списка."""
+    if not IS_WINDOWS:
+        return []
+    lst = ",".join(f"'{n}'" for n in names)
+    out = _ps(f"Get-Service -Name {lst} -ErrorAction SilentlyContinue | Where-Object {{ $_.Status -eq 'Running' }} | "
+              "ForEach-Object { $_.Name }")
+    want = {n.lower(): n for n in names}
+    return [want[ln.strip().lower()] for ln in out.splitlines() if ln.strip().lower() in want]
+
+
+def _own(path: str, own_dirs: list[str]) -> bool:
+    p = os.path.normcase(os.path.abspath(path)) if path else ""
+    return bool(p) and any(p.startswith(os.path.normcase(os.path.abspath(d)) + os.sep) for d in own_dirs if d)
+
+
+def scan(own_dirs: list[str]) -> dict:
+    """{"dpi": [названия чужого обхода], "dpi_pids": [...], "services": [...], "vpn": [названия VPN]}.
+    Свои процессы (из папок программы) не считаются."""
+    procs = processes(DPI_EXES + tuple(VPN_EXES))
+    dpi = [p for p in procs if p["name"] in DPI_EXES and not _own(p["path"], own_dirs)]
+    vpn = sorted({VPN_EXES[p["name"]] for p in procs if p["name"] in VPN_EXES})
+    svcs = services(DPI_SERVICES)
+    names = sorted({"GoodbyeDPI" if p["name"] == "goodbyedpi.exe" else "zapret" for p in dpi} | set(svcs))
+    return {"dpi": names, "dpi_pids": [p["pid"] for p in dpi], "services": svcs, "vpn": vpn}
+
+
+def vpn_adapters(own_name: str = "VedomyjVPN") -> list[str]:
+    """Включённые адаптеры туннелей других VPN (описания). Свой адаптер TUN не считается."""
+    if not IS_WINDOWS:
+        return []
+    from .tun import TUNNEL_RX
+    out = _ps("Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and "
+              f"$_.Name -ne '{own_name}' -and $_.InterfaceDescription -match '{TUNNEL_RX}' }} | "
+              "ForEach-Object { $_.InterfaceDescription }")
+    return sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
