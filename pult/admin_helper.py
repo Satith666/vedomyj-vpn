@@ -335,6 +335,8 @@ class Helper:
             return "" if not args else "неверные параметры"
         if kind == "tun_cleanup":
             return "" if not args else "неверные параметры"
+        if kind == "awg_log":
+            return "" if not args else "неверные параметры"
         if kind == "awg_unpack":
             if len(args) != 1 or not isinstance(args[0], str):
                 return "неверные параметры"
@@ -384,6 +386,15 @@ class Helper:
             return self._stop_foreign_dpi()
         if kind == "tun_cleanup":
             return self._tun_cleanup()
+        if kind == "awg_log":
+            exe = self.awg_exe()
+            if not exe:
+                return {"ok": False, "error": "клиент AmneziaWG не установлен"}
+            try:
+                r = self._exec([exe, "/dumplog"], 20)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, "log": (r.stdout or b"").decode("utf-8", "replace")[-12000:]}
         exe = self.awg_exe()
         if not exe:
             return {"ok": False, "error": "клиент AmneziaWG не установлен"}

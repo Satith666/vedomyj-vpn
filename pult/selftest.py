@@ -496,6 +496,7 @@ def make_engine(tmp: str):
                       warp_fallback=False)  # запасной WARP (регистрация у Cloudflare) — только в своём тесте
     e.events = events
     e.conflicts_on = False  # 1.35: поиск чужого zapret и других VPN — в своём тесте
+    e.awg_verify_on = False  # 1.35.1: проверка интернета через AmneziaWG — в своём тесте
     e.hot_apply_on = False  # 1.34: правка ядра на лету — в своём тесте (поддельное ядро не меняет поведение по API)
     e._fam_dht_loop_on = False  # «Семья» через сеть торрентов — без настоящей сети (свой тест зовёт family_dht_tick сам)
     # 1.29: роутер настоящей сети (на Windows в GitHub он есть) и настоящая очистка DNS — только в своём тесте:
@@ -1629,6 +1630,72 @@ def t_tun_adapter_taken():
         check(runs == ["tun_cleanup"] and calls == ["xray", None], f"не убралось — через системный прокси: {calls}")
         check(any(p["key"] == "tun" for p in e.problems_list()), "и «!» с причиной")
     finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("1.35.1 AmneziaWG: движок из файла в «Загрузках», понятная причина, если интернет через туннель не пошёл")
+def t_awg_file_verify():
+    from pult import amneziawg as awgmod, update as updmod
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    old = (updmod.download_dirs, netutil.http_ping)
+    try:
+        dl = os.path.join(tmp, "Загрузки")
+        os.makedirs(dl)
+        for n in ("amneziawg-amd64-1.0.0.msi", "amneziawg-amd64-2.0.1 (1).msi", "amneziawg-arm64-9.0.0.msi",
+                  "amneziawg-amd64-2.0.1.msi.exe", "evil-amneziawg-amd64-3.0.0.msi"):
+            with open(os.path.join(dl, n), "wb") as f:
+                f.write(b"msi")
+        found = awgmod.find_msi_files([dl, os.path.join(tmp, "нет")], "amd64")
+        check([os.path.basename(x) for x in found] == ["amneziawg-amd64-2.0.1 (1).msi", "amneziawg-amd64-1.0.0.msi"],
+              f"установщик из «Загрузок»: только официальное имя, новые первыми: {found}")
+        check(awgmod.handshake_state("x vedomyj: Sending handshake initiation\nx vedomyj: Handshake did not complete after 5 seconds", "vedomyj") == "none"
+              and awgmod.handshake_state("vedomyj: Received handshake response", "vedomyj") == "ok"
+              and awgmod.handshake_state("", "vedomyj") == "", "журнал клиента: рукопожатие было или нет")
+        e = make_engine(tmp)
+        e.startup()
+        updmod.download_dirs = lambda: [dl]
+        runs = []
+
+        def fake_run(kind, args, timeout=40.0):
+            runs.append((kind, list(args)))
+            if kind == "awg_unpack":
+                check(os.path.dirname(args[0]) == e.awg.folder and os.path.basename(args[0]) == "amneziawg-amd64-2.0.1.msi",
+                      f"установщик скопирован в папку программы под своим именем: {args}")
+                return {"ok": True}
+            if kind == "awg_log":
+                return {"ok": True, "log": runs_log[0]}
+            return {"ok": True}
+        e.admin.run = fake_run
+        e.awg.refresh = lambda: True
+        check(e.awg_from_file() == "2.0.1" and e.settings["awg_engine_ver"] == "2.0.1", "движок из файла готов")
+        check(os.path.isfile(os.path.join(dl, "amneziawg-amd64-2.0.1 (1).msi")), "файл в «Загрузках» не трогается")
+        check("awg_from_file" in e.PROBLEM_ACTIONS, "кнопка «Взять из «Загрузок»» разрешена")
+        # интернет через туннель не пошёл
+        e.awg_verify_on = True
+        e.AWG_VERIFY_FOR = 0.2
+        netutil.http_ping = lambda *a, **k: {"ok": False, "error": "нет ответа"}
+        runs_log = ["2026 vedomyj: Sending handshake initiation\n2026 vedomyj: Handshake did not complete after 5 seconds, retrying"]
+        srv = links.parse_link("vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&pbk=x&sni=a#A")
+        downs = []
+        e._awg_down = lambda: downs.append(1)
+        try:
+            e._awg_verify(srv)
+            check(False, "без рукопожатия — ошибка")
+        except RuntimeError as exc:
+            check("рукопожатие" in str(exc) and "свежий конфиг" in str(exc) and downs, f"понятная причина, туннель выключен: {exc}")
+        runs_log[0] = "vedomyj: Received handshake response"
+        downs.clear()
+        e._awg_verify(srv)
+        probs = {p["key"]: p for p in e.problems_list()}
+        check("awg_dead" in probs and not downs, "сервер ответил, сайты не идут — «!», туннель не выключается")
+        netutil.http_ping = lambda *a, **k: {"ok": True, "ping_ms": 50}
+        e._awg_verify(srv)
+        check("awg_dead" not in {p["key"] for p in e.problems_list()}, "интернет пошёл — «!» уходит")
+    finally:
+        updmod.download_dirs, netutil.http_ping = old
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -2979,6 +3046,8 @@ def t_winsize():
     check(winsize.clamp_rect((100, 100, 400, 860), prev, 1.0) == (100, 100, 440, 760), "правый край упирается")
     check(winsize.clamp_rect((100, 500, 1280, 860), prev, 1.0) == (100, 340, 1180, 520), "верхний край упирается, нижний на месте")
     check(winsize.clamp_rect((100, 100, 400, 300), prev, 1.5) == (100, 100, 660, 780), "масштаб 150 %")
+    check(winsize.small_screen((0, 0, 1366, 728), 1.0) and not winsize.small_screen((0, 0, 1920, 1040), 1.0)
+          and winsize.small_screen((0, 0, 1920, 1040), 1.5), "маленький экран (и большой при масштабе 150 %) — компактный вид")
     m = winsize.MinSize()
     started = m.start()
     m.stop()

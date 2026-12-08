@@ -52,6 +52,12 @@ def clamp_rect(rect: tuple[int, int, int, int], prev: tuple[int, int, int, int] 
     return x, y, w, h
 
 
+def small_screen(work: tuple[int, int, int, int], scale: float) -> bool:
+    """Рабочая область меньше полного вида (1180 × 760 точек) — сразу компактный вид, чтобы ничего не обрезалось."""
+    w, h = (work[2] - work[0]) / (scale or 1.0), (work[3] - work[1]) / (scale or 1.0)
+    return w < FULL_W or h < FULL_H
+
+
 def target_rect(mode: str, rect: tuple[int, int, int, int], work: tuple[int, int, int, int], scale: float,
                 full: tuple[int, int] | None) -> tuple[int, int, int, int]:
     """Куда поставить окно (x, y, ширина, высота) для «compact» или «full»: левый верхний угол прежний,
@@ -77,6 +83,7 @@ class MinSize:
         self._req = ""            # «compact» / «full» — просьба из окна (кнопка в шапке)
         self._full: tuple[int, int] | None = None  # размер окна до компактного вида — чтобы вернуть
         self._live_ok = False     # упор при перетаскивании работает (иначе — поправка после того, как отпустили)
+        self._seen: set = set()   # окна, которые уже видели (компактный вид на маленьком экране — один раз)
 
     def request(self, mode: str) -> bool:
         if mode not in ("compact", "full") or os.name != "nt":
@@ -247,6 +254,24 @@ class MinSize:
                 if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
                     return True
                 scale = (get_dpi(hwnd) / 96.0) if get_dpi else 1.0
+                # 1.35.1: окно оказалось вне всех мониторов (второй монитор отключили) — вернуть на основной
+                if not user32.MonitorFromWindow(hwnd, 0):  # MONITOR_DEFAULTTONULL
+                    mi0 = MONITORINFO()
+                    mi0.cbSize = ctypes.sizeof(MONITORINFO)
+                    mon0 = user32.MonitorFromWindow(hwnd, 1)  # MONITOR_DEFAULTTOPRIMARY
+                    if mon0 and user32.GetMonitorInfoW(mon0, ctypes.byref(mi0)):
+                        user32.SetWindowPos(hwnd, None, mi0.rcWork.left + 40, mi0.rcWork.top + 40, 0, 0,
+                                            0x0001 | SWP_NOZORDER | SWP_NOACTIVATE)  # SWP_NOSIZE
+                    return True
+                # 1.35.1: маленький экран (ноутбук 1366 × 768 и меньше) — при первом показе сразу компактный вид
+                if hwnd not in self._seen:
+                    self._seen.add(hwnd)
+                    mi1 = MONITORINFO()
+                    mi1.cbSize = ctypes.sizeof(MONITORINFO)
+                    mon1 = user32.MonitorFromWindow(hwnd, 2)
+                    if not self._req and mon1 and user32.GetMonitorInfoW(mon1, ctypes.byref(mi1)) and small_screen(
+                            (mi1.rcWork.left, mi1.rcWork.top, mi1.rcWork.right, mi1.rcWork.bottom), scale or 1.0):
+                        self._req = "compact"
                 req, self._req = self._req, ""
                 if req and user32.IsZoomed(hwnd):
                     user32.ShowWindow(hwnd, 9)  # SW_RESTORE: развёрнутое на весь экран — сначала в обычное

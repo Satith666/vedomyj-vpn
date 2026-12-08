@@ -554,6 +554,8 @@ class UIServer:
             return True
         if action == "dpi_redownload":
             return task("Скачиваю ускорение заново", e.dpi_redownload)
+        if action == "awg_from_file":
+            return task("Ставлю движок AmneziaWG из «Загрузок»", e.awg_from_file)
         if action == "conflicts_stop":
             return task("Останавливаю чужой обход замедлений", e.conflicts_stop)
         if action == "window_size":

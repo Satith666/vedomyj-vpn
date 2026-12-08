@@ -74,6 +74,37 @@ def pick_msi(release: dict, cpu: str) -> dict:
     return {}
 
 
+def find_msi_files(dirs: list[str], cpu: str) -> list[str]:
+    """1.35.1: официальный установщик AmneziaWG, скачанный из канала (GitHub у человека может быть закрыт):
+    amneziawg-amd64-2.0.0.msi или «… (1).msi» (так Telegram называет повторную загрузку). Новые — первыми."""
+    rx = re.compile(rf"^amneziawg-{cpu}-(\d{{1,4}}(?:\.\d{{1,6}}){{1,3}})(?: \(\d{{1,3}}\))?\.msi$", re.I)
+    found = []
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            m = rx.match(n)
+            path = os.path.join(d, n)
+            if m and os.path.isfile(path) and os.path.getsize(path) < 64 * 1024 * 1024:
+                found.append((tuple(int(x) for x in m.group(1).split(".")), os.path.getmtime(path), path))
+    return [p for _v, _t, p in sorted(found, reverse=True)]
+
+
+def handshake_state(log: str, tunnel: str = "") -> str:
+    """По журналу клиента AmneziaWG: "ok" — сервер ответил на рукопожатие, "none" — рукопожатие так и не прошло,
+    "" — не понять (журнала нет)."""
+    lines = [ln for ln in (log or "").splitlines() if not tunnel or tunnel in ln][-120:]
+    ok = any("Received handshake response" in ln or "Keypair 1 created" in ln or "Receiving keepalive packet" in ln
+             for ln in lines)
+    if ok:
+        return "ok"
+    if any("Handshake did not complete" in ln or "Sending handshake initiation" in ln for ln in lines):
+        return "none"
+    return ""
+
+
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -184,10 +215,49 @@ class AwgMixin:
         raise RuntimeError("Для AmneziaWG нужен движок AmneziaWG. Включи «Свой движок AmneziaWG» (Настройки → Обновления) "
                            "или скачай программу AmneziaWG на GitHub («Движок → AmneziaWG → Скачать клиент»).")
 
+    def awg_from_file(self) -> str:
+        """1.35.1: движок AmneziaWG из файла в «Загрузках» (amneziawg-amd64-….msi из канала) — когда GitHub закрыт.
+        Файл копируется в data/awg, помощник проверяет подпись Amnezia и распаковывает. Путь из окна не принимается."""
+        from . import update
+        files = find_msi_files(update.download_dirs(), arch())
+        if not files:
+            raise RuntimeError(f"В «Загрузках» нет установщика AmneziaWG (amneziawg-{arch()}-….msi). Скачай его из канала "
+                               "или с GitHub и нажми ещё раз.")
+        src = files[0]
+        os.makedirs(self.awg.folder, exist_ok=True)
+        name = re.sub(r" \(\d{1,3}\)(?=\.msi$)", "", os.path.basename(src))
+        dst = os.path.join(self.awg.folder, name)
+        import shutil
+        shutil.copyfile(src, dst)
+        tag = re.search(r"-(\d[\d.]*)\.msi$", name).group(1)
+        self.progress("Распаковываю движок AmneziaWG (без установки)…")
+        self._awg_unpack(dst, tag)
+        self.resolve("awg_engine")
+        return tag
+
+    def _awg_unpack(self, path: str, tag: str) -> None:
+        try:
+            r = self.admin.run("awg_unpack", [path], timeout=240)
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if not r.get("ok"):
+            raise RuntimeError(f"Движок AmneziaWG не готов: {r.get('error') or 'помощник вернул ошибку'}.")
+        if not self.awg.refresh():
+            raise RuntimeError("Движок AmneziaWG распакован, но не найден — попробуй ещё раз.")
+        self.settings["awg_engine_ver"] = tag
+        self.save()
+        self.log(f"Движок AmneziaWG {tag} готов (официальный, без установки отдельной программы).")
+
     def awg_engine_get(self) -> str:
-        """Скачать официальный установщик AmneziaWG и распаковать движок без установки (через помощника)."""
-        from . import dpi, netutil
+        """Скачать официальный установщик AmneziaWG и распаковать движок без установки (через помощника).
+        1.35.1: GitHub закрыт — берётся установщик из «Загрузок»; нет и его — «!» с кнопкой «Взять из «Загрузок»»."""
+        from . import dpi, netutil, update
         cpu = arch()
+        if find_msi_files(update.download_dirs(), cpu):
+            return self.awg_from_file()
         self.progress("Скачиваю движок AmneziaWG (официальный, ~4 МБ)…")
         os.makedirs(self.awg.folder, exist_ok=True)
 
@@ -204,22 +274,16 @@ class AwgMixin:
                 raise RuntimeError("скачанный установщик AmneziaWG повреждён (не совпала контрольная сумма GitHub)")
             return path, str(release.get("tag_name") or "")
 
-        path, tag = self._fetch_any(job, "AmneziaWG")
         try:
-            self.progress("Распаковываю движок AmneziaWG (без установки)…")
-            r = self.admin.run("awg_unpack", [path], timeout=240)
-        finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        if not r.get("ok"):
-            raise RuntimeError(f"Движок AmneziaWG не готов: {r.get('error') or 'помощник вернул ошибку'}.")
-        if not self.awg.refresh():
-            raise RuntimeError("Движок AmneziaWG распакован, но не найден — попробуй ещё раз.")
-        self.settings["awg_engine_ver"] = tag
-        self.save()
-        self.log(f"Движок AmneziaWG {tag} готов (официальный, без установки отдельной программы).")
+            path, tag = self._fetch_any(job, "AmneziaWG")
+        except Exception as exc:
+            self.problem("awg_engine", "Движок AmneziaWG не скачался", str(exc), where="Движок → AmneziaWG",
+                         fix=f"Скачай файл amneziawg-{cpu}-….msi из канала программы (или с GitHub на другом устройстве) "
+                             "в «Загрузки» и нажми «Взять из «Загрузок»».", action="awg_from_file")
+            raise
+        self.progress("Распаковываю движок AmneziaWG (без установки)…")
+        self._awg_unpack(path, tag)
+        self.resolve("awg_engine")
         return tag
 
     def connect_awg(self, srv: Server) -> None:
@@ -234,6 +298,7 @@ class AwgMixin:
             self._connect_warp(srv)
         else:
             self._awg_up(srv.awg_conf)
+            self._awg_verify(srv)
         self.awg_active = srv
         self.settings["last_awg_key"] = srv.key
         self.resolve("awg_down")
@@ -257,6 +322,45 @@ class AwgMixin:
             self.admin.run("awg", ["/uninstalltunnelservice", TUNNEL])
             self.awg.wipe()
             raise RuntimeError("Туннель AmneziaWG не запустился. Проверь конфиг или открой AmneziaWG и посмотри журнал.")
+
+    awg_verify_on = IS_WINDOWS   # 1.35.1: после включения проверить, что интернет идёт (в самопроверке — свой тест)
+    AWG_VERIFY_FOR = 12.0        # с
+
+    def _awg_verify(self, srv: Server) -> None:
+        """Туннель включился — а идёт ли через него интернет? Нет — по журналу клиента понятно почему:
+        сервер не ответил на рукопожатие (выключен, UDP закрыт, конфиг этого устройства не принят) — туннель
+        выключается, чтобы не оставить компьютер без интернета; ответил, но сайты не идут — «!» с подсказкой."""
+        from . import netutil
+        if not self.awg_verify_on:
+            return
+        deadline = time.time() + self.AWG_VERIFY_FOR
+        while time.time() < deadline:
+            self.check_stop()
+            for host, path in ((self.settings.get("ping_host"), self.settings.get("ping_path")),
+                               ("www.gstatic.com", "/generate_204")):
+                if host and netutil.http_ping(host, path or "/", None, rounds=1, timeout=3)["ok"]:
+                    self.resolve("awg_dead")
+                    return
+            time.sleep(1.0)
+        try:
+            state = handshake_state(str(self.admin.run("awg_log", [], timeout=25).get("log") or ""), TUNNEL)
+        except Exception:  # noqa: BLE001 — журнал — только для понятной причины
+            state = ""
+        if state == "ok":
+            self.problem("awg_dead", f"AmneziaWG «{srv.name}»: сервер отвечает, а сайты не открываются",
+                         "Рукопожатие с сервером прошло, но интернет через туннель не идёт: на сервере не включена "
+                         "пересылка трафика или не отвечает DNS из конфига.", where="Движок → AmneziaWG",
+                         fix="Попробуй другой конфиг. Если сервер свой — нажми у него «AmneziaWG 2.0» ещё раз.")
+            self.log(f"AmneziaWG «{srv.name}»: сервер отвечает на рукопожатие, но интернет через туннель не идёт.")
+            return
+        self._awg_down()
+        if state == "none":
+            raise RuntimeError("Сервер AmneziaWG не ответил на рукопожатие. Так бывает, когда сервер выключен, провайдер "
+                               "режет UDP на его порт, или сервер больше не принимает этот конфиг (устройство удалено, "
+                               "не совпадают параметры маскировки) — возьми свежий конфиг. AmneziaWG выключен, "
+                               "интернет — как был.")
+        raise RuntimeError("Через AmneziaWG интернет не пошёл за 12 секунд. Сервер не отвечает или конфиг устарел — "
+                           "проверь конфиг или возьми новый. AmneziaWG выключен, интернет — как был.")
 
     def _awg_down(self) -> None:
         """Выключить туннель (между попытками WARP): без записей в журнал."""

@@ -1318,6 +1318,34 @@ RULES: list[tuple[str, str]] = [
     (r"Мастер своего сервера: подключаюсь к серверу\.", "Own server wizard: connecting to the server."),
     (r"Мастер своего сервера: подключаюсь к (.+)\.", r"Own server wizard: connecting to \1."),
     # --- свой сервер: состояние и ключи для друзей ---
+    # 1.35.1: AmneziaWG из файла и понятная причина
+    (r"Через AmneziaWG интернет не пошёл за 12 секунд\. Сервер не отвечает или конфиг устарел — проверь конфиг или возьми "
+     r"новый\. AmneziaWG выключен, интернет — как был\.",
+     "No internet came through AmneziaWG in 12 seconds. The server doesn't answer or the config is outdated — check the config "
+     "or get a new one. AmneziaWG is off, the internet is as it was."),
+    (r"^В «Загрузках» нет установщика AmneziaWG \((\S+)\)\. Скачай его из канала или с GitHub и нажми ещё раз\.$",
+     r"There is no AmneziaWG installer (\1) in Downloads. Download it from the channel or from GitHub and press again."),
+    (r"AmneziaWG «(.+?)»: сервер отвечает, а сайты не открываются", r"AmneziaWG “\1”: the server answers, but sites don't open"),
+    (r"Рукопожатие с сервером прошло, но интернет через туннель не идёт: на сервере не включена пересылка трафика или не "
+     r"отвечает DNS из конфига\.",
+     "The handshake with the server worked, but no internet goes through the tunnel: traffic forwarding is off on the server "
+     "or the DNS from the config doesn't answer."),
+    (r"^AmneziaWG «(.+?)»: сервер отвечает на рукопожатие, но интернет через туннель не идёт\.$",
+     r"AmneziaWG “\1”: the server answers the handshake, but no internet goes through the tunnel."),
+    (r"Сервер AmneziaWG не ответил на рукопожатие\. Так бывает, когда сервер выключен, провайдер режет UDP на его порт, или "
+     r"сервер больше не принимает этот конфиг \(устройство удалено, не совпадают параметры маскировки\) — возьми свежий "
+     r"конфиг\. AmneziaWG выключен, интернет — как был\.",
+     "The AmneziaWG server did not answer the handshake. This happens when the server is off, the provider cuts UDP to its "
+     "port, or the server no longer accepts this config (the device was deleted, the masking parameters don't match) — get "
+     "a fresh config. AmneziaWG is off, the internet is as it was."),
+    (r"Движок AmneziaWG не скачался", "The AmneziaWG engine did not download"),
+    (r"^Попробуй другой конфиг\. Если сервер свой — нажми у него «AmneziaWG 2\.0» ещё раз\.$",
+     "Try another config. If the server is yours, press “AmneziaWG 2.0” on it again."),
+    (r"^Скачай файл (\S+) из канала программы \(или с GitHub на другом устройстве\) в «Загрузки» и нажми «Взять из «Загрузок»»\.$",
+     r"Download the file \1 from the app's channel (or from GitHub on another device) to Downloads and press “Take from Downloads”."),
+    (r"^Ставлю движок AmneziaWG из «Загрузок»$", "Installing the AmneziaWG engine from Downloads"),
+    (r"скачанный установщик AmneziaWG повреждён \(не совпала контрольная сумма GitHub\)",
+     "the downloaded AmneziaWG installer is damaged (the GitHub checksum didn't match)"),
     # 1.35.1: панель сервера и вход без пароля
     (r"^Сервер не настроился$", "The server was not set up"),
     (r"Сервер не настроился: (.+)", r"The server was not set up: \1"),
