@@ -76,6 +76,9 @@ BUILTIN_PROXY_IPS = [
     "2001:67c:4e8::/48", "2001:b28:f23c::/47", "2001:b28:f23f::/48", "2a0a:f280::/32",
 ]
 
+TELEGRAM_IPS = list(BUILTIN_PROXY_IPS)  # 1.36: Telegram-путь ведёт их на самый быстрый для Telegram сервер
+TELEGRAM_DOMAINS = ["telegram.org", "t.me", "telegram.me", "telesco.pe", "tdesktop.com", "telegra.ph", "telegram-cdn.org"]
+
 GEO_PROXY_DOMAINS = ["geosite:ru-blocked"]
 GEO_PROXY_IPS = ["geoip:ru-blocked"]
 GEO_INSIDE_ONLY = ["geosite:ru-available-only-inside"]
@@ -288,7 +291,7 @@ def build_rules(mode: str, user_proxy: str, user_direct: str, user_block: str, r
         add([f"domain:{d}" for d in dpi["domains"]], [], tag)
     # Мультисервер: сервисы, которые не открываются через основной сервер, — через свой сервер
     for m in multi or []:
-        add([f"domain:{d}" for d in m["domains"]], [], m["tag"])
+        add([f"domain:{d}" for d in m["domains"]], list(m.get("ips") or []), m["tag"])
     if use_geo:
         add(GEO_INSIDE_ONLY, [], "direct")
         add(GEO_PROXY_DOMAINS, GEO_PROXY_IPS, "proxy")

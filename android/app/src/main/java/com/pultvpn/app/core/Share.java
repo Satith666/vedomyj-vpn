@@ -33,7 +33,7 @@ public final class Share {
     /** Настройки программы для Windows, которые на телефоне не нужны: пропускаются без предупреждения. */
     static final Set<String> WINDOWS_ONLY = new HashSet<String>(Arrays.asList("system_proxy", "game_mode",
             "auto_connect_on_start", "auto_update_hours", "geo_update_hours", "core_update_hours", "dpi_update_hours",
-            "dpi_main", "zapret_enabled", "zapret_strategy", "byedpi_role", "byedpi_strategy", "byedpi_custom", "tun_enabled", "tun_engine", "leak_protection", "multi_enabled",
+            "dpi_main", "zapret_enabled", "zapret_strategy", "byedpi_role", "byedpi_strategy", "byedpi_custom", "tun_enabled", "tun_engine", "leak_protection", "multi_enabled", "tg_route",
             "background", "lan_auth", "ping_host", "ping_path", "auto_routes", "auto_stall", "torrent_route", "failover", "hotkey_enabled"));
 
     public static Map<String, Object> export(Map<String, Object> settings, boolean withSubs, boolean withServers,

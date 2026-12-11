@@ -1068,7 +1068,7 @@ class UIServer:
                         if k in a and s.get(k) != (a[k] if k == "tun_engine" else bool(a[k]))}
         for key in ("system_proxy", "autopilot", "allow_lan", "auto_connect_on_start", "game_mode", "ru_direct",
                     "tun_enabled", "leak_protection", "dns_encrypted", "lan_auth",
-                    "mask_auto", "multi_enabled", "whitelist_auto", "background", "block_quic"):
+                    "mask_auto", "multi_enabled", "whitelist_auto", "background", "block_quic", "tg_route"):
             if key in a:
                 s[key] = bool(a[key])
         if "autopilot" in a and e.method() in ("auto", "server"):
@@ -1105,6 +1105,9 @@ class UIServer:
                 if guard_before:
                     e.guard_change(guard_before, protect.change_label(guard_before))
                 vpn_task("Применяю настройки", e.reconnect)
+        if a.get("tg_route") and e.connected:
+            # 1.36: включили Telegram-путь — сразу найти самый быстрый для Telegram сервер, не ждать трёх часов
+            task("Мультисервер: проверяю Telegram-путь", lambda: e.tg_check(force=True) and e.reconnect())
         e.notify("settings")
         return True
 

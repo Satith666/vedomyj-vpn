@@ -843,7 +843,7 @@ function quickOnCount() {
   const d = S.dpi || {};
   return [!!d.supported && dpiMain() !== "off", !!(S.wl || {}).on, !!st.dns_encrypted, !!st.kill_switch,
     st.auto_routes !== false,
-    (S.method || "auto") === "auto", !!st.multi_enabled].filter(Boolean).length;
+    (S.method || "auto") === "auto", !!st.multi_enabled, st.tg_route !== false].filter(Boolean).length;
 }
 
 function toggleRows() {
@@ -878,6 +878,9 @@ function toggleRows() {
     + row(t("i_autopilot_name"), autoSub, sw(autoOn, `data-act="home_autopilot" aria-label="${esc(t("i_autopilot_name"))}"`))
     + row(t("i_multi_name"), multiSub,
       sw(st.multi_enabled, `data-act="tile_set" data-key="multi_enabled" aria-label="${esc(t("i_multi_name"))}"`))
+    // 1.36: Telegram-путь — Telegram (сайты и сети по IP) через самый быстрый для него сервер
+    + row(t("i_tg_name"), st.tg_route === false ? t("off") : (S.tg && S.tg.server) ? t("tg_sub_via", { name: S.tg.server }) : t("tg_sub_main"),
+      sw(st.tg_route !== false, `data-act="tile_set" data-key="tg_route" aria-label="${esc(t("i_tg_name"))}"`))
     // автоподбор для сайтов: новый сайт не грузится — сам пробует через VPN, напрямую или через другой сервер
     + row(t("i_auto_routes_name"), st.auto_routes !== false ? t("auto_routes_sub_on") : t("off"),
       sw(st.auto_routes !== false, `data-act="tile_auto_routes" aria-label="${esc(t("i_auto_routes_name"))}"`), wlShow);

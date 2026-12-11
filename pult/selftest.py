@@ -4077,6 +4077,7 @@ def t_multi():
             {"name": "ChatGPT", "urls": ["https://api.openai.com/v1/models"], "region": True,
              "domains": ["openai.com", "chatgpt.com"]},
             {"name": "Google", "urls": ["https://www.google.com/generate_204"], "domains": ["google.com"]},
+            {"name": "Telegram", "urls": ["https://api.telegram.org/"], "domains": ["telegram.org"]},
         ]
         # ChatGPT открывается только через «медленный» сервер (например, он в другой стране)
         engmod.services.check_service = lambda svc, port: {"state": "ok" if BEHAVIOR.get(port) == "slow" else "region"}
@@ -4105,6 +4106,32 @@ def t_multi():
         check(m == {} and not [o for o in cfg["outbounds"] if o["tag"].startswith("multi")], "лишний сервер нужно убрать")
         e.settings["multi_enabled"] = False
         check(e.multi_check(bad) == {}, "выключенный Мультисервер ничего не делает")
+        # 1.36: Telegram-путь — Telegram (сайты и сети по IP) через тот сервер, где он отвечает быстрее
+        e.settings["multi_enabled"] = True
+        old_probe = engmod.services.tg_probe
+        try:
+            engmod.services.tg_probe = lambda port: 50.0 if BEHAVIOR.get(port) == "slow" else 400.0
+            check(e.tg_check(force=True) and e.settings["tg_server"] == slow.key, "Telegram быстрее через другой сервер — выбран он")
+            e.reconnect()
+            with open(e.paths.run_config, encoding="utf-8") as f:
+                cfg = json.load(f)
+            rules_ = cfg["routing"]["rules"]
+            ip_rule = next((r for r in rules_ if "149.154.160.0/20" in (r.get("ip") or [])), None)
+            dom_rule = next((r for r in rules_ if "domain:telegram.org" in (r.get("domain") or [])), None)
+            tag = _ot(ip_rule) if ip_rule else ""
+            ob = [o for o in cfg["outbounds"] if o["tag"] == tag]
+            check(tag.startswith("multi") and dom_rule and _ot(dom_rule) == tag and ob
+                  and ob[0]["settings"]["vnext"][0]["address"].startswith("slow"),
+                  f"в ядре: сайты и сети Telegram по IP — через этот сервер ({tag})")
+            check(e.state()["tg"]["server"] and not e.tg_check(), "интерфейс видит сервер Telegram-пути; повтор — не раньше чем через 3 часа")
+            engmod.services.tg_probe = lambda port: 300.0 if BEHAVIOR.get(port) == "slow" else 320.0
+            check(e.tg_check(force=True) and e.settings["tg_server"] == "", "разница меньше 20 % — Telegram через основной")
+            e.settings["tg_route"] = False
+            e.settings["tg_server"] = slow.key
+            check(not e.tg_check(force=True) and not e._tg_target(fast, e.proc.exe), "выключенный Telegram-путь ничего не делает")
+        finally:
+            engmod.services.tg_probe = old_probe
+            e.settings["tg_route"], e.settings["tg_server"] = True, ""
     finally:
         services.SERVICES, engmod.services.check_service = old_services, old_check
         try:

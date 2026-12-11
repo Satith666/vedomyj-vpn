@@ -100,6 +100,7 @@ DEFAULTS: dict = {
     "cert_watch": True,
     # свои прокси: [{"id", "name", "type": "socks"|"http", "tls", "host", "port", "user", "pass", "chain", "check"}]
     "proxies": [],
+    "tg_route": True, "tg_server": "", "tg_checked_at": 0,  # 1.36: Telegram-путь — самый быстрый для Telegram сервер
     "multi_enabled": True, "multi_map": {}, "multi_checked_at": 0,  # Мультисервер: сервис → ключ сервера  # маскировка включается сама для серверов, которым она помогает
     # обход замедлений YouTube и Discord
     "dpi_bg_pick": True,  # 1.32: стратегии zapret и ByeDPI подбираются в фоне, автонастройка их не ждёт

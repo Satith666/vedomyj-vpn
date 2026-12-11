@@ -103,6 +103,7 @@ FIELDS = {
     "dns_encrypted": _bool,
     "mask_auto": _bool,
     "multi_enabled": _bool,
+    "tg_route": _bool,
     "auto_routes": _bool,
     "auto_stall": _bool,
     "torrent_route": _choice("direct", "proxy", "block"),

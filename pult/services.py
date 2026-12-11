@@ -261,6 +261,21 @@ def check_service(svc: dict, proxy_port: int | None) -> dict:
     return worst or {"state": BLOCKED, "detail": "нет адресов", "ms": None}
 
 
+def tg_probe(proxy_port: int | None) -> float | None:
+    """1.36, Telegram-путь: как быстро Telegram отвечает и отдаёт страницу через этот путь — миллисекунды (меньше —
+    лучше), None — не работает или замирает."""
+    tg = next((s for s in SERVICES if s["name"] == "Telegram"), None)
+    if not tg:
+        return None
+    r = check_service(tg, proxy_port)
+    if r["state"] not in (OK, SLOW) or r.get("ms") is None:
+        return None
+    st = stall_test("telegram.org", proxy_port, total_s=10.0)
+    if st.get("state") in ("stall", "fail"):
+        return None
+    return float(r["ms"]) + float(st.get("ms") or 0)
+
+
 def check_all(paths: dict[str, int | None], services: list[dict] | None = None, on_result=None,
               stop_event=None) -> dict:
     """paths: {"direct": None, "vpn": порт, "current": порт}; порт False — пропустить колонку.

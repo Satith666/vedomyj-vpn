@@ -1052,6 +1052,11 @@ RULES: list[tuple[str, str]] = [
     (r"Не удалось сохранить настройки: файл занят другой программой \(часто антивирус\) — сохраню при следующем изменении",
      "Could not save settings: the file is busy in another program (often an antivirus) — will save on the next change"),
     (r"Не удалось сохранить настройки: ", "Could not save settings: "),
+    (r"^Telegram-путь: ищу самый быстрый для Telegram сервер$", "Telegram path: looking for the fastest server for Telegram"),
+    (r"^Telegram-путь: не удалось проверить серверы \((.*)\)\.$", r"Telegram path: could not check the servers (\1)."),
+    (r"^Telegram-путь: Telegram — через «(.+)» \(он быстрее для Telegram\)\.$",
+     r"Telegram path: Telegram goes via “\1” (it is faster for Telegram)."),
+    (r"^Telegram-путь: Telegram — через основной сервер\.$", "Telegram path: Telegram goes via the main server."),
     (r"Страница метрик ядра не считает трафик — скорость читаю по-старому \(запуском xray\.exe\)\.",
      "The core metrics page does not count traffic — reading speed the old way (by launching xray.exe)."),
     (r"Порты должны быть разными, от 1024 до 65535\.", "Ports must be different, from 1024 to 65535."),
@@ -1535,6 +1540,7 @@ RULES: list[tuple[str, str]] = [
      "Multi-server: all services work through the main server again."),
     (r"Мультисервер: не удалось проверить другие серверы \((.+)\)\.", r"Multi-server: could not check other servers (\1)."),
     (r"Мультисервер: проверяю сервисы", "Multi-server: checking services"),
+    (r"Мультисервер: проверяю Telegram-путь", "Multi-server: checking the Telegram path"),
     # --- маскировка ---
     (r"Маскировка помогла (\d+) серверам — они снова работают\.", r"Masking helped \1 servers — they work again."),
     # --- режим TUN и помощник с правами администратора ---

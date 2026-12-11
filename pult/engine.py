@@ -2122,6 +2122,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.check_stop()
         if self.connected and self.settings.get("multi_enabled", True):
             self.multi_check(self.service_results)
+        if self.connected and self.tg_check():
+            self.reconnect()
         bad, outside = services.split_failures(self.service_results)
         for n in bad:
             detail = self.service_results[n].get("current", {}).get("detail") or ""
@@ -2538,8 +2540,88 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     or name in manual:
                 continue
             by_server.setdefault(srv.key, []).extend(svc["domains"])
-        return [{"tag": f"multi{i}", "server": self.find(key), "domains": doms, "mask": self._use_mask(self.find(key))}
+        ips: dict[str, list[str]] = {}
+        tg = self._tg_target(main, exe)
+        if tg:
+            by_server.setdefault(tg.key, []).extend(d for d in routing.TELEGRAM_DOMAINS if d not in by_server[tg.key])
+            ips[tg.key] = list(routing.TELEGRAM_IPS)
+        return [{"tag": f"multi{i}", "server": self.find(key), "domains": doms, "ips": ips.get(key, []),
+                 "mask": self._use_mask(self.find(key))}
                 for i, (key, doms) in enumerate(by_server.items())]
+
+    # ---------- 1.36: Telegram-путь ----------
+
+    TG_EVERY = 3 * 3600   # как часто заново искать самый быстрый для Telegram сервер
+    TG_MARGIN = 0.8       # другой сервер берём, только если он заметно быстрее основного (на 20 %)
+
+    def _tg_target(self, main: Server, exe: str) -> Server | None:
+        """Сервер Telegram-пути, если он не основной и годится для этого ядра; иначе None (Telegram — через основной)."""
+        s = self.settings
+        if not s.get("tg_route", True) or "Telegram" in self._manual_services():
+            return None
+        srv = self.find(s.get("tg_server") or "")
+        if not srv or srv.key == main.key or not srv.supported or srv.engine == "awg" or self.paths.exe_for(srv) != exe:
+            return None
+        return srv
+
+    def tg_check(self, force: bool = False) -> bool:
+        """Telegram-путь: через временное ядро меряет, как быстро Telegram отвечает через основной сервер, несколько
+        лучших других и варианты своего протокола для UDP (звонки), и ведёт Telegram (сайты и сети по IP) через
+        самый быстрый. True — выбор поменялся (нужно применить)."""
+        s = self.settings
+        if not s.get("tg_route", True) or not self.connected or not self.current \
+                or "Telegram" in self._manual_services() or self.current is self.ACCEL \
+                or not any(x["name"] == "Telegram" for x in services.SERVICES):
+            return False
+        if not force and time.time() - float(s.get("tg_checked_at") or 0) < self.TG_EVERY:
+            return False
+        exe = self.proc.exe
+        pool = [x for x in tester.ranked(self.servers, key=self._rank_key())
+                if x.key != self.current.key and self.paths.exe_for(x) == exe and x.engine != "awg" and not x.stub]
+        fast_udp = [x for x in pool if dialect.kind(x) in ("quic", "udp")]
+        cands, seen = [], set()
+        for x in [self.current] + pool[:4] + fast_udp[:2]:
+            if x.key not in seen and x.supported:
+                seen.add(x.key)
+                cands.append(x)
+        old = s.get("tg_server") or ""
+        scores: dict[str, float] = {}
+        if len(cands) > 1:
+            self.progress("Telegram-путь: ищу самый быстрый для Telegram сервер")
+            ports = netutil.find_free_ports(len(cands), avoid=tester.RESERVED_PORTS)
+            proc = XrayProcess(self.paths)
+            try:
+                proc.start(xray.build_test_config(cands, ports, None, self._version_for(exe)), self.paths.test_config,
+                           wait_for=ports, exe=exe)
+                for srv, port in zip(cands, ports):
+                    self.check_stop()
+                    got = services.tg_probe(port)
+                    if got is not None:
+                        scores[srv.key] = got
+            except XrayError as exc:
+                self.log(f"Telegram-путь: не удалось проверить серверы ({exc}).")
+                return False
+            finally:
+                proc.stop()
+        s["tg_checked_at"] = time.time()
+        best = min(scores, key=scores.get) if scores else ""
+        main_ms = scores.get(self.current.key)
+        new = "" if not best or best == self.current.key or (main_ms is not None and scores[best] > main_ms * self.TG_MARGIN) \
+            else best
+        s["tg_server"] = new
+        self.save()
+        if new != old:
+            srv = self.find(new)
+            self.log(f"Telegram-путь: Telegram — через «{srv.name}» (он быстрее для Telegram)." if srv else
+                     "Telegram-путь: Telegram — через основной сервер.")
+        return new != old
+
+    def tg_state(self) -> dict:
+        s = self.settings
+        srv = self.find(s.get("tg_server") or "")
+        cc, clean = countries.detect(srv.name) if srv else ("", "")
+        return {"enabled": bool(s.get("tg_route", True)), "server": clean, "cc": cc,
+                "checked_at": s.get("tg_checked_at", 0), "socks": int(s.get("socks_port") or 0)}
 
     def multi_check(self, results: dict | None = None) -> dict:
         """Мультисервер: ищет для «сломанных» на основном сервере сервисов другой сервер, где они работают."""
@@ -6681,7 +6763,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                                                "dpi_update_hours", "leak_protection", "dns_encrypted",
                                                "lan_socks_port", "lan_http_port", "lan_auth", "lan_user", "lan_pass",
                                                "mask_auto", "multi_enabled", "whitelist_auto", "background", "block_quic",
-                                               "auto_scope", *self.AUTO_FLAGS)},
+                                               "tg_route", "auto_scope", *self.AUTO_FLAGS)},
             "lan_ip": netutil.lan_ip() if s.get("allow_lan") else "",
             "backup": self._backup_info(),
             "updates": {"xray": self.xray_ver, "xray_exists": self.paths.xray_exists(),
@@ -6695,6 +6777,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "pro": self.pro_state(),
             "collect": self.collect_state(),
             "multi": self.multi_state(),
+            "tg": self.tg_state(),
             "whitelist_mode": self.whitelist_mode,
             "wl": self.wl_state(),
             "nw": self.nw_state(),

@@ -759,6 +759,21 @@ def check_xdns(paths: xray.Paths) -> None:
             p.stop()
 
 
+def _proto_cert(paths: xray.Paths, host: str) -> tuple[dict, str]:
+    """Самоподписанный сертификат на имя host от ядра («xray tls cert»): ({certificate, key}, отпечаток hex) или ({}, ошибка)."""
+    import base64
+    import hashlib
+    try:
+        out = subprocess.run([paths.xray, "tls", "cert", f"--domain={host}", "--expire=87600h"], capture_output=True,
+                             text=True, timeout=30, encoding="utf-8", errors="replace", creationflags=xray.NO_WINDOW).stdout
+        data = json.loads(out[out.index("{"):])
+        lines = [ln for ln in data["certificate"] if ln and not ln.startswith("-----")]
+        der = base64.b64decode("".join(lines))
+        return {"certificate": data["certificate"], "key": data["key"]}, hashlib.sha256(der).hexdigest()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        return {}, str(exc)
+
+
 def check_proto(paths: xray.Paths) -> None:
     """Свой протокол VEDOMYJ 2 на этом компьютере по-настоящему: ключ VLESS от ядра (вид «полностью случайный»
     и свой паддинг, как делает скрипт сервера), служба с тремя входами и клиенты по ссылкам программы —
@@ -783,10 +798,22 @@ def check_proto(paths: xray.Paths) -> None:
     def rnd(key: str) -> str:
         return rx.sub(lambda m: f"mlkem768x25519plus.random.{m.group(1)}.{dial['encPad']}.{m.group(2)}", key)
     enc, dec = rnd(encs[i]), rnd(decs[i])
-    p1, p2, pu, c1, c2, c3 = netutil.find_free_ports(6, start=24400)
-    scfg = vps.proto_server_config(dial, uid, pw, decryption=dec, ports=(p1, p2, pu), listen="127.0.0.1")
-    made = vps.make_proto_links("127.0.0.1", {"tcp": p1, "http": p2, "udp": pu, "hop": 0, "enc": enc}, uid, dial, pw, "CI")
-    cports = dict(zip(("tcp", "http", "udp"), (c1, c2, c3)))
+    p1, p2, pu, p3, pq, c1, c2, c3, c4, c5 = netutil.find_free_ports(10, start=24400)
+    # 1.36: сертификат для HTTPS и QUIC — делает само ядро (openssl на Windows нет), отпечаток — SHA-256 его DER
+    cert, pin = _proto_cert(paths, dial["host"])
+    scfg = vps.proto_server_config(dial, uid, pw, decryption=dec, ports=(p1, p2, pu, p3, pq), listen="127.0.0.1")
+    if cert:
+        for ib in scfg["inbounds"]:
+            if (ib["streamSettings"].get("tlsSettings") or {}).get("certificates"):
+                ib["streamSettings"]["tlsSettings"]["certificates"] = [cert]
+    else:
+        scfg["inbounds"] = scfg["inbounds"][:3]
+        add("info", T("Свой протокол: ядро не сделало сертификат — HTTPS и QUIC не проверены",
+                      "Own protocol: the core did not make a certificate — HTTPS and QUIC are not checked"), pin[:200])
+    res = {"tcp": p1, "http": p2, "udp": pu, "hop": 0, "enc": enc, "https": p3 if cert else 0, "quic": pq if cert else 0,
+           "pin": pin if cert else ""}
+    made = vps.make_proto_links("127.0.0.1", res, uid, dial, pw, "CI")
+    cports = dict(zip(("tcp", "http", "udp", "https", "quic"), (c1, c2, c3, c4, c5)))
     obs, ins, rules = [], [], []
     for kind, link in made:
         srv = links.parse_link(link)
@@ -797,11 +824,11 @@ def check_proto(paths: xray.Paths) -> None:
             "routing": {"rules": rules}}
     procs = []
     try:
-        for name, cfg, wait in (("server", scfg, [p1, p2]), ("client", ccfg, [c1, c2, c3])):
+        for name, cfg, wait in (("server", scfg, [p1, p2] + ([p3] if cert else [])), ("client", ccfg, list(cports.values())[:len(made)])):
             p = xray.XrayProcess(paths)
             p.start(cfg, os.path.join(paths.data_dir, f"field-check-proto-{name}.json"), wait_for=wait)
             procs.append(p)
-        for kind, label in (("tcp", "TCP"), ("http", "HTTP"), ("udp", "UDP")):
+        for kind, label in [(k, k.upper()) for k, _l in made]:
             cport = cports[kind]
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{cport}",
                                                                               "https": f"http://127.0.0.1:{cport}"}))
