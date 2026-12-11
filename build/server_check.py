@@ -339,7 +339,8 @@ def icmp_check() -> None:
         perm = sh("stat -c '%a %U' /usr/local/etc/xray-icmp/config.json").stdout.strip()
         ok(perm == "640 root", "ICMP-туннель: настройки с паролем закрыты от чужих", perm)
         udp = sh("ss -Hlun | awk '{print $4}' | grep ':5301$'").stdout.strip()
-        ok(udp.startswith("127.0.0.1:"), "ICMP-туннель: порт службы только на 127.0.0.1 (снаружи — только ping)", udp)
+        ok(not udp or udp.startswith("127.0.0.1:"), "ICMP-туннель: снаружи нет открытого порта UDP (только ping)",
+           udp or "порт UDP не открыт вовсе")
         after = sh("ip netns exec icmpc ping -c2 -W2 10.231.0.1").returncode == 0
         ok(before and not after, "ICMP-туннель: пока он работает, сервер не отвечает на обычный ping",
            f"до: {'да' if before else 'нет'}, после: {'да' if after else 'нет'}")

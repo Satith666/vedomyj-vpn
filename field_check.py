@@ -878,8 +878,10 @@ def check_icmp(paths: xray.Paths) -> None:
         add("error", T("ICMP-туннель: ядро не создало ключ шифрования VLESS", "ICMP tunnel: the core did not make a VLESS key"))
         return
     uid, pw = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ac", vps.xdns_password()
-    sport, cport = netutil.find_free_ports(2, start=24500)
+    sport, cport, wport = netutil.find_free_ports(3, start=24500)
     scfg = vps.icmp_server_config(uid, pw, decryption=decs[i], port=sport)
+    # служба ICMP не открывает своих портов — по этому входу видно, что ядро прочитало настройки и запустилось
+    scfg["inbounds"].append({"tag": "ready", "listen": "127.0.0.1", "port": wport, "protocol": "socks", "settings": {}})
     srv = links.parse_link(vps.make_icmp_link("127.0.0.1", uid, pw, encs[i], "CI"))
     ver = xray.xray_version(paths, paths.xray) or ""
     ccfg = {"log": {"loglevel": "warning"},
@@ -888,7 +890,7 @@ def check_icmp(paths: xray.Paths) -> None:
             "routing": {"rules": [{"type": "field", "inboundTag": ["in"], "outboundTag": "proxy"}]}}
     procs = []
     try:
-        for name, cfg, wait in (("server", scfg, []), ("client", ccfg, [cport])):
+        for name, cfg, wait in (("server", scfg, [wport]), ("client", ccfg, [cport])):
             p = xray.XrayProcess(paths)
             p.start(cfg, os.path.join(paths.data_dir, f"field-check-icmp-{name}.json"), wait_for=wait)
             procs.append(p)
