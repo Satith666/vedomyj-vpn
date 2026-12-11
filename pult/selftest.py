@@ -2969,6 +2969,31 @@ def t_conflicts():
         check(calls == [("stop_foreign_dpi", [])] and "foreign_dpi" not in keys and "other_vpn" not in keys,
               f"остановлено и «!» ушли: {calls} {keys}")
         check("conflicts_stop" in e.PROBLEM_ACTIONS, "кнопка разрешена")
+        # 1.36.3: Zapret программы включён — чужой останавливается сам (не чаще раза в 10 минут), без кнопки
+        stopped = {"n": 0}
+        svc = ["zapret"]
+        conflicts.services = lambda names: list(svc)
+
+        def auto_run(kind, args, timeout=40.0):
+            stopped["n"] += 1
+            svc.clear()
+            return {"ok": True, "stopped": ["zapret"], "killed": []}
+        e.admin.run = auto_run
+        e.dpi_supported, e.settings["zapret_enabled"] = True, True
+        real_main = e.dpi_main
+        e.dpi_main = lambda: "zapret"
+        e._foreign_stop_at = 0.0
+        res = e.conflicts_check(force=True)
+        check(stopped["n"] == 1 and not res["dpi"] and "foreign_dpi" not in {p["key"] for p in e.problems_list()},
+              f"чужой zapret не остановлен сам: {stopped} {res['dpi']}")
+        svc.append("zapret")
+        res = e.conflicts_check(force=True)
+        check(stopped["n"] == 1 and res["dpi"], "чужой обход вернулся — второй раз сразу не останавливаем (не бьёмся)")
+        e._foreign_stop_at = 0.0
+        e.settings["foreign_dpi_auto"] = False
+        e.conflicts_check(force=True)
+        check(stopped["n"] == 1, "выключено — сам не останавливает")
+        e.dpi_main, e.dpi_supported = real_main, False
         # помощник: команда без параметров; свои winws не трогаются, чужие — да
         h = admin_helper.Helper("t", {"xray": os.path.join(bin_dir, "xray.exe")}, 0, tmp)
         check(h._check_run("stop_foreign_dpi", []) == "" and h._check_run("stop_foreign_dpi", ["x"]) != "",

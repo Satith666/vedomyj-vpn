@@ -3966,6 +3966,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             else:
                 unknown = True
         res = dict(conflicts.scan(own, own_pids, unknown), at=now)
+        if res["dpi"] and self._foreign_auto_stop(res):
+            res = dict(conflicts.scan(own, own_pids, unknown), at=time.time())
         res["adapters"] = [] if self.awg_active else conflicts.vpn_adapters()
         self._conflicts = res
         if res["dpi"]:
@@ -4043,6 +4045,29 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.conflicts_check(force=True)
         except Exception as exc:
             self.log(f"Проверка чужого обхода не удалась: {exc}")
+
+    FOREIGN_STOP_GAP = 600  # с: сам останавливает чужой обход не чаще раза в 10 минут (не биться с ним по кругу)
+
+    def _foreign_auto_stop(self, res: dict) -> bool:
+        """1.36.3: Zapret программы включён, а рядом работает чужой zapret / GoodbyeDPI — остановить его самому (как
+        кнопкой «Остановить»: служба — на ручной запуск). Два обхода сразу ломают YouTube и Google даже через VPN.
+        Выключить — «Профессиональные» → «Сам останавливать чужой обход». True — что-то остановлено."""
+        if not (self.settings.get("foreign_dpi_auto", True) and self.settings.get("zapret_enabled")
+                and self.dpi_supported and self.dpi_main() == "zapret"):
+            return False
+        if time.time() - getattr(self, "_foreign_stop_at", 0.0) < self.FOREIGN_STOP_GAP:
+            return False
+        self._foreign_stop_at = time.time()
+        try:
+            r = self.admin.run("stop_foreign_dpi", [])
+        except Exception as exc:  # noqa: BLE001 — нет прав: останется «!» с кнопкой
+            self.log(f"Чужой обход замедлений ({', '.join(res['dpi'])}) не остановлен: {exc}")
+            return False
+        what = list(r.get("stopped") or []) + list(r.get("killed") or []) if r.get("ok") else []
+        if what:
+            self.log(f"Работал чужой обход замедлений ({', '.join(res['dpi'])}) — остановил его сам, чтобы не мешал "
+                     f"Zapret программы: {', '.join(what)}. Служба переведена на ручной запуск.")
+        return bool(what)
 
     def conflicts_stop(self) -> str:
         """Кнопка «Остановить»: чужой обход — через помощника с правами (только службы и процессы из его списка)."""
