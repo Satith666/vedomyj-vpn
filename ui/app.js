@@ -1754,6 +1754,7 @@ function renderVpsBox() {
         ${h.awg ? `<button class="btn btn-small" data-vawgdev="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_awg_dev_btn")}</button>`
           : `<button class="btn btn-small" data-vawg="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("shield")}${t("vps_awg_btn")}</button>`}
         ${protoOn() && !h.bridge_of ? `<button class="btn btn-small" data-vproto="${esc(h.id)}" data-again="${h.proto ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.proto ? "refresh" : "shield")}${t(h.proto ? "vps_proto_again" : "vps_proto_btn")}</button>` : ""}
+        ${!h.bridge_of ? `<button class="btn btn-small" data-vicmp="${esc(h.id)}" data-again="${h.icmp ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.icmp ? "refresh" : "signal")}${t(h.icmp ? "vps_icmp_again" : "vps_icmp_btn")}</button>` : ""}
         ${xdnsOn() && !h.bridge_of ? `<button class="btn btn-small" data-vxdns="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("globe")}${t("vps_xdns_btn")}</button>` : ""}
       </div>
       ${h.proto && protoOn() ? `<p class="hint" style="margin:0">${esc(protoHave(h))}</p>` : ""}
@@ -1776,6 +1777,11 @@ function renderVpsBox() {
     if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
   box.querySelectorAll("[data-vawgdev]").forEach(b => b.addEventListener("click", () => vpsAwgDeviceModal(b.dataset.vawgdev)));
+  box.querySelectorAll("[data-vicmp]").forEach(b => b.addEventListener("click", async () => {
+    if (!await confirmModal(t(b.dataset.again ? "vps_icmp_again" : "vps_icmp_btn"), t("vps_icmp_text"), t("vps_icmp_go"), false)) return;
+    const r = await act("vps_icmp", { id: b.dataset.vicmp });
+    if (r.ok) toast(t("vw_started"), "info", 12000);
+  }));
   box.querySelectorAll("[data-vxdns]").forEach(b => b.addEventListener("click", () => vpsXdnsModal(vpsList.find(h => h.id === b.dataset.vxdns))));
   box.querySelectorAll("[data-vproto]").forEach(b => b.addEventListener("click", async () => {
     const again = !!b.dataset.again;

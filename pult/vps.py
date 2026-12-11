@@ -230,7 +230,7 @@ command -v curl >/dev/null 2>&1 || fail install
 ver() { "$X" version 2>/dev/null | head -n1 | awk '{print $2}'; }
 restart_all() {
   systemctl restart xray >/dev/null 2>&1
-  for s in vedomyj-xdns vedomyj-proto; do
+  for s in vedomyj-xdns vedomyj-proto vedomyj-icmp; do
     systemctl is-enabled --quiet "$s" 2>/dev/null && systemctl restart "$s" >/dev/null 2>&1
   done
 }
@@ -255,7 +255,7 @@ if [ "$ok" != 1 ] || [ ! -x "$X" ]; then
 fi
 say check
 bad=0
-for c in /usr/local/etc/xray/config.json /usr/local/etc/xray-xdns/config.json /usr/local/etc/xray-proto/config.json; do
+for c in /usr/local/etc/xray/config.json /usr/local/etc/xray-xdns/config.json /usr/local/etc/xray-proto/config.json /usr/local/etc/xray-icmp/config.json; do
   [ -f "$c" ] || continue
   XRAY_LOCATION_ASSET=/usr/local/share/xray "$X" run -test -c "$c" >/dev/null 2>&1 || bad=1
 done
@@ -276,7 +276,7 @@ fail() { echo "PULT_ERROR:$1"; exit 1; }
 [ "$(id -u)" = "0" ] || fail root
 [ -x /usr/local/bin/xray ] || fail noxray
 systemctl restart xray >/dev/null 2>&1
-for s in vedomyj-xdns vedomyj-proto; do
+for s in vedomyj-xdns vedomyj-proto vedomyj-icmp; do
   systemctl is-enabled --quiet "$s" 2>/dev/null && systemctl restart "$s" >/dev/null 2>&1
 done
 sleep 2
@@ -1174,6 +1174,155 @@ def make_xdns_link(domain: str, uuid: str, password: str, enc: str, name: str, r
     fm = json.dumps(links.xdns_mask(domain, password, list(resolvers)), separators=(",", ":"), ensure_ascii=True)
     hp = f"[{host}]" if ":" in host else host
     return (f"vless://{uuid}@{hp}:{int(port)}?encryption={enc}&type=kcp&security=none&fm={quote(fm, safe='')}"
+            f"#{quote(name)}")
+
+
+# ---------- 1.37: ICMP-туннель (Xray xicmp): VLESS + mKCP внутри эхо-запросов ICMP («пингов») ----------
+# Отдельная служба Xray; основной Xray и другие службы не трогаются. Порт UDP служба слушает только на 127.0.0.1 —
+# снаружи туннель виден лишь как ping. Пока служба работает, ядро Linux само на ping не отвечает (иначе оно
+# возвращало бы каждый пакет туннеля обратно) — сервер для чужих выглядит «не пингуется».
+
+ICMP_PORT = 5301
+ICMP_NAME = "ICMP-туннель"
+ICMP_ERRORS = {
+    "icmp_xray": "на сервере старое ядро Xray, а обновить его не вышло — у сервера нет доступа к GitHub",
+    "icmp_port": f"порт {ICMP_PORT} на сервере занят другой программой",
+    "icmp_config": "Xray не принял настройки ICMP-туннеля",
+    "icmp_service": "ICMP-туннель на сервере не запустился",
+    "icmp_keys": "Xray на сервере не создал ключ шифрования туннеля",
+}
+ERRORS.update(ICMP_ERRORS)
+STEPS.update({"icmp": "Ставлю ICMP-туннель на сервер"})
+ICMP_MIN = (26, 3, 27)   # xicmp в Finalmask — с этой версии ядра
+
+
+def icmp_server_config(uuid: str, password: str, decryption: str = "__DEC__", port: int = ICMP_PORT) -> dict:
+    """Настройки службы ICMP-туннеля. VLESS Encryption обязателен (ядро не пускает VLESS без TLS к публичным
+    адресам); ключ создаёт сам сервер (метка __DEC__)."""
+    from . import links
+    kcp = dict(links.XICMP_KCP, uplinkCapacity=100, downlinkCapacity=20)
+    return {
+        "log": {"loglevel": "warning"},
+        "inbounds": [{"tag": "xicmp", "listen": "127.0.0.1", "port": port, "protocol": "vless",
+                      "settings": {"clients": [{"id": uuid}], "decryption": decryption},
+                      "streamSettings": {"network": "kcp", "kcpSettings": kcp, "finalmask": links.xicmp_mask(password)}}],
+        "outbounds": [{"tag": "direct", "protocol": "freedom"}, {"tag": "block", "protocol": "blackhole"}],
+        "routing": {"rules": [{"type": "field", "ip": ["geoip:private"], "outboundTag": "block"}]},
+    }
+
+
+ICMP_SCRIPT = r"""#!/bin/bash
+# VEDOMYJ VPN: ICMP tunnel (Xray xicmp) as a separate small Xray service; the main Xray is not touched.
+say()  { echo "PULT_STEP:$1"; }
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+X=/usr/local/bin/xray
+NEED=__MIN__
+newer() { [ -n "$1" ] && [ "$(printf '%s\n%s\n' "$NEED" "$1" | sort -V | head -n1)" = "$NEED" ]; }
+say icmp
+export DEBIAN_FRONTEND=noninteractive
+HAVE=$($X version 2>/dev/null | head -n1 | awk '{print $2}')
+if ! newer "$HAVE"; then
+  command -v curl >/dev/null 2>&1 || fail icmp_xray
+  XI=https://github.com/XTLS/Xray-install/raw/main/install-release.sh
+  bash -c "$(curl -fsSL --retry 3 $XI)" @ install >/tmp/pult-xray-install.log 2>&1 \
+    || bash -c "$(curl -fsSL --retry 3 $XI)" @ install --version v26.11.9 >>/tmp/pult-xray-install.log 2>&1 || fail icmp_xray
+  HAVE=$($X version 2>/dev/null | head -n1 | awk '{print $2}')
+  newer "$HAVE" || fail icmp_xray
+fi
+systemctl stop vedomyj-icmp >/dev/null 2>&1 || true
+ss -Hlun 2>/dev/null | awk '{print $4}' | grep -qE ':__PORT__$' && fail icmp_port
+G=nogroup; getent group nogroup >/dev/null 2>&1 || G=nobody
+VE=$($X vlessenc 2>/dev/null)
+ENCS=$(printf '%s\n' "$VE" | grep -o '"encryption": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+DECS=$(printf '%s\n' "$VE" | grep -o '"decryption": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+ENC=""; DEC=""; i=0
+for e in $ENCS; do
+  i=$((i+1))
+  if [ ${#e} -lt 300 ]; then ENC=$e; DEC=$(printf '%s\n' "$DECS" | sed -n "${i}p"); break; fi
+done
+RX='^mlkem768x25519plus\.[A-Za-z0-9_.-]{20,300}$'
+printf '%s' "$ENC" | grep -qE "$RX" || fail icmp_keys
+printf '%s' "$DEC" | grep -qE "$RX" || fail icmp_keys
+mkdir -p /usr/local/etc/xray-icmp
+cat > /usr/local/etc/xray-icmp/config.json <<'JSON'
+__CONFIG__
+JSON
+sed -i "s|__DEC__|$DEC|" /usr/local/etc/xray-icmp/config.json
+chown root:$G /usr/local/etc/xray-icmp/config.json; chmod 640 /usr/local/etc/xray-icmp/config.json
+XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c /usr/local/etc/xray-icmp/config.json >/tmp/pult-icmp-test.log 2>&1 || fail icmp_config
+cat > /usr/local/sbin/vedomyj-icmp-ping <<'PING'
+#!/bin/sh
+# VEDOMYJ VPN: while the ICMP tunnel works, the Linux kernel does not answer ping itself (it would echo every
+# tunnel packet back); the previous values are restored when the tunnel stops.
+S=/usr/local/etc/xray-icmp/ping.saved
+case "$1" in
+  off) [ -f $S ] || { printf '%s %s\n' "$(sysctl -n net.ipv4.icmp_echo_ignore_all 2>/dev/null || echo 0)" \
+                       "$(sysctl -n net.ipv6.icmp.echo_ignore_all 2>/dev/null || echo 0)" > $S; }
+       sysctl -qw net.ipv4.icmp_echo_ignore_all=1 2>/dev/null; sysctl -qw net.ipv6.icmp.echo_ignore_all=1 2>/dev/null ;;
+  on)  if [ -f $S ]; then read a b < $S; rm -f $S; else a=0; b=0; fi
+       sysctl -qw net.ipv4.icmp_echo_ignore_all=${a:-0} 2>/dev/null; sysctl -qw net.ipv6.icmp.echo_ignore_all=${b:-0} 2>/dev/null ;;
+esac
+exit 0
+PING
+chmod 755 /usr/local/sbin/vedomyj-icmp-ping
+cat > /etc/systemd/system/vedomyj-icmp.service <<UNIT
+[Unit]
+Description=VEDOMYJ VPN ICMP tunnel (Xray xicmp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nobody
+Group=$G
+Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+ExecStartPre=+/usr/local/sbin/vedomyj-icmp-ping off
+ExecStart=$X run -c /usr/local/etc/xray-icmp/config.json
+ExecStopPost=+/usr/local/sbin/vedomyj-icmp-ping on
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable vedomyj-icmp >/dev/null 2>&1 || true
+systemctl restart vedomyj-icmp >/dev/null 2>&1
+sleep 2
+systemctl is-active --quiet vedomyj-icmp || fail icmp_service
+echo "PULT_RESULT:__PORT__|$HAVE|$ENC"
+"""
+
+
+def icmp_script(uuid: str, password: str) -> str:
+    """Скрипт ICMP-туннеля. Значения проверяются строго — они попадают в скрипт и настройки Xray."""
+    import json
+    if not re.fullmatch(_RX_UUID, uuid or "") or not _RX_SECRET.fullmatch(password or ""):
+        raise VpsError("неверные параметры ICMP-туннеля")
+    cfg = json.dumps(icmp_server_config(uuid, password), separators=(",", ":"), ensure_ascii=True)
+    return (ICMP_SCRIPT.replace("__CONFIG__", cfg).replace("__PORT__", str(ICMP_PORT))
+            .replace("__MIN__", ".".join(str(x) for x in ICMP_MIN)))
+
+
+def parse_icmp_result(result: str) -> tuple[int, str, str]:
+    """Ответ скрипта: «порт|версия Xray|открытая часть ключа VLESS Encryption»."""
+    return parse_xdns_result(result)
+
+
+def make_icmp_link(host: str, uuid: str, password: str, enc: str, name: str) -> str:
+    """Ссылка на ICMP-туннель: адрес сервера (порт в ICMP не нужен — ставится условный), маскировка в fm."""
+    import json
+    from . import links
+    if not re.fullmatch(_RX_UUID, uuid or "") or not _RX_SECRET.fullmatch(password or "") \
+            or not _RX_VLESSENC.fullmatch(enc or "") or not host or any(c in host for c in "/?#@ "):
+        raise VpsError("неверные параметры ICMP-туннеля")
+    fm = json.dumps(links.xicmp_mask(password), separators=(",", ":"), ensure_ascii=True)
+    hp = f"[{host}]" if ":" in host else host
+    return (f"vless://{uuid}@{hp}:{ICMP_PORT}?encryption={enc}&type=kcp&security=none&fm={quote(fm, safe='')}"
             f"#{quote(name)}")
 
 

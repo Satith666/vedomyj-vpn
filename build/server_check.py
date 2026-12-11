@@ -312,6 +312,73 @@ def xdns_check() -> None:
     ok(stop.returncode != 0, "Остановка туннеля убирает перенаправление порта 53")
 
 
+def icmp_check() -> None:
+    """1.37: ICMP-туннель — скрипт мастера ставит службу на эту машину; клиент — «другой компьютер» (сетевое
+    пространство), к серверу от него новые TCP и UDP закрыты, проходит только ICMP."""
+    sh("ip netns del icmpc 2>/dev/null; ip link del vic0 2>/dev/null")
+    sh("ip netns add icmpc; ip link add vic0 type veth peer name vic1; ip link set vic1 netns icmpc; "
+       "ip addr add 10.231.0.1/24 dev vic0; ip link set vic0 up; "
+       "ip netns exec icmpc ip addr add 10.231.0.2/24 dev vic1; ip netns exec icmpc ip link set vic1 up; "
+       "ip netns exec icmpc ip link set lo up")
+    rules = ["INPUT -i vic0 -p tcp -m conntrack --ctstate NEW -j DROP", "INPUT -i vic0 -p udp -j DROP"]
+    for r in rules:
+        sh(f"iptables -I {r}")
+    uuid = subprocess.run([XRAY, "uuid"], capture_output=True, text=True).stdout.strip()
+    pw = vps.xdns_password()
+    procs = []
+    try:
+        before = sh("ip netns exec icmpc ping -c1 -W2 10.231.0.1").returncode == 0
+        out = subprocess.run(["bash", "-s"], input=vps.icmp_script(uuid, pw), capture_output=True, text=True, timeout=900)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        ok(bool(res), "ICMP-туннель: скрипт мастера поставил службу", err or out.stderr[-300:])
+        if not res:
+            print(sh("cat /tmp/pult-icmp-test.log; journalctl -u vedomyj-icmp -n 30 --no-pager").stdout[-1500:])
+            return
+        _port, have, enc = vps.parse_icmp_result(res)
+        perm = sh("stat -c '%a %U' /usr/local/etc/xray-icmp/config.json").stdout.strip()
+        ok(perm == "640 root", "ICMP-туннель: настройки с паролем закрыты от чужих", perm)
+        udp = sh("ss -Hlun | awk '{print $4}' | grep ':5301$'").stdout.strip()
+        ok(udp.startswith("127.0.0.1:"), "ICMP-туннель: порт службы только на 127.0.0.1 (снаружи — только ping)", udp)
+        after = sh("ip netns exec icmpc ping -c2 -W2 10.231.0.1").returncode == 0
+        ok(before and not after, "ICMP-туннель: пока он работает, сервер не отвечает на обычный ping",
+           f"до: {'да' if before else 'нет'}, после: {'да' if after else 'нет'}")
+        link = vps.make_icmp_link("10.231.0.1", uuid, pw, enc, "CI")
+        path = os.path.join(tempfile.gettempdir(), "server-check-icmp.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(xdns_client_cfg(link, 21810), f)
+        procs.append(subprocess.Popen(["ip", "netns", "exec", "icmpc", XRAY, "run", "-c", path],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=ENV))
+        time.sleep(2)
+        r = sh("ip netns exec icmpc curl -s -o /dev/null -w '%{http_code}' --max-time 60 "
+               f"-x http://127.0.0.1:21810 {URL}")
+        ok(r.stdout.strip() == "204", "ICMP-туннель: сайт открывается с «другого компьютера», к которому закрыты TCP и UDP",
+           f"ответ {r.stdout.strip() or r.stderr[-200:]}")
+        r = sh("ip netns exec icmpc curl -s -o /dev/null -w '%{http_code} %{size_download} %{time_total}' --max-time 60 "
+               "-x http://127.0.0.1:21810 https://speed.cloudflare.com/__down?bytes=5000000")
+        parts = (r.stdout or "0 0 1").split()
+        if parts[0] == "200":
+            print(f"       | скорость ICMP-туннеля: {int(float(parts[1])) * 8 / max(float(parts[2]), 0.01) / 1e6:.1f} Мбит/с")
+        bad = vps.make_icmp_link("10.231.0.1", uuid, vps.xdns_password(), enc, "CI")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(xdns_client_cfg(bad, 21811), f)
+        procs.append(subprocess.Popen(["ip", "netns", "exec", "icmpc", XRAY, "run", "-c", path],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=ENV))
+        time.sleep(2)
+        r = sh("ip netns exec icmpc curl -s -o /dev/null -w '%{http_code}' --max-time 15 "
+               f"-x http://127.0.0.1:21811 {URL}")
+        ok(r.stdout.strip() != "204", "ICMP-туннель с чужим паролем не работает", f"ответ {r.stdout.strip()}")
+        sh("systemctl stop vedomyj-icmp")
+        back = sh("ip netns exec icmpc ping -c2 -W2 10.231.0.1").returncode == 0
+        ok(back, "ICMP-туннель остановлен — сервер снова отвечает на ping")
+    finally:
+        for p in procs:
+            p.terminate()
+        for r in rules:
+            sh(f"iptables -D {r}")
+        sh("systemctl disable --now vedomyj-icmp 2>/dev/null; ip netns del icmpc; ip link del vic0 2>/dev/null")
+
+
 class UdpTap:
     """Пересылка UDP с записью первых пакетов в обе стороны (что видит провайдер у варианта UDP)."""
 
@@ -711,6 +778,7 @@ def main() -> int:
         for p in procs:
             p.terminate()
     xdns_check()
+    icmp_check()
     proto_check()
     panel_check(main_links)
     awg_check()

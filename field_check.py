@@ -852,6 +852,67 @@ def check_proto(paths: xray.Paths) -> None:
             p.stop()
 
 
+def check_icmp(paths: xray.Paths) -> None:
+    """1.37: ICMP-туннель на этом компьютере — служба и клиент на 127.0.0.1 (как на сервере: VLESS с ключом,
+    mKCP с паролем внутри «пингов»). Нужны права администратора («сырые» сокеты) — без них только сведение."""
+    from pult import vps
+    if os.name == "nt":
+        try:
+            import ctypes
+            admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (OSError, AttributeError):
+            admin = False
+    else:
+        admin = os.geteuid() == 0
+    if not admin:
+        add("info", T("ICMP-туннель: проверка нужна с правами администратора — программа проверит его при подключении",
+                      "ICMP tunnel: the check needs administrator rights — the app checks it when connecting"))
+        return
+    import re as _re
+    out = subprocess.run([paths.xray, "vlessenc"], capture_output=True, text=True, timeout=30, encoding="utf-8",
+                         errors="replace", creationflags=xray.NO_WINDOW).stdout
+    encs = _re.findall(r'"encryption": *"([^"]+)"', out)
+    decs = _re.findall(r'"decryption": *"([^"]+)"', out)
+    i = next((k for k, e in enumerate(encs) if len(e) < 300), -1)
+    if i < 0 or i >= len(decs):
+        add("error", T("ICMP-туннель: ядро не создало ключ шифрования VLESS", "ICMP tunnel: the core did not make a VLESS key"))
+        return
+    uid, pw = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ac", vps.xdns_password()
+    sport, cport = netutil.find_free_ports(2, start=24500)
+    scfg = vps.icmp_server_config(uid, pw, decryption=decs[i], port=sport)
+    srv = links.parse_link(vps.make_icmp_link("127.0.0.1", uid, pw, encs[i], "CI"))
+    ver = xray.xray_version(paths, paths.xray) or ""
+    ccfg = {"log": {"loglevel": "warning"},
+            "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": cport, "protocol": "http", "settings": {}}],
+            "outbounds": xray.proxy_outbounds(srv, "proxy", False, ver) + [{"tag": "direct", "protocol": "freedom"}],
+            "routing": {"rules": [{"type": "field", "inboundTag": ["in"], "outboundTag": "proxy"}]}}
+    procs = []
+    try:
+        for name, cfg, wait in (("server", scfg, []), ("client", ccfg, [cport])):
+            p = xray.XrayProcess(paths)
+            p.start(cfg, os.path.join(paths.data_dir, f"field-check-icmp-{name}.json"), wait_for=wait)
+            procs.append(p)
+        time.sleep(1)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{cport}",
+                                                                          "https": f"http://127.0.0.1:{cport}"}))
+        code, t0 = 0, time.time()
+        try:
+            with opener.open("https://www.gstatic.com/generate_204", timeout=40) as r:
+                code = r.status
+        except OSError as exc:
+            code = str(exc)[:120]
+        tail = "" if code == 204 else " | " + " / ".join(
+            f"{n}: " + " ; ".join(list(p.lines)[-3:])[-300:] for n, p in zip(("server", "client"), procs))
+        add("ok" if code == 204 else "warn", T("ICMP-туннель на этом компьютере: сайт открывается через «пинги»",
+                                               "ICMP tunnel on this computer: a site opens through “pings”"),
+            f"{code}, {time.time() - t0:.1f} s{tail}")
+    except xray.XrayError as exc:
+        add("warn", T("ICMP-туннель: ядро не запустилось", "ICMP tunnel: the core did not start"), str(exc)[:300])
+    finally:
+        for p in procs:
+            p.stop()
+
+
 def check_dht() -> None:
     """1.22: «Семья» через настоящую сеть торрентов — запись BEP 44 кладётся и читается другим клиентом."""
     from pult import dht
@@ -1290,6 +1351,7 @@ def main() -> None:
     if paths.xray_exists():
         guard(T("DNS-туннель", "DNS tunnel"), lambda: check_xdns(paths))
         guard(T("Свой протокол", "Own protocol"), lambda: check_proto(paths))
+        guard(T("ICMP-туннель", "ICMP tunnel"), lambda: check_icmp(paths))
     guard(T("Семья: сеть торрентов", "Family: torrent network"), check_dht)
 
     section(T("Windows", "Windows"))

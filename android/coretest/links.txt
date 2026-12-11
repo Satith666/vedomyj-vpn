@@ -55,3 +55,4 @@ hy2://pw@hy.example.com:20000-30000/?sni=a.com&mportHopInt=bad#Hop3
 hy2://pw@hy.example.com:443/?sni=a.com&mport=1-70000#BadHop
 vless://11111111-2222-3333-4444-555555555555@v.example.com:443?type=tcp&security=reality&pbk=K&sni=a.com&fm=%7B%22tcp%22%3A%5B%7B%22type%22%3A%22fragment%22%2C%22settings%22%3A%7B%22packets%22%3A%22tlshello%22%7D%7D%2C%7B%22type%22%3A%22evil%22%7D%5D%2C%22udp%22%3A%5B%5D%2C%22quicParams%22%3A%7B%22congestion%22%3A%22bbr%22%2C%22x%22%3Anull%7D%7D#Fm
 vless://11111111-2222-3333-4444-555555555555@v.example.com:443?type=tcp&security=reality&pbk=K&sni=a.com&fm=%7Bbroken#FmBad
+vless://11111111-2222-4333-8444-555555555555@203.0.113.5:5301?encryption=mlkem768x25519plus.native.0rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&type=kcp&security=none&fm=%7B%22udp%22%3A%5B%7B%22type%22%3A%22mkcp-legacy%22%2C%22settings%22%3A%7B%22header%22%3A%22%22%2C%22value%22%3A%22abcdefghijklmnop1234%22%7D%7D%2C%7B%22type%22%3A%22xicmp%22%7D%5D%7D#Icmp

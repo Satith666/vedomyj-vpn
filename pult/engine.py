@@ -1244,6 +1244,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Эксперименты (DNS-туннель, свой протокол) попадают в «Авто», только когда включены."""
         if links.is_xdns(s):
             return bool(self.settings.get("exp_xdns"))
+        if links.is_xicmp(s):
+            return False  # ICMP-туннель — запасной путь: только выбором руками
         if dialect.is_vproto(s):
             return bool(self.settings.get("exp_proto"))
         return True
@@ -1762,7 +1764,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.progress(f"Включаю TUN: {tun.ENGINE_NAMES[engine]}")
             tun_cfg = {"engine": engine, "ipv6": tun.ipv6_available(), "leak": bool(s.get("leak_protection", True)),
                        "bind": tun.default_interface() if engine == "tun2proxy" else ""}
-        new_proc = self.xray_admin if engine == "xray" else self.xray_normal
+        # 1.37: ICMP-туннелю в Windows нужны «сырые» сокеты — только у ядра с правами администратора (через помощника)
+        admin_core = engine == "xray" or (os.name == "nt" and links.is_xicmp(server))
+        new_proc = self.xray_admin if admin_core else self.xray_normal
         if new_proc is not self.proc:
             self.proc.stop()
         if engine not in ("singbox", "tun2proxy"):
@@ -5050,7 +5054,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         return [{"id": h["id"], "name": h.get("name", ""), "host": h["host"], "port": h.get("port", 22),
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
                  "key": bool(h.get("key")),
-                 "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""),
+                 "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
                  "proto": int((h.get("proto") or {}).get("port") or 0),
                  "proto_ports": {k: int((h.get("proto") or {}).get(k) or 0) for k in ("http", "udp", "hop", "https", "quic")},
                  "awg_devices": [{"id": d["id"], "name": d.get("name", ""), "ts": d.get("ts", 0)} for d in h.get("awg_peers") or []],
@@ -5340,6 +5344,30 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.save()
         self.add_servers(vps.make_xdns_link(domain, uid, pw, enc, name))
         self.log(f"Свой сервер «{h.get('name', '')}»: DNS-туннель установлен, он добавлен в свои серверы.")
+        self.notify("vps")
+        self.notify("servers")
+        return name
+
+    def vps_icmp(self, vps_id: str) -> str:
+        """1.37: ICMP-туннель (Xray xicmp) — запасной путь через «пинги», когда к серверу закрыты TCP и UDP.
+        На сервер — отдельная служба Xray (основной не трогается), ссылка — в свои серверы (в «Авто» не попадает:
+        только выбором руками или запасным). В Windows ядро для него запускает помощник с правами администратора."""
+        h = self._vps_find(vps_id)
+        uid, pw = str(__import__("uuid").uuid4()), vps.xdns_password()
+        result = self._vps_run(h, vps.icmp_script(uid, pw), "ICMP-туннель не установился", timeout=900.0)
+        try:
+            _port, _ver, enc = vps.parse_icmp_result(result)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"ICMP-туннель не установился: {exc}") from exc
+        name = f"{h.get('name') or 'VPS'} · {i18n.tr(vps.ICMP_NAME)}"
+        old = [x for x in self.settings.get("manual_links", []) if x.startswith("vless://")
+               and (links.parse_link(x) or Server(name="", protocol="")).name == name]
+        if old:  # переустановка: прежний пароль больше не подходит
+            self.settings["manual_links"] = [x for x in self.settings["manual_links"] if x not in old]
+        h["icmp"] = {"ts": int(time.time())}
+        self.save()
+        self.add_servers(vps.make_icmp_link(h.get("host", ""), uid, pw, enc, name))
+        self.log(f"Свой сервер «{h.get('name', '')}»: ICMP-туннель установлен, он добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")
         return name

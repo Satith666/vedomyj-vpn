@@ -6135,6 +6135,46 @@ def t_settings_save_race():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("ICMP-туннель (1.37): ссылка, настройки сервера, скрипт, только руками и не в общей проверке")
+def t_icmp_tunnel():
+    from pult import vps as v
+    uid, pw = "11111111-2222-4333-8444-555555555555", "abcdefghijklmnop1234"
+    enc = "mlkem768x25519plus.native.0rtt." + "A" * 40
+    link = v.make_icmp_link("203.0.113.5", uid, pw, enc, "Мой VPS · ICMP-туннель")
+    srv = links.parse_link(link)
+    ss = srv.outbound["streamSettings"]
+    check(srv.supported and links.is_xicmp(srv) and ss["network"] == "kcp" and ss["kcpSettings"]["mtu"] == 1300,
+          f"ссылка ICMP-туннеля разобрана не так: {ss}")
+    check([x["type"] for x in ss["finalmask"]["udp"]] == ["mkcp-legacy", "xicmp"] and ss["finalmask"]["udp"][0]["settings"]["value"] == pw,
+          "маскировка ICMP: внутри — шифрование mKCP с паролем, снаружи — ICMP")
+    cfg = v.icmp_server_config(uid, pw, decryption="mlkem768x25519plus.native.600s.KEY")
+    ib = cfg["inbounds"][0]
+    check(ib["listen"] == "127.0.0.1" and ib["settings"]["decryption"].startswith("mlkem") and links.is_xicmp_ss(ib["streamSettings"]),
+          "служба ICMP: порт только на 127.0.0.1, VLESS с шифрованием")
+    sc = v.icmp_script(uid, pw)
+    check("CAP_NET_RAW" in sc and "__CONFIG__" not in sc and "icmp_echo_ignore_all" in sc and pw in sc,
+          "скрипт ICMP: права на ICMP у службы, обычный ping выключается на время работы")
+    for bad in (("not-uuid", pw), (uid, "short"), (uid, "bad;pass$word12345")):
+        try:
+            v.icmp_script(*bad)
+            check(False, f"скрипт принял неверные параметры {bad}")
+        except v.VpsError:
+            pass
+    try:
+        v.make_icmp_link("1.2.3.4/evil", uid, pw, enc, "x")
+        check(False, "ссылка с неверным адресом принята")
+    except v.VpsError:
+        pass
+    check(v.parse_icmp_result(f"5301|26.11.9|{enc}") == (5301, "26.11.9", enc), "ответ скрипта ICMP не разобран")
+    tmp = tempfile.mkdtemp()
+    try:
+        e = make_engine(tmp)
+        check(e._exp_ok(srv) is False, "ICMP-туннель попал в «Авто» — должен выбираться только руками")
+        e.shutdown()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Zapret2 (1.36.3): адреса VPN-серверов — в каждом профиле прямо в параметрах, шаблоны не трогаются")
 def t_zapret2_exclude_ips():
     from pult import dpi

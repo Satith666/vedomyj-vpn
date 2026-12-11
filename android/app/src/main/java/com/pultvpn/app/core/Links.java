@@ -374,6 +374,8 @@ public final class Links {
             String dom = "kcp".equals(net) ? xdnsDomainOf(ss) : "";
             if (!dom.isEmpty()) {
                 ss.put("kcpSettings", xdnsKcp(dom)); // DNS-туннель: маленькие пакеты mKCP, свои настройки скорости
+            } else if ("kcp".equals(net) && isXicmpSs(ss)) {
+                ss.put("kcpSettings", xicmpKcp()); // 1.37: ICMP-туннель — обычные пакеты mKCP
             } else if ("kcp".equals(net) && Dialect.isVprotoSs(ss)) {
                 ss.put("kcpSettings", Dialect.kcp()); // свой протокол, вариант UDP: свои размеры пакета и скорости
             }
@@ -384,7 +386,7 @@ public final class Links {
     // ---------- Finalmask (fm в ссылках) и перебор портов Hysteria2 — как links.py ----------
 
     static final List<String> FM_TCP = Arrays.asList("fragment", "header-custom", "sudoku");
-    static final List<String> FM_UDP = Arrays.asList("header-custom", "noise", "salamander", "sudoku", "mkcp-legacy", "realm", "udphop", "xdns");
+    static final List<String> FM_UDP = Arrays.asList("header-custom", "noise", "salamander", "sudoku", "mkcp-legacy", "realm", "udphop", "xdns", "xicmp");
 
     @SuppressWarnings("unchecked")
     static Map<String, Object> cleanFinalmask(Object v) {
@@ -482,6 +484,30 @@ public final class Links {
             return "?";
         }
         return "";
+    }
+
+    /** 1.37: ICMP-туннель (Finalmask xicmp) — mKCP внутри эхо-запросов ICMP. */
+    static Map<String, Object> xicmpKcp() {
+        return Json.obj("mtu", 1300, "tti", 20, "uplinkCapacity", 20, "downlinkCapacity", 100,
+                "congestion", true, "readBufferSize", 4, "writeBufferSize", 4);
+    }
+
+    public static boolean isXicmpSs(Map<String, Object> ss) {
+        List<Object> udp = Json.list(Json.map(ss, "finalmask"), "udp");
+        if (udp == null) {
+            return false;
+        }
+        for (Object item : udp) {
+            Map<String, Object> m = Json.map(item);
+            if (m != null && "xicmp".equals(m.get("type"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isXicmp(Server s) {
+        return s != null && isXicmpSs(Json.map(s.outbound, "streamSettings"));
     }
 
     /** Сервер — DNS-туннель (медленный запасной путь, эксперимент). */

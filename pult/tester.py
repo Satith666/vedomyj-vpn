@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from . import certpin, netutil, singbox, xray as xraymod
+from . import certpin, links, netutil, singbox, xray as xraymod
 from .links import Server
 from .xray import Paths, XrayError, XrayProcess, build_test_config, check_config, fingerprint_of
 
@@ -135,6 +136,14 @@ def test_servers(paths: Paths, servers: list[Server], ping_host: str, ping_path:
             status = "сообщение провайдера" if srv.stub else "не поддерживается"
             srv.result = {"ok": False, "status": status, "error": srv.note, "tested_at": time.time()}
             on_result(srv)
+    if os.name == "nt":  # 1.37: ICMP-туннель проверяется только при подключении — проверке нужны права администратора
+        icmp = [s for s in servers if s.supported and links.is_xicmp(s)]
+        for srv in icmp:
+            srv.result = {"ok": False, "status": "проверка при подключении",
+                          "error": "ICMP-туннелю нужны права администратора — он проверяется, когда ты к нему подключаешься",
+                          "tested_at": time.time()}
+            on_result(srv)
+        servers = [s for s in servers if s not in icmp]
     # «не проверять сертификат»: ядро так не умеет — отпечатки сертификатов, которых ещё нет, снимаются сейчас
     certpin.fill([s for s in servers if s.supported], xraymod.CERT_PINS)
     working = 0
