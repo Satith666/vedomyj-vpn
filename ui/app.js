@@ -881,9 +881,10 @@ function toggleRows() {
     // 1.36: Telegram-путь — Telegram (сайты и сети по IP) через самый быстрый для него сервер
     + row(t("i_tg_name"), st.tg_route === false ? t("off") : (S.tg && S.tg.server) ? t("tg_sub_via", { name: S.tg.server }) : t("tg_sub_main"),
       sw(st.tg_route !== false, `data-act="tile_set" data-key="tg_route" aria-label="${esc(t("i_tg_name"))}"`))
-    // автоподбор для сайтов: новый сайт не грузится — сам пробует через VPN, напрямую или через другой сервер
+    // автоподбор для сайтов: новый сайт не грузится — сам пробует через VPN, напрямую или через другой сервер.
+    // Последняя плитка — во всю ширину, если иначе она осталась бы одна в ряду (плиток по две, без пустого места)
     + row(t("i_auto_routes_name"), st.auto_routes !== false ? t("auto_routes_sub_on") : t("off"),
-      sw(st.auto_routes !== false, `data-act="tile_auto_routes" aria-label="${esc(t("i_auto_routes_name"))}"`), wlShow);
+      sw(st.auto_routes !== false, `data-act="tile_auto_routes" aria-label="${esc(t("i_auto_routes_name"))}"`), !wlShow);
 }
 
 /* Маршрут, подключение (прокси или TUN) и движок — три выпадающих списка: на главном и в «Ещё → Подключение». */
