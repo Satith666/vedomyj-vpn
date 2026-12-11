@@ -133,6 +133,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._protect_init()        # предохранители, автооткат, безопасный запуск (protect.py)
         self._collect_init()        # «Сбор ошибок» (collect.py)
         self._nw_init()             # «Не работает» (notworking.py)
+        self._tun_death_seen = False  # 1.36.3: падение движка TUN уже записано (ждём переподключения)
         self._dpi_starting = False  # 1.36.3: идёт включение ускорения при запуске программы
         self._warpauto_init()       # WARP во встроенном ядре: запасной путь и «WARP после VPN» (warpauto.py)
         self._fam_dht_init()        # «Семья»: посылки доставляются сами через сеть торрентов (family.py, dht.py)
@@ -4216,7 +4217,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             return False
         dpi.add_custom_domains(self.dpi_paths.zapret_dir, self.dpi_domains())
         dpi.ensure_list_files(strat["args"])
-        dpi.set_exclude_ips(strat["args"], self._vpn_server_ips())
+        ips = self._vpn_server_ips()
+        dpi.set_exclude_ips(strat["args"], ips)
+        self.zapret.exclude_ips = sorted(ips)
         self.zapret.start(strat)
         if self.zapret.no_extra_exclude and not getattr(self, "_zx_logged", False):
             self._zx_logged = True
@@ -4263,7 +4266,14 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if self.dpi_mode != "zapret" or not self.zapret.running_name:
             return
         strat = self._zapret_by_name(self.settings.get("zapret_strategy", ""))
-        if strat and dpi.set_exclude_ips(strat["args"], self._vpn_server_ips()):
+        if not strat:
+            return
+        ips = self._vpn_server_ips()
+        changed = dpi.set_exclude_ips(strat["args"], ips)
+        if self.dpi_paths.winws_kind == "winws2" and sorted(ips) != self.zapret.exclude_ips:
+            changed = True  # zapret2: адреса — в параметрах, файл ему не нужен
+        if strat and changed:
+            self.zapret.exclude_ips = sorted(ips)
             try:
                 self.zapret.start(strat)
                 self.log("Zapret: новый VPN-сервер добавлен в исключения — zapret его не трогает.")
@@ -5796,12 +5806,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             elif self.tun_active in ("singbox", "tun2proxy") and self.connected and not self._connecting() \
                     and not self.tun_proc.alive():  # во время переподключения движок перезапускается — это не падение
                 engine = self.tun_active
-                note = self.tun_proc.death_note()
-                self.log(f"Режим TUN ({tun.ENGINE_NAMES[engine]}) неожиданно остановился: {note.replace(chr(10), ' | ')}.")
-                self._tun_sig = None
-                self._tun_failed(engine, "движок остановился: " + note.splitlines()[-1][:200])
+                # 1.36.3: одно падение — одна запись. Раньше, пока шла другая задача (автонастройка), переподключение
+                # не начиналось, и каждую секунду писалось «неожиданно остановился» и «час его не использую».
+                if not self._tun_death_seen:
+                    self._tun_death_seen = True
+                    note = self.tun_proc.death_note()
+                    self.log(f"Режим TUN ({tun.ENGINE_NAMES[engine]}) неожиданно остановился: {note.replace(chr(10), ' | ')}.")
+                    self._tun_sig = None
+                    self._tun_failed(engine, "движок остановился: " + note.splitlines()[-1][:200])
                 if self.current and not self.is_busy():
                     self.run_task("Переподключение", self._tun_reconnect, self.current)
+            elif self._tun_death_seen and (not self.tun_active or self.tun_proc.alive()):
+                self._tun_death_seen = False
         if self.awg_active and tick % 5 == 2:
             self.awg_watch()
         if self.awg_active and tick % self.WARP_HEALTH_EVERY == 33:

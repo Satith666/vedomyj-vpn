@@ -3592,13 +3592,21 @@ def t_zapret_iface():
                 return {"ok": False, "error": "github version v1.0.7 (038c97e5) lua_compat_ver 6 failed to register ipset "
                                               f"'{ex}'"}
             return {"ok": True}
-        fpaths = types.SimpleNamespace(zapret_installed=lambda: True, winws_kind="winws2", winws=os.path.join(d, "winws2.exe"))
+        fpaths = types.SimpleNamespace(zapret_installed=lambda: True, winws_kind="winws", winws=os.path.join(d, "winws.exe"))
         runner = engmod.dpi.ZapretRunner(fpaths, types.SimpleNamespace(start=fake_start, stop=lambda n: None))
         runner.start({"name": "x", "args": a3})
         check(len(calls) == 2 and calls[1] == a3 and runner.no_extra_exclude and runner.running_name == "x",
               f"не принял — второй запуск с параметрами сборки как есть: {len(calls)}")
         runner.start({"name": "x", "args": a3})
         check(len(calls) == 3 and calls[2] == a3, "дальше сразу как есть, без лишней попытки")
+        # 1.36.3: zapret2 — не файл в каждом профиле, а адреса серверов прямо в параметрах (файл он не принимал)
+        calls.clear()
+        fpaths2 = types.SimpleNamespace(zapret_installed=lambda: True, winws_kind="winws2", winws=os.path.join(d, "winws2.exe"))
+        runner2 = engmod.dpi.ZapretRunner(fpaths2, types.SimpleNamespace(start=fake_start, stop=lambda n: None))
+        runner2.exclude_ips = ["203.0.113.5"]
+        runner2.start({"name": "x", "args": a3})
+        check(len(calls) == 1 and calls[0].count("--ipset-exclude-ip=203.0.113.5") == 3 and calls[0].count(tok) == 2
+              and not runner2.no_extra_exclude, f"zapret2: адреса серверов не в каждом профиле: {calls}")
         check(engmod.dpi.winws_error("github version v1.0.7 (038c97e5) lua_compat_ver 6 failed to register ipset "
                                      "'C:\\Users\\Алекс\\Desktop\\x\\lists\\ipset-exclude-user.txt'")
               == "failed to register ipset 'ipset-exclude-user.txt'", "ошибка zapret — коротко, без версии и папки пользователя")
@@ -6102,6 +6110,69 @@ def t_settings_save_race():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Zapret2 (1.36.3): адреса VPN-серверов — в каждом профиле прямо в параметрах, шаблоны не трогаются")
+def t_zapret2_exclude_ips():
+    from pult import dpi
+    args = ["--wf-tcp-out=80,443", "--template=base", "--ipset-exclude=x.txt", "--lua-desync=fake", "--new",
+            "--import=base", "--filter-tcp=443", "--lua-desync=multisplit", "--new", "--filter-udp=443",
+            "--hostlist=h.txt", "--new", "--filter-tcp=80", "--dpi-desync=fake"]
+    out = dpi.exclude_ips_every_profile(args, {"203.0.113.5", "2001:db8::1", "bad.host", ""})
+    tok = "--ipset-exclude-ip=2001:db8::1,203.0.113.5"
+    check(out.count(tok) == 2, f"исключение не в каждом профиле с обработкой: {out}")
+    first = out[:out.index("--new")]
+    check(tok not in first, "исключение дописано в шаблон")
+    check(dpi.exclude_ips_every_profile(args, set()) == args, "без адресов параметры изменились")
+
+
+@case("Падение движка TUN (1.36.3): одна запись, а не каждую секунду, пока занята другая задача")
+def t_tun_death_once():
+    tmp = tempfile.mkdtemp()
+    e = None
+    try:
+        e = make_engine(tmp)
+        e._closing = True
+        e.startup()
+        e.add_servers("vless://74444444-4444-4444-8444-444444444444@fast.example:443?security=reality&pbk=K&sni=a.com&type=tcp#Q")
+        wait_idle(e)
+        e.connect(e.servers[0])
+        check(e.connected, "подключение")
+
+        class DeadTun:
+            alive_now = False
+
+            def alive(self):
+                return self.alive_now
+
+            def death_note(self):
+                return "tun2proxy_bin] Main function exiting normally."
+
+            def stop(self):
+                pass
+        dead = DeadTun()
+        real_tun, real_busy, real_log = e.tun_proc, e.is_busy, e.log
+        lines: list = []
+        e.tun_proc, e.tun_active = dead, "tun2proxy"
+        e.is_busy = lambda: True  # идёт автонастройка — переподключиться сейчас нельзя
+        e.log = lambda text, *a, **kw: lines.append(text)
+        try:
+            for tick in range(1, 31):
+                e._monitor_tick(tick * 7 + 1)
+            died = [x for x in lines if "неожиданно остановился" in x]
+            check(len(died) == 1, f"за 30 с записей о падении: {len(died)}")
+            check(sum("падает снова и снова" in x for x in lines) == 0, "одно падение посчитано как много")
+            dead.alive_now = True  # переподключились — движок снова работает
+            e._monitor_tick(500)
+            dead.alive_now = False  # и упал ещё раз — это новое падение, оно записывается
+            e._monitor_tick(501)
+            check(sum("неожиданно остановился" in x for x in lines) == 2, "новое падение не записано")
+        finally:
+            e.tun_proc, e.is_busy, e.log, e.tun_active = real_tun, real_busy, real_log, ""
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Разрешение Windows один раз (1.36.3): копия помощника, задача Планировщика, проверки")
 def t_admin_task():
     from pult import admin_helper as ah, elevated
@@ -6126,7 +6197,8 @@ def t_admin_task():
         check(ah.trust_fingerprint(ah.trust_files(allowed)) != k1, "изменился скрипт lua — отпечаток копии тот же")
         # lua в zapret2: только файл из сборки, не строка кода
         h = ah.Helper("t", allowed, 0, tmp)
-        check(h._check_args("winws2", ["--lua-init=os.execute('calc')"]) != "", "строка кода lua принята помощником")
+        check(h._check_args("winws2", ["--lua-init=fake_default_tls = tls_mod(fake_default_tls,'rnd')"]) == "",
+              "строка кода lua из сборки не принята при обычном запуске")
         check(h._check_args("winws2", ["--lua-init=@" + os.path.join(zap, "lua", "zapret-lib.lua")]) == "", "файл lua сборки не принят")
         check(h._check_args("winws2", ["--lua-init=@" + os.path.join(tmp, "evil.lua")]) != "", "lua вне сборки принят")
         # режим задачи: программы — из копии, пути lua переписываются на копию, чужой exe не принимается
@@ -6138,6 +6210,12 @@ def t_admin_task():
               and args[1].startswith("--hostlist=" + zap),
               f"пути lua не переписаны на копию: {args}")
         check(ht._check_args("winws2", args) == "", "переписанный путь lua не принят")
+        os.makedirs(os.path.join(dst, "bin", "zapret"), exist_ok=True)
+        with open(os.path.join(dst, "bin", "zapret", "general.bat"), "w", encoding="utf-8") as f:
+            f.write('--lua-init="fake_default_tls = tls_mod(fake_default_tls,\'rnd\')" ^\n')
+        check(ht._check_args("winws2", ["--lua-init=fake_default_tls = tls_mod(fake_default_tls,'rnd')"]) == "",
+              "строка кода lua из сборки не принята в режиме задачи")
+        check(ht._check_args("winws2", ["--lua-init=os.execute('calc')"]) != "", "чужая строка кода lua принята в режиме задачи")
         check("запрещ" in ht.start("x", "xray", os.path.join(tmp, "other.exe"), [], "").get("error", ""), "чужой exe принят")
         check("только из обычного" in ht._trust_install().get("error", ""), "копию обновил помощник из самой задачи")
         # задача: с наивысшими правами, без пароля, обычный приоритет, пути в кавычках

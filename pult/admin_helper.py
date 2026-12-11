@@ -444,8 +444,14 @@ class Helper:
                 base = os.path.dirname(os.path.dirname(self.allowed["winws2"]))
                 for a in args:
                     low = a.lower()
-                    if low.startswith("--lua-init"):  # 1.36.3: только файл (=@путь), не строка кода
-                        if not low.startswith("--lua-init=@") or not _inside(a.split("=@", 1)[1], base):
+                    if low.startswith("--lua-init=@"):
+                        if not _inside(a.split("=@", 1)[1], base):
+                            return "неверные параметры"
+                    elif low.startswith("--lua-init"):
+                        # строка кода lua (в сборках бывает: fake_default_tls = tls_mod(…)). 1.36.3: при запуске
+                        # задачей (без окна Windows) — только если ровно такая строка есть в файлах самой сборки в
+                        # копии (туда пишет лишь администратор): чужая программа не подсунет свой код
+                        if self.src and not self._lua_in_build(a.split("=", 1)[1] if "=" in a else "", base):
                             return "неверные параметры"
                     elif low.startswith("--lua-gc") and "=@" in a and not _inside(a.split("=@", 1)[1], base):
                         return "неверные параметры"
@@ -715,6 +721,24 @@ class Helper:
             time.sleep(0.2)
             return {"ok": False, "error": self._tail(name) or f"код выхода {proc.returncode}"}
         return {"ok": True, "pid": proc.pid}
+
+    def _lua_in_build(self, code: str, base: str) -> bool:
+        code = code.strip().strip('"')
+        if not code:
+            return False
+        if not hasattr(self, "_build_text"):
+            parts = []
+            for top, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if d.lower() not in TRUST_SKIP_DIRS]
+                for name in files:
+                    if name.lower().endswith((".bat", ".cmd")):
+                        try:
+                            with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
+                                parts.append(f.read())
+                        except OSError:
+                            pass
+            self._build_text = "\n".join(parts)
+        return code in self._build_text
 
     def _remap(self, kind: str, args: list) -> list:
         """Скрипты lua zapret2 (=@путь в сборке у программы) — из копии: код с правами администратора берётся только

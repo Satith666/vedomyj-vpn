@@ -255,6 +255,41 @@ def exclude_every_profile(args: list[str]) -> list[str]:
     return out
 
 
+def exclude_ips_every_profile(args: list[str], ips) -> list[str]:
+    """1.36.3, zapret2: адреса VPN-серверов — прямо в параметрах каждого профиля с обработкой
+    (--ipset-exclude-ip=адрес,адрес — без файла). Файл исключений, дописанный во все профили, zapret2 не принимал
+    («failed to register ipset»: в сборке Flowseal 2.0 профили собираются из шаблонов, и файл попадал в профиль
+    дважды), а без исключения zapret2 «чинил» соединение с VPN-сервером — Google: «неподдерживаемый протокол».
+    Шаблоны (--template) не трогаем: их профили получают исключение сами."""
+    import ipaddress
+    good = []
+    for ip in sorted({str(x).strip() for x in ips or () if x}):
+        try:
+            good.append(str(ipaddress.ip_network(ip, strict=False)) if "/" in ip else str(ipaddress.ip_address(ip)))
+        except ValueError:
+            continue
+    if not good:
+        return list(args)
+    token = "--ipset-exclude-ip=" + ",".join(good)
+    out: list[str] = []
+    prof: list[str] = []
+
+    def flush() -> None:
+        acts = any(a.startswith(("--dpi-desync", "--lua-desync")) for a in prof)
+        template = any(a == "--template" or a.startswith("--template=") for a in prof)
+        out.extend(prof + ([token] if acts and not template else []))
+
+    for a in args:
+        if a == "--new" or a.startswith("--new="):
+            flush()
+            out.append(a)
+            prof = []
+        else:
+            prof.append(a)
+    flush()
+    return out
+
+
 def set_exclude_ips(args: list[str], ips) -> bool:
     """1.32.1: адреса VPN-серверов — в список исключений zapret. В сборке есть профили «IP TLS» и «IP Quic»
     по огромному списку зарубежных адресов (ipset-all): без исключения zapret «чинит» и само соединение с
@@ -683,6 +718,7 @@ class ZapretRunner:
         self.running_name = ""
         self.running_iface = 0
         self.no_extra_exclude = False  # 1.36.2: сборка не приняла исключения в каждом профиле — запускать как есть
+        self.exclude_ips: list[str] = []  # 1.36.3: адреса VPN-серверов (для zapret2 — прямо в параметрах профилей)
         self._lock = threading.Lock()
 
     @staticmethod
@@ -709,7 +745,12 @@ class ZapretRunner:
                 # 1.34: без привязки к адаптеру winws обрабатывает и пакеты внутри туннеля — лучше не запускать
                 raise DpiError(self.NO_IFACE_WITH_TUN)
             plain = self.with_iface(strategy["args"], index)
-            args = plain if self.no_extra_exclude else self.with_iface(exclude_every_profile(strategy["args"]), index)
+            if self.no_extra_exclude:
+                args = plain
+            elif self.paths.winws_kind == "winws2":
+                args = self.with_iface(exclude_ips_every_profile(strategy["args"], self.exclude_ips), index)
+            else:
+                args = self.with_iface(exclude_every_profile(strategy["args"]), index)
             try:
                 r = self.helper.start(self.NAME, self.paths.winws_kind, args, os.path.dirname(self.paths.winws))
                 if not r.get("ok") and args != plain and "ipset" in str(r.get("error") or "").lower():
