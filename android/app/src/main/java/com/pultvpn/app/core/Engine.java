@@ -6166,7 +6166,8 @@ public final class Engine {
                         "xdns", Json.str(Json.map(h, "xdns"), "domain"),
                         "proto", Json.map(h, "proto") == null ? 0L : Json.num(Json.map(h, "proto"), "port", 0),
                         "proto_ports", Json.obj("http", Json.num(Json.map(h, "proto"), "http", 0),
-                                "udp", Json.num(Json.map(h, "proto"), "udp", 0), "hop", Json.num(Json.map(h, "proto"), "hop", 0))));
+                                "udp", Json.num(Json.map(h, "proto"), "udp", 0), "hop", Json.num(Json.map(h, "proto"), "hop", 0),
+                                "https", Json.num(Json.map(h, "proto"), "https", 0), "quic", Json.num(Json.map(h, "proto"), "quic", 0))));
             }
         }
         return out;
@@ -6479,6 +6480,7 @@ public final class Engine {
                     removeServer(k);
                 }
                 vpsAwgSave(h, "proto", Json.obj("port", (long) r.tcp, "http", (long) r.http, "udp", (long) r.udp, "hop", (long) r.hop,
+                        "https", (long) r.https, "quic", (long) r.quic,
                         "ts", System.currentTimeMillis() / 1000));
                 saveSettings();
                 StringBuilder all = new StringBuilder();

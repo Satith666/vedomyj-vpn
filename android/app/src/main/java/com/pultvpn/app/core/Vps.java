@@ -80,8 +80,12 @@ public final class Vps {
                     "the server has an old Xray core and it could not be updated — the server has no access to GitHub");
             case "proto_port": return Text.t("на сервере заняты обычные порты HTTP (80, 8080, 8880, 2052, 2082, 2086, 2095) — нужно два свободных",
                     "the usual HTTP ports on the server are busy (80, 8080, 8880, 2052, 2082, 2086, 2095) — two free ones are needed");
-            case "proto_uport": return Text.t("на сервере заняты порты UDP для видеозвонков (3478–3481, 5349, 19302–19304)",
-                    "the UDP ports for video calls on the server are busy (3478–3481, 5349, 19302–19304)");
+            case "proto_uport": return Text.t("на сервере заняты порты UDP для видеозвонков (3478–3481, 5349, 19302–19304) — нужно два свободных",
+                    "the UDP ports for video calls on the server are busy (3478–3481, 5349, 19302–19304) — two free ones are needed");
+            case "proto_hport": return Text.t("на сервере заняты порты HTTPS (8443, 2053, 2083, 2087, 2096, 9443) — нужен один свободный",
+                    "the HTTPS ports on the server are busy (8443, 2053, 2083, 2087, 2096, 9443) — one free port is needed");
+            case "proto_cert": return Text.t("на сервере не получилось сделать сертификат для HTTPS и QUIC (нет openssl)",
+                    "could not make a certificate for HTTPS and QUIC on the server (no openssl)");
             case "proto_keys": return Text.t("Xray на сервере не создал ключ шифрования протокола",
                     "Xray on the server did not create the protocol encryption key");
             case "proto_config": return Text.t("Xray не принял настройки своего протокола", "Xray did not accept the own protocol settings");
@@ -1032,8 +1036,14 @@ public final class Vps {
 
     // ---------- Свой протокол VEDOMYJ — как proto_* в pult/vps.py (1.28: три варианта — TCP, HTTP, UDP + прыжки) ----------
 
-    /** Настройки службы своего протокола; в скрипте порты и ключ — метки "__PORT__", "__PORT2__", "__UPORT__"
-     * и __DEC__ (выбирает сервер). */
+    static final String PROTO_DIR = "/usr/local/etc/xray-proto";
+
+    static java.util.Map<String, Object> protoCert() {
+        return Json.obj("certificateFile", PROTO_DIR + "/cert.pem", "keyFile", PROTO_DIR + "/key.pem");
+    }
+
+    /** Настройки службы своего протокола; в скрипте порты и ключ — метки "__PORT__", "__PORT2__", "__UPORT__",
+     * "__PORT3__" (HTTPS), "__UPORT2__" (QUIC) и __DEC__ (выбирает сервер). */
     public static java.util.Map<String, Object> protoServerConfig(java.util.Map<String, Object> dial, String uuid, String password) {
         java.util.Map<String, Object> client = Json.obj("clients", Json.arr(Json.obj("id", uuid)), "decryption", "__DEC__");
         return Json.obj(
@@ -1045,14 +1055,24 @@ public final class Vps {
                                 "streamSettings", Json.obj("network", "xhttp", "xhttpSettings", Dialect.xhttpServer(dial))),
                         Json.obj("tag", "vproto-udp", "listen", "0.0.0.0", "port", "__UPORT__", "protocol", "vless", "settings", client,
                                 "streamSettings", Json.obj("network", "kcp", "kcpSettings", Dialect.kcpServer(),
-                                        "finalmask", Dialect.udpMask(dial, password, false, "")))),
+                                        "finalmask", Dialect.udpMask(dial, password, false, ""))),
+                        Json.obj("tag", "vproto-https", "listen", "0.0.0.0", "port", "__PORT3__", "protocol", "vless",
+                                "settings", Json.obj("clients", Json.arr(Json.obj("id", uuid)), "decryption", "none"),
+                                "streamSettings", Json.obj("network", "xhttp", "xhttpSettings", Dialect.xhttpServer(dial), "security", "tls",
+                                        "tlsSettings", Json.obj("alpn", Json.arr("h2", "http/1.1"), "certificates", Json.arr(protoCert())))),
+                        Json.obj("tag", "vproto-quic", "listen", "0.0.0.0", "port", "__UPORT2__", "protocol", "hysteria",
+                                "settings", Json.obj("version", 2L, "clients", Json.arr(Json.obj("auth", password))),
+                                "streamSettings", Json.obj("network", "hysteria", "hysteriaSettings", Json.obj("version", 2L), "security", "tls",
+                                        "tlsSettings", Json.obj("alpn", Json.arr("h3"), "certificates", Json.arr(protoCert())),
+                                        "finalmask", Dialect.quicMask(dial, password)))),
                 "outbounds", Json.arr(Json.obj("tag", "direct", "protocol", "freedom"), Json.obj("tag", "block", "protocol", "blackhole")),
                 "routing", Json.obj("rules", Json.arr(Json.obj("type", "field", "ip", Json.arr("geoip:private"), "outboundTag", "block"))));
     }
 
     static final String PROTO_SCRIPT = "#!/bin/bash\n"
             + "# VEDOMYJ VPN: own protocol (VLESS Encryption + per-server dialect) as a separate small Xray service.\n"
-            + "# Three entrances with one key: TCP, HTTP (XHTTP, many short requests), UDP (mKCP like a video call) + port hopping.\n"
+            + "# Entrances: TCP, HTTP (XHTTP, many short requests), UDP (mKCP like a video call) + port hopping,\n"
+            + "# HTTPS (XHTTP as one stream over TLS, self-signed certificate pinned by clients), QUIC (Hysteria2 like a video call).\n"
             + "say()  { echo \"PULT_STEP:$1\"; }\n"
             + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
             + "[ \"$(id -u)\" = \"0\" ] || fail root\n"
@@ -1082,6 +1102,12 @@ public final class Vps {
             + "U=\"\"\n"
             + "for p in __UPORTS__; do udp_busy $p || { U=$p; break; }; done\n"
             + "[ -n \"$U\" ] || fail proto_uport\n"
+            + "P3=\"\"\n"
+            + "for p in __HPORTS__; do tcp_busy $p || { P3=$p; break; }; done\n"
+            + "[ -n \"$P3\" ] || fail proto_hport\n"
+            + "U2=\"\"\n"
+            + "for p in __UPORTS__; do [ \"$p\" = \"$U\" ] && continue; udp_busy $p || { U2=$p; break; }; done\n"
+            + "[ -n \"$U2\" ] || fail proto_uport\n"
             + "# port hopping: a block of __HOPSIZE__ UDP ports redirected to $U; a block with someone's UDP service is skipped\n"
             + "if ! command -v iptables >/dev/null 2>&1; then\n"
             + "  if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq iptables >/dev/null 2>&1\n"
@@ -1119,10 +1145,27 @@ public final class Vps {
             + "E2=$(printf '%s' \"$ENC\" | sed -E \"$RND\"); D2=$(printf '%s' \"$DEC\" | sed -E \"$RND\")\n"
             + "if printf '%s' \"$E2\" | grep -qE \"$OK2\" && printf '%s' \"$D2\" | grep -qE \"$OK2\"; then ENC=$E2; DEC=$D2; fi\n"
             + "mkdir -p /usr/local/etc/xray-proto\n"
+            + "# self-signed certificate for HTTPS and QUIC: the name is the dialect's own invented site; clients pin its SHA-256\n"
+            + "if ! command -v openssl >/dev/null 2>&1; then\n"
+            + "  if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq openssl >/dev/null 2>&1\n"
+            + "  elif command -v dnf >/dev/null 2>&1; then dnf install -y -q openssl >/dev/null 2>&1\n"
+            + "  elif command -v yum >/dev/null 2>&1; then yum install -y -q openssl >/dev/null 2>&1; fi\n"
+            + "fi\n"
+            + "command -v openssl >/dev/null 2>&1 || fail proto_cert\n"
+            + "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj \"/CN=__HOST__\" \\\n"
+            + "  -addext \"subjectAltName=DNS:__HOST__\" -keyout /usr/local/etc/xray-proto/key.pem \\\n"
+            + "  -out /usr/local/etc/xray-proto/cert.pem >/dev/null 2>&1 || fail proto_cert\n"
+            + "PIN=$(openssl x509 -in /usr/local/etc/xray-proto/cert.pem -outform der 2>/dev/null | sha256sum | cut -d' ' -f1)\n"
+            + "printf '%s' \"$PIN\" | grep -qE '^[0-9a-f]{64}$' || fail proto_cert\n"
+            + "chown root:$G /usr/local/etc/xray-proto/key.pem /usr/local/etc/xray-proto/cert.pem\n"
+            + "chmod 640 /usr/local/etc/xray-proto/key.pem; chmod 644 /usr/local/etc/xray-proto/cert.pem\n"
+            + "# bigger socket buffers: QUIC and fast TCP on long lines need them (the kernel default is small)\n"
+            + "printf 'net.core.rmem_max=16777216\\nnet.core.wmem_max=16777216\\n' > /etc/sysctl.d/99-vedomyj-proto.conf\n"
+            + "sysctl -q -p /etc/sysctl.d/99-vedomyj-proto.conf >/dev/null 2>&1 || true\n"
             + "cat > /usr/local/etc/xray-proto/config.json <<'JSON'\n"
             + "__CONFIG__\n"
             + "JSON\n"
-            + "sed -i \"s|__DEC__|$DEC|g; s|\\\"__PORT__\\\"|$P1|; s|\\\"__PORT2__\\\"|$P2|; s|\\\"__UPORT__\\\"|$U|\" /usr/local/etc/xray-proto/config.json\n"
+            + "sed -i \"s|__DEC__|$DEC|g; s|\\\"__PORT__\\\"|$P1|; s|\\\"__PORT2__\\\"|$P2|; s|\\\"__UPORT__\\\"|$U|; s|\\\"__PORT3__\\\"|$P3|; s|\\\"__UPORT2__\\\"|$U2|\" /usr/local/etc/xray-proto/config.json\n"
             + "chown root:$G /usr/local/etc/xray-proto/config.json; chmod 640 /usr/local/etc/xray-proto/config.json\n"
             + "XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c /usr/local/etc/xray-proto/config.json >/tmp/pult-proto-test.log 2>&1 || fail proto_config\n"
             + "NATPRE=\"\"; NATPOST=\"\"\n"
@@ -1172,10 +1215,11 @@ public final class Vps {
             + "UNIT\n"
             + "if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then\n"
             + "  ufw allow $P1/tcp >/dev/null 2>&1; ufw allow $P2/tcp >/dev/null 2>&1; ufw allow $U/udp >/dev/null 2>&1\n"
+            + "  ufw allow $P3/tcp >/dev/null 2>&1; ufw allow $U2/udp >/dev/null 2>&1\n"
             + "  [ \"$HOP\" != 0 ] && ufw allow $HOP:$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1\n"
             + "fi\n"
             + "if command -v firewall-cmd >/dev/null 2>&1; then\n"
-            + "  firewall-cmd --permanent --add-port=$P1/tcp --add-port=$P2/tcp --add-port=$U/udp >/dev/null 2>&1\n"
+            + "  firewall-cmd --permanent --add-port=$P1/tcp --add-port=$P2/tcp --add-port=$U/udp --add-port=$P3/tcp --add-port=$U2/udp >/dev/null 2>&1\n"
             + "  [ \"$HOP\" != 0 ] && firewall-cmd --permanent --add-port=$HOP-$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1\n"
             + "  firewall-cmd --reload >/dev/null 2>&1 || true\n"
             + "fi\n"
@@ -1184,7 +1228,7 @@ public final class Vps {
             + "systemctl restart vedomyj-proto >/dev/null 2>&1\n"
             + "sleep 2\n"
             + "systemctl is-active --quiet vedomyj-proto || fail proto_service\n"
-            + "echo \"PULT_RESULT:$P1|$P2|$U|$HOP|$HAVE|$ENC\"\n";
+            + "echo \"PULT_RESULT:$P1|$P2|$U|$HOP|$HAVE|$ENC|$P3|$U2|$PIN\"\n";
 
     public static String protoScript(java.util.Map<String, Object> dial, String uuid, String password) throws VpsError {
         return protoScript(dial, uuid, password, "");
@@ -1206,6 +1250,7 @@ public final class Vps {
         return PROTO_SCRIPT.replace("__CONFIG__", Json.write(protoServerConfig(d, uuid, password)))
                 .replace("__MIN__", Dialect.PROTO_MIN[0] + "." + Dialect.PROTO_MIN[1] + "." + Dialect.PROTO_MIN[2])
                 .replace("__PORTS__", join(Dialect.PORTS)).replace("__UPORTS__", join(Dialect.UPORTS))
+                .replace("__HPORTS__", join(Dialect.HPORTS)).replace("__HOST__", (String) d.get("host"))
                 .replace("__HOPFIRST__", String.valueOf(Dialect.HOP_FIRST)).replace("__HOPBLOCKS__", String.valueOf(Dialect.HOP_BLOCKS))
                 .replace("__HOPSIZE__", String.valueOf(Dialect.HOP_SIZE)).replace("__HOP__", String.valueOf(d.get("hop")))
                 .replace("__PADRX__", pad.replace(".", "\\.")).replace("__PAD__", pad)
@@ -1229,18 +1274,26 @@ public final class Vps {
         return false;
     }
 
-    /** Ответ скрипта своего протокола: порты трёх вариантов, начало прыжков (0 — без них), версия Xray, ключ. */
+    /** Ответ скрипта своего протокола: порты вариантов, начало прыжков (0 — без них), версия Xray, ключ;
+     * 1.36 — ещё HTTPS, QUIC и отпечаток сертификата (0 и "" у серверов прежних версий). */
     public static final class ProtoResult {
-        public final int tcp, http, udp, hop;
-        public final String ver, enc;
+        public final int tcp, http, udp, hop, https, quic;
+        public final String ver, enc, pin;
 
         ProtoResult(int tcp, int http, int udp, int hop, String ver, String enc) {
+            this(tcp, http, udp, hop, ver, enc, 0, 0, "");
+        }
+
+        ProtoResult(int tcp, int http, int udp, int hop, String ver, String enc, int https, int quic, String pin) {
             this.tcp = tcp;
             this.http = http;
             this.udp = udp;
             this.hop = hop;
             this.ver = ver;
             this.enc = enc;
+            this.https = https;
+            this.quic = quic;
+            this.pin = pin;
         }
     }
 
@@ -1248,6 +1301,15 @@ public final class Vps {
     public static ProtoResult parseProtoResult(String result) throws VpsError {
         String r = result == null ? "" : result.trim();
         VpsError bad = new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
+        java.util.regex.Matcher nm = java.util.regex.Pattern.compile("(.+)\\|(\\d{2,5})\\|(\\d{2,5})\\|([0-9a-f]{64})").matcher(r);
+        if (nm.matches()) {
+            ProtoResult base = parseProtoResult(nm.group(1));
+            int p3 = Integer.parseInt(nm.group(2)), pq = Integer.parseInt(nm.group(3));
+            if (base.udp == 0 || !in(Dialect.HPORTS, p3) || !in(Dialect.UPORTS, pq) || pq == base.udp) {
+                throw bad;
+            }
+            return new ProtoResult(base.tcp, base.http, base.udp, base.hop, base.ver, base.enc, p3, pq, nm.group(4));
+        }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
                 "(\\d{2,5})\\|(\\d{2,5})\\|(\\d{2,5})\\|(\\d{1,5})\\|([0-9][0-9.]{2,20})\\|(" + RX_VLESSENC + ")").matcher(r);
         if (m.matches()) {
@@ -1331,7 +1393,44 @@ public final class Vps {
                 + "#" + Text.quote(name);
     }
 
-    /** Все варианты по ответу скрипта: [{вариант, ссылка}] — TCP, HTTP, UDP (сколько поставил сервер). */
+    /** 1.36, вариант HTTPS: XHTTP одним потоком по TLS, самоподписанный сертификат закреплён отпечатком (pcs). */
+    public static String makeProtoHttpsLink(String host, int port, String uuid, java.util.Map<String, Object> dial, String pin,
+                                            String name) throws VpsError {
+        java.util.Map<String, Object> d;
+        try {
+            d = Dialect.check(dial, true);
+        } catch (IllegalArgumentException e) {
+            throw protoBad();
+        }
+        if (uuid == null || !uuid.matches(RX_UUID) || pin == null || !pin.matches("[0-9a-f]{64}") || port <= 0 || port >= 65536) {
+            throw protoBad();
+        }
+        String extra = Json.write(Dialect.xhttpExtra(d));
+        String hp = host.contains(":") ? "[" + host + "]" : host;
+        return "vless://" + uuid + "@" + hp + ":" + port + "?encryption=none&type=xhttp&security=tls&sni=" + Text.quote((String) d.get("host"))
+                + "&alpn=h2&fp=chrome&pcs=" + pin + "&path=" + Text.quote((String) d.get("path")) + "&host=" + Text.quote((String) d.get("host"))
+                + "&mode=stream-one&extra=" + Text.quote(extra) + "#" + Text.quote(name);
+    }
+
+    /** 1.36, вариант QUIC: Hysteria2 поверх Salamander, снаружи RTP (fm), сертификат закреплён (pinSHA256). */
+    public static String makeProtoQuicLink(String host, int port, java.util.Map<String, Object> dial, String password, String pin,
+                                           String name) throws VpsError {
+        java.util.Map<String, Object> d;
+        try {
+            d = Dialect.check(dial, true);
+        } catch (IllegalArgumentException e) {
+            throw protoBad();
+        }
+        if (password == null || !password.matches(RX_SECRET) || pin == null || !pin.matches("[0-9a-f]{64}") || port <= 0 || port >= 65536) {
+            throw protoBad();
+        }
+        String fm = Json.write(Dialect.quicMask(d, password));
+        String hp = host.contains(":") ? "[" + host + "]" : host;
+        return "hysteria2://" + password + "@" + hp + ":" + port + "/?sni=" + Text.quote((String) d.get("host")) + "&alpn=h3&pinSHA256=" + pin
+                + "&fm=" + Text.quote(fm) + "#" + Text.quote(name);
+    }
+
+    /** Все варианты по ответу скрипта: [{вариант, ссылка}] — TCP, HTTP, UDP, HTTPS, QUIC (сколько поставил сервер). */
     public static java.util.List<String[]> makeProtoLinks(String host, ProtoResult r, String uuid, java.util.Map<String, Object> dial,
                                                           String password, String name) throws VpsError {
         java.util.List<String[]> out = new java.util.ArrayList<String[]>();
@@ -1341,6 +1440,12 @@ public final class Vps {
         }
         if (r.udp != 0) {
             out.add(new String[]{"udp", makeProtoUdpLink(host, r.udp, uuid, r.enc, dial, password, name + Dialect.kindName("udp"), r.hop)});
+        }
+        if (r.https != 0 && !r.pin.isEmpty()) {
+            out.add(new String[]{"https", makeProtoHttpsLink(host, r.https, uuid, dial, r.pin, name + Dialect.kindName("https"))});
+        }
+        if (r.quic != 0 && !r.pin.isEmpty()) {
+            out.add(new String[]{"quic", makeProtoQuicLink(host, r.quic, dial, password, r.pin, name + Dialect.kindName("quic"))});
         }
         return out;
     }

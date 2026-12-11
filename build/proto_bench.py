@@ -182,7 +182,8 @@ def proto_links() -> list[tuple[str, str]]:
         print("[INFO] Свой протокол не поставился — " + out.stdout[-300:], flush=True)
         return []
     r = vps.parse_proto_result(res)
-    names = {"tcp": "Свой TCP", "http": "Свой HTTP", "udp": "Свой UDP (прыжки)"}
+    names = {"tcp": "Свой TCP", "http": "Свой HTTP", "udp": "Свой UDP (прыжки)", "https": "Свой HTTPS (1.36)",
+             "quic": "Свой QUIC (1.36)"}
     out = []
     for kind, link in vps.make_proto_links(HOST_C, r, uid, dial, pw, "CI"):
         out.append((names.get(kind, "Свой " + kind), link))

@@ -28,8 +28,12 @@ HOP_FIRST, HOP_BLOCKS, HOP_SIZE = 20000, 12, 1000   # прыжки UDP: свой
 # mKCP варианта UDP: пакет 1300 + 12 (RTP) + 28 (шифр) — проходит и мобильные сети; отдача клиента 20 МБ/с, приём 100
 KCP = {"mtu": 1300, "tti": 20, "uplinkCapacity": 20, "downlinkCapacity": 100}
 KCP_SERVER = {"mtu": 1300, "tti": 20, "uplinkCapacity": 100, "downlinkCapacity": 20}
-KINDS = ("tcp", "http", "udp")
-KIND_NAMES = {"tcp": "", "http": " HTTP", "udp": " UDP"}   # приставка к имени сервера в списке
+KINDS = ("tcp", "http", "udp", "https", "quic")
+KIND_NAMES = {"tcp": "", "http": " HTTP", "udp": " UDP", "https": " HTTPS", "quic": " QUIC"}   # приставка к имени сервера
+# 1.36 (VEDOMYJ 3): HTTPS — XHTTP одним потоком (stream-one) по TLS с самоподписанным сертификатом на имя «сайта»
+# диалекта (клиент закрепляет его отпечаток — ни домена, ни чужого бренда не нужно); QUIC — Hysteria2 (QUIC, BBR)
+# под видом видеозвонка (RTP) поверх Salamander. Оба — быстрее старых на сетях с потерями (замер build/proto_bench.py).
+HPORTS = (8443, 2053, 2083, 2087, 2096, 9443)   # порты HTTPS — вариант HTTPS берёт первый свободный
 
 _SYL = ("ba", "ve", "do", "mi", "ra", "lo", "ki", "su", "ne", "to", "za", "pe", "ri", "mo", "la", "ny", "te", "vi",
         "go", "sa", "ku", "re", "na", "bo")
@@ -175,6 +179,15 @@ def xhttp_server(d: dict) -> dict:
     return {"path": d["path"], "host": d["host"], "mode": "auto", "xPaddingBytes": d["xpad"]}
 
 
+def quic_mask(d: dict, password: str) -> dict:
+    """1.36: маскировка варианта QUIC (первый слой — внутренний): Salamander (каждый пакет QUIC перемешан паролем —
+    не видно, что это QUIC), снаружи — заголовок RTP, как у видеозвонка (тот же, что у варианта UDP)."""
+    d = check(d, full=True)
+    return {"udp": [{"type": "salamander", "settings": {"password": password}},
+                    {"type": "header-custom", "settings": {"client": rtp_header(d["rtpPt"], d["ssrcC"]),
+                                                           "server": rtp_header(d["rtpPt"], d["ssrcS"])}}]}
+
+
 def xhttp_extra(d: dict) -> dict:
     """Вариант HTTP у клиента: свой паддинг запросов (тот же, что ждёт сервер)."""
     d = check(d, full=True)
@@ -195,7 +208,8 @@ def is_vproto_ss(ss: dict) -> bool:
     fm = (ss or {}).get("finalmask") or {}
     tcp = {x.get("type") for x in (fm.get("tcp") or []) if isinstance(x, dict)}
     udp = {x.get("type") for x in (fm.get("udp") or []) if isinstance(x, dict)}
-    return {"sudoku", "header-custom"} <= tcp or ({"mkcp-legacy", "header-custom"} <= udp and "xdns" not in udp)
+    return {"sudoku", "header-custom"} <= tcp or ({"mkcp-legacy", "header-custom"} <= udp and "xdns" not in udp) \
+        or {"salamander", "header-custom"} <= udp
 
 
 def _vless_enc(ob: dict) -> bool:
@@ -207,12 +221,15 @@ def _vless_enc(ob: dict) -> bool:
 
 
 def kind(srv) -> str:
-    """Вариант своего протокола ('tcp', 'http', 'udp') или '' — это не свой протокол."""
+    """Вариант своего протокола ('tcp', 'http', 'udp', 'https', 'quic') или '' — это не свой протокол."""
     ob = getattr(srv, "outbound", None) or {}
     ss = ob.get("streamSettings") or {}
     if is_vproto_ss(ss):
-        return "udp" if ss.get("network") == "kcp" else "tcp"
+        return {"kcp": "udp", "hysteria": "quic"}.get(ss.get("network"), "tcp")
     xs = ss.get("xhttpSettings") or {}
+    if ss.get("network") == "xhttp" and ss.get("security") == "tls" and xs.get("mode") == "stream-one" \
+            and "xPaddingBytes" in (xs.get("extra") or {}) and (ss.get("tlsSettings") or {}).get("pinnedPeerCertSha256"):
+        return "https"
     if ss.get("network") == "xhttp" and (ss.get("security") or "none") == "none" and _vless_enc(ob) \
             and xs.get("mode") == "packet-up" and "xPaddingBytes" in (xs.get("extra") or {}):
         return "http"

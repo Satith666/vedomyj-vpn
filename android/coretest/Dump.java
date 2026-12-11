@@ -189,6 +189,32 @@ public class Dump {
                 }
             }
             out.println(Vps.makeProtoUdpLink("203.0.113.10", 3478, uid, enc, d, pw, "X", 0));
+            out.println(Json.canonical(Dialect.quicMask(d, pw)));
+            String pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            Vps.ProtoResult res36 = null;
+            for (String rr : new String[]{"8080|8880|3478|21000|26.11.9|" + enc + "|8443|3479|" + pin,
+                    "8080|8880|3478|21000|26.11.9|" + enc + "|80|3479|" + pin, "8080|8880|3478|21000|26.11.9|" + enc + "|8443|3478|" + pin,
+                    "8080|26.11.9|" + enc + "|8443|3479|" + pin, "8080|8880|3478|21000|26.11.9|" + enc + "|8443|3479|" + pin.substring(0, 63) + "Z"}) {
+                try {
+                    Vps.ProtoResult x = Vps.parseProtoResult(rr);
+                    out.println(x.tcp + " " + x.http + " " + x.udp + " " + x.hop + " " + x.ver + " " + x.https + " " + x.quic + " " + x.pin);
+                    res36 = x;
+                } catch (Vps.VpsError e) {
+                    out.println("bad");
+                }
+            }
+            for (String host : new String[]{"203.0.113.10", "2001:db8::1"}) {
+                java.util.List<String[]> all36 = Vps.makeProtoLinks(host, res36, uid, d, pw, "Germany · Свой протокол");
+                for (String[] kl : all36.subList(3, all36.size())) {
+                    out.println(kl[0] + " " + kl[1]);
+                    Server srv = Links.parseLink(kl[1]);
+                    out.println(Json.canonical(srv.outbound));
+                    out.println(Dialect.kind(srv) + " " + (Dialect.isVproto(srv) ? "True" : "False") + " " + (srv.insecure ? "True" : "False"));
+                    for (String ver : new String[]{"26.9.30", "26.11.9"}) {
+                        out.println(Json.canonical(XrayConfig.proxyOutbounds(srv, "proxy", false, ver)));
+                    }
+                }
+            }
             for (String other : new String[]{
                     "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:443?type=xhttp&security=reality&pbk=abc&sni=a.ru&path=%2Fx#R",
                     "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=kcp#K",

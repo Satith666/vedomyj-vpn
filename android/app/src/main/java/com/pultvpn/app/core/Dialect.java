@@ -21,7 +21,9 @@ public final class Dialect {
     public static final int[] PORTS = {80, 8080, 8880, 2052, 2082, 2086, 2095};
     public static final int[] UPORTS = {3478, 3479, 3480, 3481, 5349, 19302, 19303, 19304};
     public static final int HOP_FIRST = 20000, HOP_BLOCKS = 12, HOP_SIZE = 1000;
-    public static final String[] KINDS = {"tcp", "http", "udp"};
+    public static final String[] KINDS = {"tcp", "http", "udp", "https", "quic"};
+    /** 1.36: порты HTTPS — вариант HTTPS берёт первый свободный (как HPORTS на ПК). */
+    public static final int[] HPORTS = {8443, 2053, 2083, 2087, 2096, 9443};
 
     /** mKCP варианта UDP у клиента и у сервера — как KCP и KCP_SERVER на ПК. */
     public static Map<String, Object> kcp() {
@@ -32,9 +34,10 @@ public final class Dialect {
         return Json.obj("mtu", 1300L, "tti", 20L, "uplinkCapacity", 100L, "downlinkCapacity", 20L);
     }
 
-    /** Приставка к имени сервера в списке: «», « HTTP», « UDP». */
+    /** Приставка к имени сервера в списке: «», « HTTP», « UDP», « HTTPS», « QUIC». */
     public static String kindName(String kind) {
-        return "http".equals(kind) ? " HTTP" : "udp".equals(kind) ? " UDP" : "";
+        return "http".equals(kind) ? " HTTP" : "udp".equals(kind) ? " UDP" : "https".equals(kind) ? " HTTPS"
+                : "quic".equals(kind) ? " QUIC" : "";
     }
 
     static final String[] SYL = {"ba", "ve", "do", "mi", "ra", "lo", "ki", "su", "ne", "to", "za", "pe", "ri", "mo", "la",
@@ -240,6 +243,15 @@ public final class Dialect {
         return Json.obj("path", d.get("path"), "host", d.get("host"), "mode", "auto", "xPaddingBytes", d.get("xpad"));
     }
 
+    /** 1.36, как quic_mask на ПК: Salamander (пакеты QUIC перемешаны паролем), снаружи — заголовок RTP. */
+    public static Map<String, Object> quicMask(Map<String, Object> dial, String password) {
+        Map<String, Object> d = check(dial, true);
+        long pt = (Long) d.get("rtpPt");
+        return Json.obj("udp", Json.arr(Json.obj("type", "salamander", "settings", Json.obj("password", password)),
+                Json.obj("type", "header-custom", "settings", Json.obj(
+                        "client", rtpHeader(pt, (String) d.get("ssrcC")), "server", rtpHeader(pt, (String) d.get("ssrcS"))))));
+    }
+
     /** Вариант HTTP у клиента: свой паддинг запросов (тот же, что ждёт сервер). */
     public static Map<String, Object> xhttpExtra(Map<String, Object> dial) {
         return Json.obj("xPaddingBytes", check(dial, true).get("xpad"));
@@ -262,7 +274,8 @@ public final class Dialect {
         Map<String, Object> fm = Json.map(ss, "finalmask");
         List<String> tcp = types(fm, "tcp"), udp = types(fm, "udp");
         return tcp.contains("sudoku") && tcp.contains("header-custom")
-                || udp.contains("mkcp-legacy") && udp.contains("header-custom") && !udp.contains("xdns");
+                || udp.contains("mkcp-legacy") && udp.contains("header-custom") && !udp.contains("xdns")
+                || udp.contains("salamander") && udp.contains("header-custom");
     }
 
     private static boolean vlessEnc(Map<String, Object> ob) {
@@ -275,7 +288,7 @@ public final class Dialect {
         }
     }
 
-    /** Вариант своего протокола ("tcp", "http", "udp") или "" — это не свой протокол. */
+    /** Вариант своего протокола ("tcp", "http", "udp", "https", "quic") или "" — это не свой протокол. */
     public static String kind(Server s) {
         if (s == null || s.outbound == null) {
             return "";
@@ -285,10 +298,16 @@ public final class Dialect {
             return "";
         }
         if (isVprotoSs(ss)) {
-            return "kcp".equals(ss.get("network")) ? "udp" : "tcp";
+            return "kcp".equals(ss.get("network")) ? "udp" : "hysteria".equals(ss.get("network")) ? "quic" : "tcp";
         }
         Map<String, Object> xs = Json.map(ss, "xhttpSettings");
         Object sec = ss.get("security");
+        Map<String, Object> tls = Json.map(ss, "tlsSettings");
+        if ("xhttp".equals(ss.get("network")) && "tls".equals(sec) && xs != null && "stream-one".equals(xs.get("mode"))
+                && Json.map(xs, "extra") != null && Json.map(xs, "extra").containsKey("xPaddingBytes")
+                && tls != null && tls.get("pinnedPeerCertSha256") != null && !"".equals(tls.get("pinnedPeerCertSha256"))) {
+            return "https";
+        }
         if ("xhttp".equals(ss.get("network")) && (sec == null || "none".equals(sec)) && vlessEnc(s.outbound) && xs != null
                 && "packet-up".equals(xs.get("mode")) && Json.map(xs, "extra") != null
                 && Json.map(xs, "extra").containsKey("xPaddingBytes")) {

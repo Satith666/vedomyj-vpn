@@ -167,6 +167,11 @@ class Settings(dict):
             self._secure_raw = raw
 
     def save(self) -> None:
+        # снимок — тоже под замком: иначе поток со старым снимком мог записать его поверх более нового
+        with self._save_lock:
+            self._save_locked()
+
+    def _save_locked(self) -> None:
         from . import secure
         out = dict(self)
         if self.get("encrypt_data", True) and secure.available():
@@ -179,20 +184,19 @@ class Settings(dict):
                 out["_secure"] = secure.encode(json.dumps(blob, ensure_ascii=False))
                 self.secure_failed = False
         text = json.dumps(out, ensure_ascii=False, indent=2)
-        with self._save_lock:
-            tmp = f"{self.path}.{os.getpid()}.{threading.get_ident()}.tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(text)
-            for i in range(SAVE_TRIES):
-                try:
-                    os.replace(tmp, self.path)
-                    return
-                except PermissionError:
-                    # Windows: файл на миг держит антивирус или индексатор
-                    if i == SAVE_TRIES - 1:
-                        try:
-                            os.remove(tmp)
-                        except OSError:
-                            pass
-                        raise
-                    time.sleep(0.1)
+        tmp = f"{self.path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        for i in range(SAVE_TRIES):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:
+                # Windows: файл на миг держит антивирус или индексатор
+                if i == SAVE_TRIES - 1:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                    raise
+                time.sleep(0.1)

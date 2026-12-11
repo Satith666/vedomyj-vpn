@@ -148,6 +148,26 @@ elif mode == "vproto":
             for ver in ("26.9.30", "26.11.9"):
                 print(canon(xray.proxy_outbounds(srv, "proxy", False, ver)))
     print(vps.make_proto_udp_link("203.0.113.10", 3478, uid, enc, d, pw, "X", 0))
+    # 1.36: HTTPS и QUIC
+    print(canon(dialect.quic_mask(d, pw)))
+    pin = "0123456789abcdef" * 4
+    for r in ("8080|8880|3478|21000|26.11.9|" + enc + "|8443|3479|" + pin, "8080|8880|3478|21000|26.11.9|" + enc + "|80|3479|" + pin,
+              "8080|8880|3478|21000|26.11.9|" + enc + "|8443|3478|" + pin, "8080|26.11.9|" + enc + "|8443|3479|" + pin,
+              "8080|8880|3478|21000|26.11.9|" + enc + "|8443|3479|" + pin[:-1] + "Z"):
+        try:
+            x = vps.parse_proto_result(r)
+            print(f"{x['tcp']} {x['http']} {x['udp']} {x['hop']} {x['ver']} {x['https']} {x['quic']} {x['pin']}")
+            res36 = x
+        except vps.VpsError:
+            print("bad")
+    for host in ("203.0.113.10", "2001:db8::1"):
+        for kind, link in vps.make_proto_links(host, res36, uid, d, pw, "Germany · Свой протокол")[3:]:
+            print(kind, link)
+            srv = links.parse_link(link)
+            print(canon(srv.outbound))
+            print(dialect.kind(srv), dialect.is_vproto(srv), srv.insecure)
+            for ver in ("26.9.30", "26.11.9"):
+                print(canon(xray.proxy_outbounds(srv, "proxy", False, ver)))
     for other in ("vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:443?type=xhttp&security=reality&pbk=abc&sni=a.ru&path=%2Fx#R",
                   "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=kcp#K",
                   "vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:80?type=xhttp&security=none&encryption=" + enc + "&mode=packet-up#H"):

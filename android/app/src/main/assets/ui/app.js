@@ -2040,5 +2040,7 @@ function protoHave(h) {
   let s = "TCP " + h.proto;
   if (pp.http) s += ", HTTP " + pp.http;
   if (pp.udp) s += ", UDP " + pp.udp + (pp.hop ? " " + t("vps_proto_hop", { a: pp.hop, b: pp.hop + 999 }) : "");
+  if (pp.https) s += ", HTTPS " + pp.https;
+  if (pp.quic) s += ", QUIC " + pp.quic;
   return t("vps_proto_have", { p: s });
 }

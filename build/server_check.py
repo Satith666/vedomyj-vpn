@@ -439,9 +439,25 @@ def proto_check() -> None:
         print(sh("cat /tmp/pult-proto-test.log; journalctl -u vedomyj-proto -n 30 --no-pager").stdout[-1500:])
         return
     r = vps.parse_proto_result(res)
-    ok(r["tcp"] in dialect.PORTS and r["http"] in dialect.PORTS and r["udp"] in dialect.UPORTS and r["hop"],
-       "Три входа: два свободных порта HTTP, порт UDP для видеозвонков, блок прыжков",
-       f"TCP {r['tcp']}, HTTP {r['http']}, UDP {r['udp']}, прыжки {r['hop']}–{r['hop'] + 999}")
+    ok(r["tcp"] in dialect.PORTS and r["http"] in dialect.PORTS and r["udp"] in dialect.UPORTS and r["hop"]
+       and r["https"] in dialect.HPORTS and r["quic"] in dialect.UPORTS and r["quic"] != r["udp"] and len(r["pin"]) == 64,
+       "Пять входов: два порта HTTP, порт HTTPS, два порта UDP для видеозвонков, блок прыжков, отпечаток сертификата",
+       f"TCP {r['tcp']}, HTTP {r['http']}, UDP {r['udp']}, прыжки {r['hop']}–{r['hop'] + 999}, HTTPS {r['https']}, QUIC {r['quic']}")
+    import hashlib
+    import ssl
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        import socket as _socket
+        with _socket.create_connection(("127.0.0.1", r["https"]), timeout=10) as raw, \
+                ctx.wrap_socket(raw, server_hostname=dial["host"]) as tls:
+            der = tls.getpeercert(binary_form=True)
+        got = hashlib.sha256(der).hexdigest()
+    except OSError as exc:
+        got = f"ошибка: {exc}"
+    subj = sh("openssl x509 -in /usr/local/etc/xray-proto/cert.pem -noout -subject").stdout.strip()
+    ok(got == r["pin"] and dial["host"] in subj, "HTTPS: сертификат на имя «сайта» диалекта, отпечаток совпадает с ответом",
+       subj)
     ok(r["enc"].startswith("mlkem768x25519plus.random.") and f".{dial['encPad']}." in r["enc"],
        "Шифрование: вид «полностью случайный» и свой паддинг длин", r["enc"][:60] + "…")
     conf = sh("cat /usr/local/etc/xray-proto/config.json").stdout
@@ -517,10 +533,13 @@ def proto_check() -> None:
         lt = vps.make_proto_link(HOST_IP, r["tcp"], uid, r["enc"], dial, pw, "CI")
         lh = vps.make_proto_http_link(HOST_IP, r["http"], uid, r["enc"], dial, "CI")
         lu = vps.make_proto_udp_link(HOST_IP, r["udp"], uid, r["enc"], dial, pw, "CI", r["hop"])
-        for link, cport, what in ((lt, 21910, "TCP"), (lh, 21911, "HTTP"), (lu, 21912, "UDP с прыжками")):
+        ls = vps.make_proto_https_link(HOST_IP, r["https"], uid, dial, r["pin"], "CI")
+        lq = vps.make_proto_quic_link(HOST_IP, r["quic"], dial, pw, r["pin"], "CI")
+        for link, cport, what in ((lt, 21910, "TCP"), (lh, 21911, "HTTP"), (lu, 21912, "UDP с прыжками"),
+                                  (ls, 21914, "HTTPS"), (lq, 21915, "QUIC")):
             procs.append(ns_client(link, cport, f"{name} {what} с другого компьютера"))
         plain = {}
-        for cport, what in ((21910, "TCP"), (21911, "HTTP"), (21912, "UDP")):
+        for cport, what in ((21910, "TCP"), (21911, "HTTP"), (21912, "UDP"), (21914, "HTTPS"), (21915, "QUIC")):
             code, n, sec = ns_fetch(cport, URL)
             ok(code == 204, f"{name} {what} с другого компьютера: сайт открывается", f"ответ {code}, {sec:.1f} с")
             plain[what] = ns_big(cport, 90)
@@ -549,7 +568,7 @@ def proto_check() -> None:
             ok(add.returncode == 0, "Блокировка ТСПУ включена (правило iptables)", add.stderr[-200:])
         print(f"--- Блокировка ТСПУ: соединение TCP к серверу замирает после {FREEZE_PKTS} пакетов ---", flush=True)
         frozen = {}
-        for cport, what in ((21910, "TCP"), (21911, "HTTP"), (21912, "UDP")):
+        for cport, what in ((21910, "TCP"), (21911, "HTTP"), (21912, "UDP"), (21914, "HTTPS"), (21915, "QUIC")):
             small = ns_fetch(cport, URL, 30)
             frozen[what] = ns_big(cport, 45)
             print(f"[INFO] Под блокировкой, {what}: маленькая страница — ответ {small[0]} за {small[2]:.1f} с; "
@@ -558,6 +577,8 @@ def proto_check() -> None:
            "Блокировка работает: обычный TCP замерзает на большом скачивании", f"{frozen['TCP'][1]} байт")
         ok(frozen["UDP"][0] == 200 and frozen["UDP"][1] >= 900000, "Под блокировкой ТСПУ вариант UDP качает 1 МБ",
            mbit(frozen["UDP"][1], frozen["UDP"][2]))
+        ok(frozen["QUIC"][0] == 200 and frozen["QUIC"][1] >= 900000, "Под блокировкой ТСПУ вариант QUIC качает 1 МБ",
+           mbit(frozen["QUIC"][1], frozen["QUIC"][2]))
         hp = frozen["HTTP"][0] == 200 and frozen["HTTP"][1] >= 900000
         print(("[OK]   " if hp else "[INFO] ") + "Под блокировкой ТСПУ вариант HTTP " +
               ("тоже качает 1 МБ" if hp else "большое скачивание не проходит (приём идёт одним соединением)"), flush=True)

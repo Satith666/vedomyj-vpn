@@ -1106,7 +1106,9 @@ def make_xdns_link(domain: str, uuid: str, password: str, enc: str, name: str, r
 PROTO_ERRORS = {
     "proto_xray": "на сервере старое ядро Xray, а обновить его не вышло — у сервера нет доступа к GitHub",
     "proto_port": "на сервере заняты обычные порты HTTP (80, 8080, 8880, 2052, 2082, 2086, 2095) — нужно два свободных",
-    "proto_uport": "на сервере заняты порты UDP для видеозвонков (3478–3481, 5349, 19302–19304)",
+    "proto_uport": "на сервере заняты порты UDP для видеозвонков (3478–3481, 5349, 19302–19304) — нужно два свободных",
+    "proto_hport": "на сервере заняты порты HTTPS (8443, 2053, 2083, 2087, 2096, 9443) — нужен один свободный",
+    "proto_cert": "на сервере не получилось сделать сертификат для HTTPS и QUIC (нет openssl)",
     "proto_keys": "Xray на сервере не создал ключ шифрования протокола",
     "proto_config": "Xray не принял настройки своего протокола",
     "proto_service": "свой протокол на сервере не запустился",
@@ -1115,12 +1117,17 @@ ERRORS.update(PROTO_ERRORS)
 STEPS.update({"proto": "Ставлю свой протокол на сервер"})
 
 
+PROTO_DIR = "/usr/local/etc/xray-proto"
+PROTO_CERT = {"certificateFile": PROTO_DIR + "/cert.pem", "keyFile": PROTO_DIR + "/key.pem"}
+
+
 def proto_server_config(dial: dict, uuid: str, password: str, decryption: str = "__DEC__", ports=None,
                         listen: str = "0.0.0.0") -> dict:
-    """Настройки службы своего протокола. В скрипте порты и ключ — метки "__PORT__", "__PORT2__", "__UPORT__"
-    и __DEC__ (выбирает сервер). ports — (TCP, HTTP, UDP) для проверок."""
+    """Настройки службы своего протокола. В скрипте порты и ключ — метки "__PORT__", "__PORT2__", "__UPORT__",
+    "__PORT3__" (HTTPS), "__UPORT2__" (QUIC) и __DEC__ (выбирает сервер). ports — (TCP, HTTP, UDP, HTTPS, QUIC)
+    для проверок. Сертификат HTTPS и QUIC — самоподписанный, его делает скрипт (PROTO_CERT)."""
     from . import dialect
-    p1, p2, pu = ports if ports else ("__PORT__", "__PORT2__", "__UPORT__")
+    p1, p2, pu, p3, pq = ports if ports else ("__PORT__", "__PORT2__", "__UPORT__", "__PORT3__", "__UPORT2__")
     client = {"clients": [{"id": uuid}], "decryption": decryption}
     return {
         "log": {"loglevel": "warning"},
@@ -1132,6 +1139,15 @@ def proto_server_config(dial: dict, uuid: str, password: str, decryption: str = 
             {"tag": "vproto-udp", "listen": listen, "port": pu, "protocol": "vless", "settings": client,
              "streamSettings": {"network": "kcp", "kcpSettings": dict(dialect.KCP_SERVER),
                                 "finalmask": dialect.udp_mask(dial, password)}},
+            {"tag": "vproto-https", "listen": listen, "port": p3, "protocol": "vless",
+             "settings": {"clients": [{"id": uuid}], "decryption": "none"},
+             "streamSettings": {"network": "xhttp", "xhttpSettings": dialect.xhttp_server(dial), "security": "tls",
+                                "tlsSettings": {"alpn": ["h2", "http/1.1"], "certificates": [dict(PROTO_CERT)]}}},
+            {"tag": "vproto-quic", "listen": listen, "port": pq, "protocol": "hysteria",
+             "settings": {"version": 2, "clients": [{"auth": password}]},
+             "streamSettings": {"network": "hysteria", "hysteriaSettings": {"version": 2}, "security": "tls",
+                                "tlsSettings": {"alpn": ["h3"], "certificates": [dict(PROTO_CERT)]},
+                                "finalmask": dialect.quic_mask(dial, password)}},
         ],
         "outbounds": [{"tag": "direct", "protocol": "freedom"}, {"tag": "block", "protocol": "blackhole"}],
         "routing": {"rules": [{"type": "field", "ip": ["geoip:private"], "outboundTag": "block"}]},
@@ -1140,7 +1156,8 @@ def proto_server_config(dial: dict, uuid: str, password: str, decryption: str = 
 
 PROTO_SCRIPT = r"""#!/bin/bash
 # VEDOMYJ VPN: own protocol (VLESS Encryption + per-server dialect) as a separate small Xray service.
-# Three entrances with one key: TCP, HTTP (XHTTP, many short requests), UDP (mKCP like a video call) + port hopping.
+# Entrances: TCP, HTTP (XHTTP, many short requests), UDP (mKCP like a video call) + port hopping,
+# HTTPS (XHTTP as one stream over TLS, self-signed certificate pinned by clients), QUIC (Hysteria2 like a video call).
 say()  { echo "PULT_STEP:$1"; }
 fail() { echo "PULT_ERROR:$1"; exit 1; }
 [ "$(id -u)" = "0" ] || fail root
@@ -1170,6 +1187,12 @@ done
 U=""
 for p in __UPORTS__; do udp_busy $p || { U=$p; break; }; done
 [ -n "$U" ] || fail proto_uport
+P3=""
+for p in __HPORTS__; do tcp_busy $p || { P3=$p; break; }; done
+[ -n "$P3" ] || fail proto_hport
+U2=""
+for p in __UPORTS__; do [ "$p" = "$U" ] && continue; udp_busy $p || { U2=$p; break; }; done
+[ -n "$U2" ] || fail proto_uport
 # port hopping: a block of __HOPSIZE__ UDP ports redirected to $U; a block with someone's UDP service is skipped
 if ! command -v iptables >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq iptables >/dev/null 2>&1
@@ -1207,10 +1230,27 @@ OK2='^mlkem768x25519plus\.random\.[a-z0-9]+\.__PADRX__\.[A-Za-z0-9_-]{20,}$'
 E2=$(printf '%s' "$ENC" | sed -E "$RND"); D2=$(printf '%s' "$DEC" | sed -E "$RND")
 if printf '%s' "$E2" | grep -qE "$OK2" && printf '%s' "$D2" | grep -qE "$OK2"; then ENC=$E2; DEC=$D2; fi
 mkdir -p /usr/local/etc/xray-proto
+# self-signed certificate for HTTPS and QUIC: the name is the dialect's own invented site; clients pin its SHA-256
+if ! command -v openssl >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq openssl >/dev/null 2>&1
+  elif command -v dnf >/dev/null 2>&1; then dnf install -y -q openssl >/dev/null 2>&1
+  elif command -v yum >/dev/null 2>&1; then yum install -y -q openssl >/dev/null 2>&1; fi
+fi
+command -v openssl >/dev/null 2>&1 || fail proto_cert
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=__HOST__" \
+  -addext "subjectAltName=DNS:__HOST__" -keyout /usr/local/etc/xray-proto/key.pem \
+  -out /usr/local/etc/xray-proto/cert.pem >/dev/null 2>&1 || fail proto_cert
+PIN=$(openssl x509 -in /usr/local/etc/xray-proto/cert.pem -outform der 2>/dev/null | sha256sum | cut -d' ' -f1)
+printf '%s' "$PIN" | grep -qE '^[0-9a-f]{64}$' || fail proto_cert
+chown root:$G /usr/local/etc/xray-proto/key.pem /usr/local/etc/xray-proto/cert.pem
+chmod 640 /usr/local/etc/xray-proto/key.pem; chmod 644 /usr/local/etc/xray-proto/cert.pem
+# bigger socket buffers: QUIC and fast TCP on long lines need them (the kernel default is small)
+printf 'net.core.rmem_max=16777216\nnet.core.wmem_max=16777216\n' > /etc/sysctl.d/99-vedomyj-proto.conf
+sysctl -q -p /etc/sysctl.d/99-vedomyj-proto.conf >/dev/null 2>&1 || true
 cat > /usr/local/etc/xray-proto/config.json <<'JSON'
 __CONFIG__
 JSON
-sed -i "s|__DEC__|$DEC|g; s|\"__PORT__\"|$P1|; s|\"__PORT2__\"|$P2|; s|\"__UPORT__\"|$U|" /usr/local/etc/xray-proto/config.json
+sed -i "s|__DEC__|$DEC|g; s|\"__PORT__\"|$P1|; s|\"__PORT2__\"|$P2|; s|\"__UPORT__\"|$U|; s|\"__PORT3__\"|$P3|; s|\"__UPORT2__\"|$U2|" /usr/local/etc/xray-proto/config.json
 chown root:$G /usr/local/etc/xray-proto/config.json; chmod 640 /usr/local/etc/xray-proto/config.json
 XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c /usr/local/etc/xray-proto/config.json >/tmp/pult-proto-test.log 2>&1 || fail proto_config
 NATPRE=""; NATPOST=""
@@ -1260,10 +1300,11 @@ WantedBy=multi-user.target
 UNIT
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
   ufw allow $P1/tcp >/dev/null 2>&1; ufw allow $P2/tcp >/dev/null 2>&1; ufw allow $U/udp >/dev/null 2>&1
+  ufw allow $P3/tcp >/dev/null 2>&1; ufw allow $U2/udp >/dev/null 2>&1
   [ "$HOP" != 0 ] && ufw allow $HOP:$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1
 fi
 if command -v firewall-cmd >/dev/null 2>&1; then
-  firewall-cmd --permanent --add-port=$P1/tcp --add-port=$P2/tcp --add-port=$U/udp >/dev/null 2>&1
+  firewall-cmd --permanent --add-port=$P1/tcp --add-port=$P2/tcp --add-port=$U/udp --add-port=$P3/tcp --add-port=$U2/udp >/dev/null 2>&1
   [ "$HOP" != 0 ] && firewall-cmd --permanent --add-port=$HOP-$((HOP + __HOPSIZE__ - 1))/udp >/dev/null 2>&1
   firewall-cmd --reload >/dev/null 2>&1 || true
 fi
@@ -1272,7 +1313,7 @@ systemctl enable vedomyj-proto >/dev/null 2>&1 || true
 systemctl restart vedomyj-proto >/dev/null 2>&1
 sleep 2
 systemctl is-active --quiet vedomyj-proto || fail proto_service
-echo "PULT_RESULT:$P1|$P2|$U|$HOP|$HAVE|$ENC"
+echo "PULT_RESULT:$P1|$P2|$U|$HOP|$HAVE|$ENC|$P3|$U2|$PIN"
 """
 
 
@@ -1293,16 +1334,24 @@ def proto_script(dial: dict, uuid: str, password: str, iface: str = "") -> str:
     return (PROTO_SCRIPT.replace("__CONFIG__", cfg).replace("__MIN__", ".".join(str(x) for x in dialect.PROTO_MIN))
             .replace("__PORTS__", " ".join(str(p) for p in dialect.PORTS))
             .replace("__UPORTS__", " ".join(str(p) for p in dialect.UPORTS))
+            .replace("__HPORTS__", " ".join(str(p) for p in dialect.HPORTS)).replace("__HOST__", dial["host"])
             .replace("__HOPFIRST__", str(dialect.HOP_FIRST)).replace("__HOPBLOCKS__", str(dialect.HOP_BLOCKS))
             .replace("__HOPSIZE__", str(dialect.HOP_SIZE)).replace("__HOP__", str(dial["hop"]))
             .replace("__PADRX__", pad_rx).replace("__PAD__", dial["encPad"]).replace("__IFACE__", iface))
 
 
 def parse_proto_result(result: str) -> dict:
-    """Ответ скрипта: «TCP|HTTP|UDP|начало прыжков (0 — без них)|версия Xray|открытая часть ключа».
-    Ответ 1.26 («порт|версия|ключ») — только вариант TCP."""
+    """Ответ скрипта: «TCP|HTTP|UDP|начало прыжков (0 — без них)|версия Xray|открытая часть ключа|HTTPS|QUIC|отпечаток
+    сертификата» (1.36); без трёх последних — сервер 1.28–1.35; ответ 1.26 («порт|версия|ключ») — только вариант TCP."""
     from . import dialect
     r = (result or "").strip()
+    new = re.fullmatch(r"(.+)\|(\d{2,5})\|(\d{2,5})\|([0-9a-f]{64})", r)
+    if new:
+        base = parse_proto_result(new.group(1))
+        p3, pq = int(new.group(2)), int(new.group(3))
+        if not base.get("udp") or p3 not in dialect.HPORTS or pq not in dialect.UPORTS or pq == base["udp"]:
+            raise VpsError("сервер прислал непонятный ответ")
+        return dict(base, https=p3, quic=pq, pin=new.group(4))
     m = re.fullmatch(r"(\d{2,5})\|(\d{2,5})\|(\d{2,5})\|(\d{1,5})\|([0-9][0-9.]{2,20})\|(" + _RX_VLESSENC.pattern + ")", r)
     if m:
         p1, p2, pu, hop = (int(m.group(i)) for i in range(1, 5))
@@ -1310,11 +1359,13 @@ def parse_proto_result(result: str) -> dict:
                 or not (hop == 0 or (dialect.HOP_FIRST <= hop < dialect.HOP_FIRST + dialect.HOP_BLOCKS * dialect.HOP_SIZE
                                      and (hop - dialect.HOP_FIRST) % dialect.HOP_SIZE == 0)):
             raise VpsError("сервер прислал непонятный ответ")
-        return {"tcp": p1, "http": p2, "udp": pu, "hop": hop, "ver": m.group(5), "enc": m.group(6)}
+        return {"tcp": p1, "http": p2, "udp": pu, "hop": hop, "ver": m.group(5), "enc": m.group(6), "https": 0, "quic": 0,
+                "pin": ""}
     m = re.fullmatch(r"(\d{2,5})\|([0-9][0-9.]{2,20})\|(" + _RX_VLESSENC.pattern + ")", r)
     if not m or int(m.group(1)) not in dialect.PORTS:
         raise VpsError("сервер прислал непонятный ответ")
-    return {"tcp": int(m.group(1)), "http": 0, "udp": 0, "hop": 0, "ver": m.group(2), "enc": m.group(3)}
+    return {"tcp": int(m.group(1)), "http": 0, "udp": 0, "hop": 0, "ver": m.group(2), "enc": m.group(3), "https": 0,
+            "quic": 0, "pin": ""}
 
 
 def _proto_ok(uuid: str, password: str, enc: str, port: int) -> None:
@@ -1370,6 +1421,41 @@ def make_proto_udp_link(host: str, port: int, uuid: str, enc: str, dial: dict, p
             f"#{quote(name)}")
 
 
+def make_proto_https_link(host: str, port: int, uuid: str, dial: dict, pin: str, name: str) -> str:
+    """1.36, вариант HTTPS: XHTTP одним потоком (stream-one) по TLS; сертификат самоподписанный на имя «сайта»
+    диалекта — клиент закрепляет его отпечаток (pcs). Шифрования VLESS не нужно: есть TLS."""
+    import json
+    from . import dialect
+    try:
+        dial = dialect.check(dial, full=True)
+    except ValueError as exc:
+        raise VpsError("неверные параметры своего протокола") from exc
+    if not re.fullmatch(_RX_UUID, uuid or "") or not re.fullmatch(r"[0-9a-f]{64}", pin or "") or not (0 < int(port) < 65536):
+        raise VpsError("неверные параметры своего протокола")
+    extra = json.dumps(dialect.xhttp_extra(dial), separators=(",", ":"), ensure_ascii=True)
+    hp = f"[{host}]" if ":" in host else host
+    return (f"vless://{uuid}@{hp}:{int(port)}?encryption=none&type=xhttp&security=tls&sni={quote(dial['host'], safe='')}"
+            f"&alpn=h2&fp=chrome&pcs={pin}&path={quote(dial['path'], safe='')}&host={quote(dial['host'], safe='')}"
+            f"&mode=stream-one&extra={quote(extra, safe='')}#{quote(name)}")
+
+
+def make_proto_quic_link(host: str, port: int, dial: dict, password: str, pin: str, name: str) -> str:
+    """1.36, вариант QUIC: Hysteria2 (QUIC, BBR) поверх Salamander, снаружи — заголовок RTP (fm); сертификат —
+    тот же самоподписанный, закреплён отпечатком (pinSHA256)."""
+    import json
+    from . import dialect
+    try:
+        dial = dialect.check(dial, full=True)
+    except ValueError as exc:
+        raise VpsError("неверные параметры своего протокола") from exc
+    if not _RX_SECRET.fullmatch(password or "") or not re.fullmatch(r"[0-9a-f]{64}", pin or "") or not (0 < int(port) < 65536):
+        raise VpsError("неверные параметры своего протокола")
+    fm = json.dumps(dialect.quic_mask(dial, password), separators=(",", ":"), ensure_ascii=True)
+    hp = f"[{host}]" if ":" in host else host
+    return (f"hysteria2://{password}@{hp}:{int(port)}/?sni={quote(dial['host'], safe='')}&alpn=h3&pinSHA256={pin}"
+            f"&fm={quote(fm, safe='')}#{quote(name)}")
+
+
 def make_proto_links(host: str, res: dict, uuid: str, dial: dict, password: str, name: str) -> list[tuple[str, str]]:
     """Все варианты по ответу скрипта: [(вариант, ссылка)] — TCP, HTTP, UDP (сколько поставил сервер)."""
     from . import dialect
@@ -1380,4 +1466,10 @@ def make_proto_links(host: str, res: dict, uuid: str, dial: dict, password: str,
     if res.get("udp"):
         out.append(("udp", make_proto_udp_link(host, res["udp"], uuid, res["enc"], dial, password,
                                                name + dialect.KIND_NAMES["udp"], res.get("hop") or 0)))
+    if res.get("https") and res.get("pin"):
+        out.append(("https", make_proto_https_link(host, res["https"], uuid, dial, res["pin"],
+                                                   name + dialect.KIND_NAMES["https"])))
+    if res.get("quic") and res.get("pin"):
+        out.append(("quic", make_proto_quic_link(host, res["quic"], dial, password, res["pin"],
+                                                 name + dialect.KIND_NAMES["quic"])))
     return out

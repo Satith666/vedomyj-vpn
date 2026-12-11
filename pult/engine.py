@@ -4836,7 +4836,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "key": bool(h.get("key")),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""),
                  "proto": int((h.get("proto") or {}).get("port") or 0),
-                 "proto_ports": {k: int((h.get("proto") or {}).get(k) or 0) for k in ("http", "udp", "hop")},
+                 "proto_ports": {k: int((h.get("proto") or {}).get(k) or 0) for k in ("http", "udp", "hop", "https", "quic")},
                  "awg_devices": [{"id": d["id"], "name": d.get("name", ""), "ts": d.get("ts", 0)} for d in h.get("awg_peers") or []],
                  "friends": [{"id": f["id"], "name": f.get("name", ""), "ts": f.get("ts", 0)}
                              for f in h.get("friends") or []]}
@@ -5150,10 +5150,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if old:  # новый диалект: прежние ссылки больше не подходят
             self.settings["manual_links"] = [x for x in self.settings["manual_links"] if x not in old]
         h["proto"] = {"port": res["tcp"], "http": res["http"], "udp": res["udp"], "hop": res["hop"],
-                      "ts": int(time.time())}
+                      "https": res.get("https", 0), "quic": res.get("quic", 0), "ts": int(time.time())}
         self.save()
         self.add_servers("\n".join(link for _k, link in made))
-        kinds = ", ".join({"tcp": "TCP", "http": "HTTP", "udp": "UDP"}[k] for k, _l in made)
+        kinds = ", ".join(k.upper() for k, _l in made)
         self.log(f"Свой сервер «{h.get('name', '')}»: свой протокол установлен ({kinds}), он добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")

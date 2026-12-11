@@ -4658,7 +4658,7 @@ def t_vps_proto():
     uid, pw = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", vps.xdns_password()
     body = vps.proto_script(good, uid, pw)
     cfg = json.loads(body.split("<<'JSON'\n", 1)[1].split("\nJSON\n", 1)[0])
-    ib, ibh, ibu = cfg["inbounds"]
+    ib, ibh, ibu, ibs, ibq = cfg["inbounds"]
     tcp = ib["streamSettings"]["finalmask"]["tcp"]
     check(ib["port"] == "__PORT__" and ib["settings"]["decryption"] == "__DEC__" and ib["streamSettings"]["network"] == "raw"
           and [x["type"] for x in tcp] == ["sudoku", "header-custom"] and tcp[0]["settings"]["password"] == pw
@@ -4676,10 +4676,24 @@ def t_vps_proto():
           and udp[1]["settings"]["server"][0] == {"type": "hex", "packet": f"80{good['rtpPt']:02x}"}
           and udp[1]["settings"]["server"][2] == {"type": "hex", "packet": good["ssrcS"]},
           "сервер, UDP: mKCP с шифрованием пакетов, снаружи заголовок RTP (видеозвонок) со своим SSRC")
+    cert = {"certificateFile": "/usr/local/etc/xray-proto/cert.pem", "keyFile": "/usr/local/etc/xray-proto/key.pem"}
+    sst = ibs["streamSettings"]
+    check(ibs["port"] == "__PORT3__" and ibs["settings"]["decryption"] == "none" and sst["network"] == "xhttp"
+          and sst["security"] == "tls" and sst["tlsSettings"] == {"alpn": ["h2", "http/1.1"], "certificates": [cert]}
+          and sst["xhttpSettings"] == xs["xhttpSettings"],
+          "сервер, HTTPS (1.36): XHTTP со своим путём и паддингом по TLS, сертификат — свой самоподписанный")
+    sq = ibq["streamSettings"]
+    fq = sq["finalmask"]["udp"]
+    check(ibq["port"] == "__UPORT2__" and ibq["protocol"] == "hysteria" and ibq["settings"] == {"version": 2, "clients": [{"auth": pw}]}
+          and sq["network"] == "hysteria" and sq["tlsSettings"] == {"alpn": ["h3"], "certificates": [cert]}
+          and [x["type"] for x in fq] == ["salamander", "header-custom"] and fq[0]["settings"] == {"password": pw}
+          and fq[1]["settings"]["server"][2] == {"type": "hex", "packet": good["ssrcS"]},
+          "сервер, QUIC (1.36): Hysteria2 поверх Salamander, снаружи заголовок RTP")
     check("vedomyj-proto" in body and "/usr/local/etc/xray/config.json" not in body and "CAP_NET_BIND_SERVICE" in body
           and "for p in 80 8080 8880 2052 2082 2086 2095" in body and "for p in 3478 3479 3480 3481 5349 19302 19303 19304"
           in body and "chmod 640" in body and "vedomyj-proto-nat" in body and f"h={good['hop']};" in body
-          and f".random.\\1.{good['encPad']}.\\2/" in body,
+          and f".random.\\1.{good['encPad']}.\\2/" in body and "for p in 8443 2053 2083 2087 2096 9443" in body
+          and f'-subj "/CN={good["host"]}"' in body and "99-vedomyj-proto.conf" in body,
           "отдельная служба, свободные порты HTTP и UDP, свой блок прыжков, случайный вид шифрования с паддингом")
     check({"type": "field", "ip": ["geoip:private"], "outboundTag": "block"} in cfg["routing"]["rules"],
           "через протокол не попасть во внутреннюю сеть сервера")
@@ -4698,11 +4712,18 @@ def t_vps_proto():
             pass
     enc = f"mlkem768x25519plus.random.0rtt.{good['encPad']}.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf"
     res = vps.parse_proto_result(f"8080|8880|3478|{good['hop']}|26.11.9|{enc}")
-    check(res == {"tcp": 8080, "http": 8880, "udp": 3478, "hop": good["hop"], "ver": "26.11.9", "enc": enc}, "ответ сервера")
-    check(vps.parse_proto_result(f"80|26.11.9|{enc}") == {"tcp": 80, "http": 0, "udp": 0, "hop": 0, "ver": "26.11.9", "enc": enc},
+    check(res == {"tcp": 8080, "http": 8880, "udp": 3478, "hop": good["hop"], "ver": "26.11.9", "enc": enc, "https": 0,
+                  "quic": 0, "pin": ""}, "ответ сервера 1.28–1.35")
+    check(vps.parse_proto_result(f"80|26.11.9|{enc}") == {"tcp": 80, "http": 0, "udp": 0, "hop": 0, "ver": "26.11.9", "enc": enc,
+                                                           "https": 0, "quic": 0, "pin": ""},
           "ответ сервера 1.26 — только вариант TCP")
+    pin = "0123456789abcdef" * 4
+    res36 = vps.parse_proto_result(f"8080|8880|3478|{good['hop']}|26.11.9|{enc}|8443|3479|{pin}")
+    check(res36 == dict(res, https=8443, quic=3479, pin=pin), "ответ сервера 1.36: ещё HTTPS, QUIC и отпечаток сертификата")
     for bad in ("80|26.11.9", f"22|26.11.9|{enc}", f"80|x|{enc}", f"80|26.11.9|{enc};id", f"80|80|3478|0|26.11.9|{enc}",
-                f"80|8080|53|0|26.11.9|{enc}", f"80|8080|3478|20500|26.11.9|{enc}", f"80|8080|3478|0|26.11.9|{enc} x"):
+                f"80|8080|53|0|26.11.9|{enc}", f"80|8080|3478|20500|26.11.9|{enc}", f"80|8080|3478|0|26.11.9|{enc} x",
+                f"80|8080|3478|0|26.11.9|{enc}|80|3479|{pin}", f"80|8080|3478|0|26.11.9|{enc}|8443|3478|{pin}",
+                f"80|8080|3478|0|26.11.9|{enc}|8443|3479|{pin[:-1]}Z", f"80|26.11.9|{enc}|8443|3479|{pin}"):
         try:
             vps.parse_proto_result(bad)
             check(False, f"непонятный ответ принят: {bad}")
@@ -4738,6 +4759,25 @@ def t_vps_proto():
           and links.parse_link(vps.make_proto_links("203.0.113.10", dict(res, hop=0), uid, good, pw, "X")[2][1])
           .outbound["streamSettings"]["finalmask"]["udp"][-1]["type"] == "header-custom",
           "без прыжков, если сервер задан именем (ядру нужен IP) или сервер их не поставил")
+    made36 = vps.make_proto_links("203.0.113.10", res36, uid, good, pw, "VPS · Свой протокол")
+    check([k for k, _l in made36] == ["tcp", "http", "udp", "https", "quic"], "пять вариантов — пять ссылок")
+    hs = links.parse_link(made36[3][1])
+    hss = hs.outbound["streamSettings"]
+    check(dialect.kind(hs) == "https" and hs.name == "VPS · Свой протокол HTTPS" and hss["security"] == "tls"
+          and hss["tlsSettings"]["pinnedPeerCertSha256"] == pin and hss["tlsSettings"]["serverName"] == good["host"]
+          and hss["tlsSettings"]["alpn"] == ["h2"] and hss["xhttpSettings"]["mode"] == "stream-one"
+          and hss["xhttpSettings"]["extra"] == {"xPaddingBytes": good["xpad"]}
+          and hs.outbound["settings"]["vnext"][0]["users"][0]["encryption"] == "none"
+          and not hs.insecure and not getattr(hs, "tls_unverified", False) and hs.supported,
+          "ссылка HTTPS: одним потоком по TLS, сертификат закреплён отпечатком — без «небезопасного режима»")
+    qs = links.parse_link(made36[4][1])
+    qss = qs.outbound["streamSettings"]
+    check(dialect.kind(qs) == "quic" and qs.name == "VPS · Свой протокол QUIC" and qs.engine == "xray"
+          and qss["tlsSettings"]["pinnedPeerCertSha256"] == pin and qss["hysteriaSettings"]["auth"] == pw
+          and qss["finalmask"] == dialect.quic_mask(good, pw) and qs.supported and dialect.is_vproto(qs),
+          "ссылка QUIC: Hysteria2 во встроенном ядре, Salamander и RTP из ссылки, сертификат закреплён")
+    check(xray.proxy_outbounds(qs, "proxy", False, "26.9.30") == [{"tag": "proxy", "protocol": "blackhole"}],
+          "QUIC у старого ядра — заглушка")
     old_link = links.parse_link(vps.make_proto_link("203.0.113.10", 80, uid, enc, old26, pw, "VPS 1.26"))
     check(dialect.kind(old_link) == "tcp", "ссылка 1.26 — по-прежнему свой протокол (TCP)")
     for other in ("vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@203.0.113.10:443?type=xhttp&security=reality&pbk=abc"
@@ -4791,7 +4831,7 @@ def t_vps_proto():
         check([dialect.kind(x) for x in trio] == ["tcp", "http", "udp"]
               and [x.outbound["settings"]["vnext"][0]["port"] for x in trio] == [8080, 8880, 3478]
               and trio[2].outbound["streamSettings"]["finalmask"]["udp"][0]["settings"]["value"] == upw
-              and e.vps_view()[0]["proto_ports"] == {"http": 8880, "udp": 3478, "hop": 21000},
+              and e.vps_view()[0]["proto_ports"] == {"http": 8880, "udp": 3478, "hop": 21000, "https": 0, "quic": 0},
               "добавлены все три варианта на портах сервера (TCP, HTTP, UDP + прыжки)")
         check(all(e.server_info(x)["protocol"] == dialect.LABEL for x in trio), "в списке подписаны VEDOMYJ")
         check(all(x in e.pool() for x in trio), "эксперимент включён — «Авто» пробует все три варианта")
@@ -4847,7 +4887,9 @@ def _proto_script_run(dial: dict, uid: str, pw: str) -> None:
             "id": "echo 0",
             "ss": 'L() { for a in "$@"; do echo "LISTEN 0 4096 $a 0.0.0.0:*"; done; }; '
                   'case "$*" in *t*) L 0.0.0.0:22 0.0.0.0:80 [::]:8080;; *) L 0.0.0.0:3478 0.0.0.0:$BUSYUDP *:53;; esac',
-            "systemctl": "exit 0", "iptables": "exit 0", "chown": "exit 0", "sleep": "exit 0",
+            "systemctl": "exit 0", "iptables": "exit 0", "chown": "exit 0", "sleep": "exit 0", "sysctl": "exit 0",
+            "openssl": 'case "$1" in req) while [ $# -gt 0 ]; do case "$1" in -keyout) echo KEY > "$2";; '
+                       '-out) echo CERT > "$2";; esac; shift; done;; x509) echo DER;; esac',
             "xray": 'case "$1" in version) echo "Xray 26.11.9 (Xray, Penetrates Everything.)";; '
                     'vlessenc) echo "Authentication: X25519"; '
                     'echo "\\"decryption\\": \\"mlkem768x25519plus.native.600s.PRIVkeyPRIVkeyPRIVkeyPRIVkey_-12345\\""; '
@@ -4862,7 +4904,7 @@ def _proto_script_run(dial: dict, uid: str, pw: str) -> None:
                 f.write("#!/bin/bash\n" + code + "\n")
             os.chmod(os.path.join(bin_, name), 0o755)
         body = vps.proto_script(dial, uid, pw)
-        for real in ("/usr/local/etc/xray-proto", "/etc/systemd/system", "/usr/local/sbin"):
+        for real in ("/usr/local/etc/xray-proto", "/etc/systemd/system", "/usr/local/sbin", "/etc/sysctl.d"):
             body = body.replace(real, tmp + real)
             os.makedirs(tmp + real, exist_ok=True)
         body = body.replace("X=/usr/local/bin/xray", f"X={bin_}/xray")
@@ -4883,9 +4925,11 @@ def _proto_script_run(dial: dict, uid: str, pw: str) -> None:
         with open(tmp + "/usr/local/etc/xray-proto/config.json", encoding="utf-8") as f:
             cfg = json.load(f)
         dec = f"mlkem768x25519plus.random.600s.{pad}.PRIVkeyPRIVkeyPRIVkeyPRIVkey_-12345"
-        check([i["port"] for i in cfg["inbounds"]] == [8880, 2052, 3479]
-              and all(i["settings"]["decryption"] == dec for i in cfg["inbounds"]),
-              "настройки сервера: порты подставлены числами, закрытый ключ — у всех трёх входов")
+        check([i["port"] for i in cfg["inbounds"]] == [8880, 2052, 3479, 8443, 3480]
+              and all(i["settings"]["decryption"] == dec for i in cfg["inbounds"][:3])
+              and got["https"] == 8443 and got["quic"] == 3480
+              and got["pin"] == hashlib.sha256(b"DER\n").hexdigest(),
+              "настройки сервера: порты подставлены числами, закрытый ключ — у трёх входов VLESS; HTTPS, QUIC и отпечаток")
         nat = open(tmp + "/usr/local/sbin/vedomyj-proto-nat", encoding="utf-8").read()
         unit = open(tmp + "/etc/systemd/system/vedomyj-proto.service", encoding="utf-8").read()
         check(f"--dport {nxt}:{nxt + 999} -j REDIRECT --to-ports 3479" in nat and "@" not in nat.split("\n", 2)[2]
