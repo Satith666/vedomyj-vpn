@@ -10,9 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Xray
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get install -y tcpdump >/dev/null
-          curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh | sudo bash -s -- install >/dev/null
+          gh release download v26.11.9 -R XTLS/Xray-core -p Xray-linux-64.zip -D /tmp/x
+          cd /tmp/x && unzip -q Xray-linux-64.zip && sudo install -m755 xray /usr/local/bin/xray
+          sudo mkdir -p /usr/local/share/xray && sudo cp geo*.dat /usr/local/share/xray/
           /usr/local/bin/xray version | head -1
       - name: Опыт
         run: sudo python3 build/icmp_probe.py
