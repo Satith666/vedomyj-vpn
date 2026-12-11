@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 XRAY = "/usr/local/bin/xray"
 ENV = dict(os.environ, XRAY_LOCATION_ASSET="/usr/local/share/xray")
 NS, SRV_IP, CLI_IP = "icmps", "10.230.0.1", "10.230.0.2"
+WEB_IP = "11.22.33.44"  # «интернет»: не частный адрес — к частным Xray 26 по умолчанию не пускает (finalrules)
 BIG = 4 * 1024 * 1024
 results: list[str] = []
 
@@ -77,7 +78,7 @@ def run(cfg: dict, name: str, ns: str = "") -> subprocess.Popen:
 def fetch(port: int, path: str, timeout: int) -> tuple[str, float, int]:
     t0 = time.time()
     r = sh(f"curl -s -o /dev/null -w '%{{http_code}} %{{size_download}}' --max-time {timeout} "
-           f"--socks5-hostname 127.0.0.1:{port} http://{CLI_IP}:8099{path}")
+           f"--socks5-hostname 127.0.0.1:{port} http://{WEB_IP}:8099{path}")
     parts = (r.stdout or "0 0").split()
     return parts[0], time.time() - t0, int(float(parts[1])) if len(parts) > 1 else 0
 
@@ -89,7 +90,7 @@ def case(title: str, uid: str, pw: str, mtu: int, port: int, dgram: bool = False
            "inbounds": [{"listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": {"udp": False}}],
            "log": {"loglevel": "debug"}}
     p = run(out, f"client-{port}")
-    dump = subprocess.Popen(["tcpdump", "-ni", "vic0", "-c", "40", "icmp"], stdout=subprocess.PIPE,
+    dump = subprocess.Popen(["tcpdump", "-ni", "vic0", "-c", "12", "icmp"], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     try:
         code, sec, _ = fetch(port, "/small", 25)
@@ -120,11 +121,12 @@ def main() -> int:
     sh(f"ip netns add {NS}; ip link add vic0 type veth peer name vic1; ip link set vic1 netns {NS}; "
        f"ip addr add {CLI_IP}/24 dev vic0; ip link set vic0 up; "
        f"ip netns exec {NS} ip addr add {SRV_IP}/24 dev vic1; ip netns exec {NS} ip link set vic1 up; "
-       f"ip netns exec {NS} ip link set lo up")
+       f"ip netns exec {NS} ip link set lo up; ip addr add {WEB_IP}/32 dev vic0; "
+       f"ip netns exec {NS} ip route add {WEB_IP}/32 via {CLI_IP}")
     # к серверу снаружи — только ICMP: новые TCP и UDP режутся (ответы на его собственные соединения проходят)
     sh(f"ip netns exec {NS} iptables -A INPUT -p tcp -m conntrack --ctstate NEW -j DROP; "
        f"ip netns exec {NS} iptables -A INPUT -p udp -j DROP")
-    web = ThreadingHTTPServer((CLI_IP, 8099), Handler)
+    web = ThreadingHTTPServer((WEB_IP, 8099), Handler)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     uid, pw = str(uuidmod.uuid4()), uuidmod.uuid4().hex
     srv = {"inbounds": [{"port": 4444, "protocol": "vless", "settings": {"clients": [{"id": uid}], "decryption": "none"},
@@ -155,7 +157,7 @@ def main() -> int:
         s.terminate()
     finally:
         web.shutdown()
-        sh(f"ip netns del {NS}; ip link del vic0 2>/dev/null")
+        sh(f"ip netns del {NS}; ip link del vic0 2>/dev/null; ip addr del {WEB_IP}/32 dev lo 2>/dev/null")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
