@@ -318,6 +318,33 @@ public class Dump {
                 }
             }
             out.print(Vps.bridgeScript(Vps.parseForward(good), Vps.RU_SNI));
+            final int[] cb = {0};
+            Warp.Rnd rndb = n -> {
+                cb[0]++;
+                return (int) ((cb[0] * 7919L) % n);
+            };
+            Map<String, Object> db = Dialect.make(rndb);
+            String pwb = "kAbcdefghijklmnopqrstuvwx_-1", uidb = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab";
+            String encb = "mlkem768x25519plus.random.0rtt.100-111-1111.75-0-111.50-0-3333.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf";
+            Vps.ProtoResult resb = Vps.parseProtoResult("8080|8880|3478|21000|26.11.9|" + encb + "|8443|3479|"
+                    + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+            for (String[] kl : Vps.makeProtoLinks("203.0.113.10", resb, uidb, db, pwb, "Main")) {
+                try {
+                    Map<String, Object> f = Vps.parseForwardProto(kl[1]);
+                    out.println(kl[0] + " " + f.get("kind") + " " + f.get("address"));
+                    out.print(Vps.bridgeScript(f, Vps.RU_SNI));
+                } catch (Vps.VpsError e) {
+                    out.println(kl[0] + " bad");
+                }
+            }
+            for (String ln : new String[]{good, "vmess://abc", "hysteria2://x@203.0.113.10:443/?sni=a.ru#h"}) {
+                try {
+                    Vps.parseForwardProto(ln);
+                    out.println("accepted");
+                } catch (Vps.VpsError e) {
+                    out.println("bad");
+                }
+            }
             out.println(String.join("\n", Vps.makeLinks("198.51.100.5", "9a9a9a9a-1b2c-4d5e-8f90-1234567890ab|cnUtcHVibGljLWtleS1mb3ItdGVzdGluZy1icmlkZ2V4|fedcba9876543210|0a0b0c0d", "Мост · белые списки", Vps.RU_SNI)));
         }
         if (mode.equals("dns")) {

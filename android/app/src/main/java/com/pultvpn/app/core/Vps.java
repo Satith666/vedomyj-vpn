@@ -533,12 +533,48 @@ public final class Vps {
         return Integer.parseInt(v);
     }
 
+    /** 1.36, как parse_forward_proto на ПК: ссылка своего протокола основного сервера (QUIC или HTTPS) → выход моста
+     * (упорядоченный — как на ПК; без знаков, которые оболочка поймёт по-своему). */
+    public static java.util.Map<String, Object> parseForwardProto(String link) throws VpsError {
+        VpsError bad = new VpsError(Text.t("у основного сервера нет подходящего варианта своего протокола (нужен QUIC или HTTPS)",
+                "the main server has no suitable own protocol variant (QUIC or HTTPS is needed)"));
+        Server srv;
+        try {
+            srv = Links.parseLink(link == null ? "" : link);
+        } catch (RuntimeException e) {
+            srv = null;
+        }
+        String kind = srv == null ? "" : Dialect.kind(srv);
+        String addr = srv == null || srv.address == null ? "" : srv.address.replace("[", "").replace("]", "");
+        if (!("quic".equals(kind) || "https".equals(kind)) || !addr.matches(RX_HOST)) {
+            throw bad;
+        }
+        java.util.Map<String, Object> ob = new java.util.LinkedHashMap<String, Object>(srv.outbound);
+        ob.put("tag", "abroad");
+        String text = Json.canonical(ob);
+        if (text.contains("$") || text.contains("`") || text.contains("\\") || text.contains("\nJSON")) {
+            throw bad;
+        }
+        return Json.obj("outbound", Json.parse(text), "kind", kind, "address", srv.address);
+    }
+
     /** Настройки Xray моста — как bridge_config в pult/vps.py (порядок ключей тот же). */
     public static java.util.Map<String, Object> bridgeConfig(String uuid, String priv, String sid, String xpath,
                                                             java.util.Map<String, Object> fwd, String sni) {
-        java.util.Map<String, Object> user = Json.obj("id", fwd.get("uuid"), "encryption", "none");
-        if (!Json.str(fwd, "flow").isEmpty()) {
-            user.put("flow", fwd.get("flow"));
+        Object abroad;
+        if (fwd.get("outbound") != null) { // 1.36: на основной сервер — своим протоколом (QUIC или HTTPS)
+            abroad = fwd.get("outbound");
+        } else {
+            java.util.Map<String, Object> user = Json.obj("id", fwd.get("uuid"), "encryption", "none");
+            if (!Json.str(fwd, "flow").isEmpty()) {
+                user.put("flow", fwd.get("flow"));
+            }
+            abroad = Json.obj("tag", "abroad", "protocol", "vless",
+                    "settings", Json.obj("vnext", Json.arr(Json.obj("address", fwd.get("address"), "port", fwd.get("port"),
+                            "users", Json.arr(user)))),
+                    "streamSettings", Json.obj("network", "tcp", "security", "reality",
+                            "realitySettings", Json.obj("serverName", fwd.get("sni"), "publicKey", fwd.get("pbk"),
+                                    "shortId", fwd.get("sid"), "fingerprint", "chrome")));
         }
         return Json.obj(
                 "log", Json.obj("loglevel", "warning"),
@@ -553,12 +589,7 @@ public final class Vps {
                                         "security", "reality", "realitySettings", reality(sni, priv, sid)),
                                 "sniffing", sniff())),
                 "outbounds", Json.arr(
-                        Json.obj("tag", "abroad", "protocol", "vless",
-                                "settings", Json.obj("vnext", Json.arr(Json.obj("address", fwd.get("address"), "port", fwd.get("port"),
-                                        "users", Json.arr(user)))),
-                                "streamSettings", Json.obj("network", "tcp", "security", "reality",
-                                        "realitySettings", Json.obj("serverName", fwd.get("sni"), "publicKey", fwd.get("pbk"),
-                                                "shortId", fwd.get("sid"), "fingerprint", "chrome"))),
+                        abroad,
                         Json.obj("tag", "direct", "protocol", "freedom"),
                         Json.obj("tag", "block", "protocol", "blackhole")),
                 "routing", Json.obj("domainStrategy", "IPIfNonMatch", "rules", Json.arr(

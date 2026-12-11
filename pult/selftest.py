@@ -5959,6 +5959,83 @@ def t_metrics_cross():
         xray_mod.query_stats = real
 
 
+@case("Свой протокол закрыли: «!» с кнопкой «Сменить диалект»; «сам менять диалект» — по ключу, не чаще раза в сутки")
+def t_proto_rotate():
+    from pult import dialect
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    e = None
+    try:
+        e = make_engine(tmp)
+        e.settings["exp_proto"] = True
+        d, uid, pw = dialect.make(), "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", vps.xdns_password()
+        enc = f"mlkem768x25519plus.random.0rtt.{d['encPad']}.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf"
+        res = vps.parse_proto_result(f"8080|8880|3478|{d['hop']}|26.11.9|{enc}|8443|3479|{'ab' * 32}")
+        e.add_servers("\n".join(l for _k, l in vps.make_proto_links("203.0.113.10", res, uid, d, pw, "VPS · Свой протокол")))
+        e.add_servers("vless://3f1c2a9e-1b2c-4d5e-8f90-1234567890ab@198.51.100.7:443?type=tcp&security=reality&pbk="
+                      "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq&sid=ab&sni=example.com#Other")
+        e.settings["vps_hosts"] = [{"id": "v1", "name": "VPS", "host": "203.0.113.10", "port": 22, "user": "root",
+                                    "proto": {"port": 8080}}]
+        mine = [x for x in e.servers if dialect.is_vproto(x)]
+        other = next(x for x in e.servers if not dialect.is_vproto(x))
+        check(len(mine) == 5, f"пять вариантов своего протокола: {len(mine)}")
+        for x in mine:
+            x.result = {"ok": False, "error": "нет ответа"}
+        other.result = {"ok": False}
+        e.proto_watch()
+        check("proto_blocked" not in e.problems, "другие серверы тоже не работают — это не блокировка протокола, а нет интернета")
+        other.result = {"ok": True, "ping_ms": 50}
+        e.proto_watch()
+        p = e.problems.get("proto_blocked") or {}
+        check(p.get("action", {}).get("act") == "proto_rotate", f"«!» с кнопкой «Сменить диалект»: {p}")
+        calls = []
+        e.vps_proto = lambda vid: calls.append(vid) or "VPS · Свой протокол"
+        e.settings["proto_auto_rotate"] = True
+        e.proto_watch()  # входа по ключу нет — сам не меняет (окно с паролем без человека — нельзя)
+        time.sleep(0.3)
+        check(not calls and "proto_blocked" in e.problems, "без входа по ключу сам не меняет — только «!»")
+        e.settings["vps_hosts"][0]["key"] = "k1"
+        e.resolve("proto_blocked")
+        e.proto_watch()
+        for _ in range(50):
+            if calls:
+                break
+            time.sleep(0.1)
+        check(calls == ["v1"] and e.settings["vps_hosts"][0].get("proto_rotated"), f"по ключу — сам ставит новый диалект: {calls}")
+        e.proto_watch()
+        time.sleep(0.3)
+        check(len(calls) == 1 and "proto_blocked" in e.problems, "второй раз за сутки — не сам, а «!»")
+        check(e.proto_rotate() == "VPS · Свой протокол" and len(calls) == 2 and "proto_blocked" not in e.problems,
+              "кнопка «Сменить диалект» меняет его сразу")
+        mine[3].result = {"ok": True, "ping_ms": 80}
+        e.proto_watch()
+        check("proto_blocked" not in e.problems, "хоть один вариант работает — всё в порядке")
+        try:
+            e.proto_rotate()
+            check(False, "когда протокол работает, кнопка ничего не меняет")
+        except RuntimeError:
+            pass
+        # «16 КБ»: TCP-варианты замерзают (проверка ставит cut), QUIC того же сервера — нет: «Авто» берёт QUIC
+        e.settings["proto_auto_rotate"] = False
+        kinds = {dialect.kind(x): x for x in mine}
+        for k, x in kinds.items():
+            x.result = {"ok": True, "ping_ms": 60 if k != "quic" else 90, "speed_mbps": 50}
+            if k in ("tcp", "http", "https"):
+                x.result["cut"] = True
+        other.result = {"ok": False}
+        best = e.ranked_pool()[0]
+        check(dialect.kind(best) in ("quic", "udp"), f"при заморозке TCP первым идёт UDP-вариант, а не TCP: {dialect.kind(best)}")
+        e.settings["exp_proto"] = False
+        for x in mine:
+            x.result = {"ok": False}
+        other.result = {"ok": True, "ping_ms": 50}
+        e.proto_watch()
+        check("proto_blocked" not in e.problems, "эксперимент выключен — ничего")
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Настройки: сохранение из нескольких потоков сразу и повтор, если файл на миг занят")
 def t_settings_save_race():
     import threading

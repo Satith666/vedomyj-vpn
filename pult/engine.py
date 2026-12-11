@@ -211,7 +211,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     # ---------- проблемы (жёлтый значок в интерфейсе) ----------
 
     # 1.35: кнопка в карточке проблемы — только эти действия (окно шлёт их как обычные действия)
-    PROBLEM_ACTIONS = {"conflicts_stop": "Остановить", "dpi_redownload": "Скачать заново", "awg_from_file": "Взять из «Загрузок»"}
+    PROBLEM_ACTIONS = {"conflicts_stop": "Остановить", "dpi_redownload": "Скачать заново", "awg_from_file": "Взять из «Загрузок»",
+                       "proto_rotate": "Сменить диалект"}
 
     def problem(self, key: str, title: str, detail: str = "", where: str = "", fix: str = "",
                 level: str = "warn", action: str = "") -> None:
@@ -992,7 +993,63 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.notify("servers")
         if working and self.settings.get("stall_check", True) and not self._closing:
             threading.Thread(target=self._stall_bg, daemon=True).start()  # «16 КБ» — в фоне, выбор сервера не ждёт
+        self.proto_watch()
         return working
+
+    # ---------- 1.36: смена диалекта своего протокола ----------
+
+    PROTO_ROTATE_GAP = 24 * 3600   # сама программа меняет диалект сервера не чаще раза в сутки
+
+    def _proto_blocked(self) -> list[dict]:
+        """Свои серверы, у которых проверены все варианты своего протокола и ни один не работает, хотя другие
+        серверы работают (значит, интернет есть, а протокол сервера в этой сети закрыли)."""
+        if not self.settings.get("exp_proto"):
+            return []
+        others_ok = any((x.result or {}).get("ok") for x in self.servers if not dialect.is_vproto(x))
+        if not others_ok:
+            return []
+        out = []
+        for h in self.settings.get("vps_hosts") or []:
+            if not h.get("proto"):
+                continue
+            mine = [x for x in self.servers if x.sub_id == "manual" and x.address == h.get("host") and dialect.is_vproto(x)]
+            if mine and all(x.result for x in mine) and not any(x.result.get("ok") for x in mine):
+                out.append(h)
+        return out
+
+    def proto_watch(self) -> None:
+        """После проверки серверов: свой протокол сервера закрыли — «!» с кнопкой «Сменить диалект»; если включено
+        «сам менять диалект» и на сервер можно войти по ключу (без окна с паролем) — новый диалект сразу, не чаще
+        раза в сутки. Новый диалект отключает прежние ссылки на других устройствах — их нужно раздать заново."""
+        blocked = self._proto_blocked()
+        if not blocked:
+            self.resolve("proto_blocked")
+            return
+        h = blocked[0]
+        auto = self.settings.get("proto_auto_rotate") and h.get("key") \
+            and time.time() - float(h.get("proto_rotated") or 0) > self.PROTO_ROTATE_GAP
+        if auto and not self._closing:
+            h["proto_rotated"] = time.time()
+            self.save()
+            self.log(f"Свой протокол сервера «{h.get('name', '')}» в этой сети закрыли — меняю диалект сам.")
+            threading.Thread(target=lambda: self.run_task("Свой сервер: новый диалект", self.vps_proto, h["id"]),
+                             daemon=True).start()
+            return
+        self.problem("proto_blocked", f"Свой протокол сервера «{h.get('name', '')}» в этой сети не работает",
+                     "Все варианты своего протокола не отвечают, а другие серверы работают — похоже, его закрыли.",
+                     where="Свои серверы", fix="Нажми «Сменить диалект»: сервер получит новый вид трафика и новые ключи. "
+                     "Ссылки на телефоне и у друзей после этого нужно раздать заново.", action="proto_rotate")
+
+    def proto_rotate(self) -> str:
+        """Кнопка «Сменить диалект» в «!»: новый диалект первому серверу, у которого протокол закрыли."""
+        blocked = self._proto_blocked()
+        if not blocked:
+            self.resolve("proto_blocked")
+            raise RuntimeError("Свой протокол сейчас работает — менять диалект не нужно.")
+        blocked[0]["proto_rotated"] = time.time()
+        name = self.vps_proto(blocked[0]["id"])
+        self.resolve("proto_blocked")
+        return name
 
     DNS_RECHECK = 600.0
 
@@ -4836,12 +4893,26 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         main = self._vps_find(via_id)
         link = next((x.link for x in self.servers if x.sub_id == "manual" and x.link.startswith("vless://")
                      and x.address == main["host"] and x.port == vps.PORT_TCP and "security=reality" in x.link), "")
-        if not link:
-            raise RuntimeError("Не нашёл ключ основного сервера среди своих серверов — настрой его мастером ещё раз.")
-        try:
-            fwd = vps.parse_forward(link)
-        except vps.VpsError as exc:
-            raise RuntimeError(str(exc)) from exc
+        # 1.36: если на основном стоит свой протокол — мост ведёт на него вариантом QUIC (держится, когда TCP
+        # морозят), иначе HTTPS; вариант, который при проверке не работал, не берём
+        proto = [x for x in self.servers if self.settings.get("exp_proto") and x.sub_id == "manual"
+                 and x.address == main["host"] and dialect.kind(x) in ("quic", "https")
+                 and (not x.result or x.result.get("ok"))]
+        proto.sort(key=lambda x: dialect.kind(x) != "quic")
+        fwd = None
+        for x in proto:
+            try:
+                fwd = vps.parse_forward_proto(x.link)
+                break
+            except vps.VpsError:
+                continue
+        if fwd is None:
+            if not link:
+                raise RuntimeError("Не нашёл ключ основного сервера среди своих серверов — настрой его мастером ещё раз.")
+            try:
+                fwd = vps.parse_forward(link)
+            except vps.VpsError as exc:
+                raise RuntimeError(str(exc)) from exc
         name = (name or "").strip()[:40] or i18n.tr(vps.BRIDGE_NAME)
         if not self.WL_NAME.search(name):
             name = f"{name} · белые списки"[:60]  # по названию программа узнаёт серверы для белых списков
@@ -4850,7 +4921,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             if h.get("host") == vps.check_input(host, port, user)[0]:
                 h["bridge_of"] = via_id
         self.save()
-        self.log(f"Мост «{name}» передаёт трафик на «{main.get('name', '')}». При белых списках программа берёт его первым.")
+        if fwd.get("kind"):
+            self.log(f"Мост «{name}» передаёт трафик на «{main.get('name', '')}» своим протоколом ({fwd['kind'].upper()}). "
+                     "При белых списках программа берёт его первым.")
+        else:
+            self.log(f"Мост «{name}» передаёт трафик на «{main.get('name', '')}» по Reality. "
+                     "При белых списках программа берёт его первым.")
         return links
 
     def vps_setup(self, host: str, port, user: str, name: str = "", body: str | None = None,
@@ -5227,7 +5303,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except vps.VpsError as exc:
             raise RuntimeError(f"Свой протокол не установился: {exc}") from exc
         names = {name + dialect.KIND_NAMES[k] for k in dialect.KINDS}
-        old = [x for x in self.settings.get("manual_links", []) if x.startswith("vless://")
+        old = [x for x in self.settings.get("manual_links", []) if x.startswith(("vless://", "hysteria2://"))
                and (links.parse_link(x) or Server(name="", protocol="")).name in names]
         if old:  # новый диалект: прежние ссылки больше не подходят
             self.settings["manual_links"] = [x for x in self.settings["manual_links"] if x not in old]
@@ -6667,7 +6743,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "ok": r.get("ok"), "delay": r.get("delay_ms"), "ping": r.get("ping_ms"), "jitter": r.get("jitter_ms"),
             "speed": r.get("speed_mbps"), "status": i18n.tr(r.get("status", "")), "error": i18n.tr(r.get("error", "")),
             "tested": bool(r), "best": s.key == best_key, "game": s.key == game_key,
-            "insecure": s.insecure, "stub": s.stub, "kind": links.kind_of(s),
+            "insecure": s.insecure, "stub": s.stub, "kind": links.kind_of(s), "vkind": dialect.kind(s),
             "current": bool(self.connected and self.current and self.current.key == s.key)
             or bool(self.awg_active and self.awg_active.key == s.key),
         }

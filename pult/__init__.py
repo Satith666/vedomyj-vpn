@@ -1,4 +1,4 @@
 """Enigma — ядро программы."""
 
 APP_NAME = "Enigma"
-APP_VERSION = "1.36.0"
+APP_VERSION = "1.36.1"

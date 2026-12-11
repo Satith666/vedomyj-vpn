@@ -1533,3 +1533,15 @@ select.input option { background: var(--panel); color: var(--text); }
 .size-btn { display: inline-grid; place-items: center; padding: 0; width: 34px; min-width: 34px; }
 .size-btn .i { width: 16px; height: 16px; }
 .size-btn[hidden] { display: none; }
+
+/* 1.36: «Автонастройка ▾» и «Настройки» — ровно по половине ряда, значок не у края, содержимое по центру.
+   «safe center»: если текст не влезет (английский, крупный шрифт Windows), значок останется у отступа, а не уйдёт за край */
+.con-main .hero-actions:has(> .quick-btn) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.con-main .hero-actions > .auto-split, .con-main .hero-actions > .quick-btn { min-width: 0; box-sizing: border-box; }
+.con-main .hero-actions .auto-split > .hero-auto { padding: 0 10px; gap: 6px; justify-content: safe center; }
+.con-main .hero-actions .auto-split > .m-dd { width: 30px; }
+.con-main .hero-actions .quick-btn { gap: 6px; padding: 0 10px; justify-content: safe center; }
+.con-main .hero-actions .auto-split > .hero-auto > .i, .con-main .hero-actions .quick-btn > .i { flex: none; }
+@container card (max-width: 340px) {  /* совсем узкая панель — плотнее, как раньше */
+  .con-main .hero-actions .auto-split > .hero-auto, .con-main .hero-actions .quick-btn { padding: 0 8px; }
+}

@@ -525,14 +525,43 @@ def parse_forward(link: str) -> dict:
     return fwd
 
 
+def parse_forward_proto(link: str) -> dict:
+    """1.36: ссылка своего протокола основного сервера (вариант QUIC или HTTPS) → куда мосту передавать трафик.
+    Выход берётся как его собирает программа (links.parse_link) и упорядочивается (одинаково на телефоне); в нём
+    не должно быть знаков, которые оболочка поймёт по-своему (скрипт пишет настройки через <<JSON)."""
+    import json
+    from . import dialect, links as links_mod
+    try:
+        srv = links_mod.parse_link(link or "")
+    except Exception:  # noqa: BLE001
+        srv = None
+    kind = dialect.kind(srv) if srv else ""
+    bad = VpsError("у основного сервера нет подходящего варианта своего протокола (нужен QUIC или HTTPS)")
+    if kind not in ("quic", "https") or not re.fullmatch(_RX_HOST, (srv.address or "").strip("[]")):
+        raise bad
+    ob = dict(srv.outbound, tag="abroad")
+    text = json.dumps(ob, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    if re.search(r"[$`\\]", text) or "\nJSON" in text:
+        raise bad
+    return {"outbound": json.loads(text), "kind": kind, "address": srv.address}
+
+
 def bridge_config(uuid: str, priv: str, sid: str, xpath: str, fwd: dict, sni: str = RU_SNI,
                   port_tcp: int = PORT_TCP, port_xhttp: int = PORT_XHTTP, listen: str = "0.0.0.0") -> dict:
     """Настройки Xray моста. В скрипт идут с переменными оболочки ($UUID…), в проверку на GitHub — с настоящими."""
     reality = {"dest": f"{sni}:443", "serverNames": [sni], "privateKey": priv, "shortIds": [sid]}
     sniff = {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
-    user = {"id": fwd["uuid"], "encryption": "none"}
-    if fwd.get("flow"):
-        user["flow"] = fwd["flow"]
+    if fwd.get("outbound"):  # 1.36: на основной сервер — своим протоколом (QUIC или HTTPS)
+        abroad = fwd["outbound"]
+    else:
+        user = {"id": fwd["uuid"], "encryption": "none"}
+        if fwd.get("flow"):
+            user["flow"] = fwd["flow"]
+        abroad = {"tag": "abroad", "protocol": "vless",
+                  "settings": {"vnext": [{"address": fwd["address"], "port": int(fwd["port"]), "users": [user]}]},
+                  "streamSettings": {"network": "tcp", "security": "reality",
+                                     "realitySettings": {"serverName": fwd["sni"], "publicKey": fwd["pbk"],
+                                                         "shortId": fwd["sid"], "fingerprint": "chrome"}}}
     return {
         "log": {"loglevel": "warning"},
         "inbounds": [
@@ -545,11 +574,7 @@ def bridge_config(uuid: str, priv: str, sid: str, xpath: str, fwd: dict, sni: st
                                 "realitySettings": dict(reality)}, "sniffing": sniff},
         ],
         "outbounds": [
-            {"tag": "abroad", "protocol": "vless",
-             "settings": {"vnext": [{"address": fwd["address"], "port": int(fwd["port"]), "users": [user]}]},
-             "streamSettings": {"network": "tcp", "security": "reality",
-                                "realitySettings": {"serverName": fwd["sni"], "publicKey": fwd["pbk"],
-                                                    "shortId": fwd["sid"], "fingerprint": "chrome"}}},
+            abroad,
             {"tag": "direct", "protocol": "freedom"},
             {"tag": "block", "protocol": "blackhole"},
         ],

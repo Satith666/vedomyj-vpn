@@ -249,6 +249,30 @@ elif mode == "vpsbridge":
         except vps.VpsError:
             print("bad")
     sys.stdout.write(vps.bridge_script(vps.parse_forward(good)))
+    # 1.36: мост на свой протокол основного сервера (QUIC и HTTPS); TCP и чужие ссылки — нет
+    from pult import dialect
+    c = [0]
+
+    def rnd(n):
+        c[0] += 1
+        return (c[0] * 7919) % n
+    d = dialect.make(rnd)
+    pw, uid = "kAbcdefghijklmnopqrstuvwx_-1", "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab"
+    enc = "mlkem768x25519plus.random.0rtt.100-111-1111.75-0-111.50-0-3333.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf"
+    res = vps.parse_proto_result("8080|8880|3478|21000|26.11.9|" + enc + "|8443|3479|" + "0123456789abcdef" * 4)
+    for kind, link in vps.make_proto_links("203.0.113.10", res, uid, d, pw, "Main"):
+        try:
+            f = vps.parse_forward_proto(link)
+            print(kind, f["kind"], f["address"])
+            sys.stdout.write(vps.bridge_script(f))
+        except vps.VpsError:
+            print(kind, "bad")
+    for ln in (good, "vmess://abc", "hysteria2://x@203.0.113.10:443/?sni=a.ru#h"):
+        try:
+            vps.parse_forward_proto(ln)
+            print("accepted")
+        except vps.VpsError:
+            print("bad")
     print("\n".join(vps.make_links("198.51.100.5", "9a9a9a9a-1b2c-4d5e-8f90-1234567890ab|cnUtcHVibGljLWtleS1mb3ItdGVzdGluZy1icmlkZ2V4|fedcba9876543210|0a0b0c0d",
                                     "Мост · белые списки", vps.RU_SNI)))
 elif mode == "dns":

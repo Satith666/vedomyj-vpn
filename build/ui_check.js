@@ -364,14 +364,14 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.evaluate(() => go("pro"));
   await page.waitForTimeout(300);
   const xSw0 = await page.$eval('[data-pset="exp_xdns"]', (el) => el.getAttribute("aria-checked")).catch(() => "");
-  await page.evaluate(() => go("share"));
+  await page.evaluate(() => go("vps"));  // 1.36: свой сервер — своя страница в «Ещё»
   await page.waitForTimeout(600);
   const xBtn0 = await page.locator("[data-vxdns]").count();
   await page.evaluate(() => go("pro"));
   await page.waitForTimeout(300);
   await page.click('[data-pset="exp_xdns"]');
   await page.waitForTimeout(800);
-  await page.evaluate(() => go("share"));
+  await page.evaluate(() => go("vps"));  // 1.36: свой сервер — своя страница в «Ещё»
   await page.waitForSelector("[data-vxdns]", { timeout: 10000 }).catch(() => null);
   const xBtn1 = await page.locator("[data-vxdns]").count();
   let recs = "";
@@ -398,7 +398,7 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   const pSw0 = await page.$eval('[data-pset="exp_proto"]', (el) => el.getAttribute("aria-checked")).catch(() => "");
   await page.click('[data-pset="exp_proto"]');
   await page.waitForTimeout(800);
-  await page.evaluate(() => go("share"));
+  await page.evaluate(() => go("vps"));  // 1.36: свой сервер — своя страница в «Ещё»
   await page.waitForSelector("[data-vproto]", { timeout: 10000 }).catch(() => null);
   const pBtn = await page.locator("[data-vproto]").count();
   const pTxt = pBtn ? (await page.textContent("[data-vproto]")).trim() : "";
@@ -413,7 +413,7 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   // 6. отступы: все экраны и главные окна на трёх ширинах окна
   const audit = fs.readFileSync(path.join(__dirname, "layout_audit.js"), "utf8");
   const PAGES = ["home", "status", "more", "features", "zapret", "byedpi", "services", "routes", "traffic", "updates", "settings",
-    "log", "tips", "manual", "share", "errors", "family", "pro"];
+    "log", "tips", "manual", "share", "vps", "errors", "family", "pro"];
   const MODALS = ["modalAddSub()", "modalAddServer()", "modalAwgStart()", "modalFamInvite()", "modalVps()", "modalNotWorking()"];
   const tight = [];
   for (const [w, h] of [[1180, 760], [900, 700], [720, 640]]) {

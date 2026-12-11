@@ -111,7 +111,8 @@ const icon = (name, extra = "") => `<svg class="i ${extra}" viewBox="0 0 24 24" 
 
 function pingClass(ms) {
   if (ms == null) return "";
-  return ms < 100 ? "good" : ms < 250 ? "warn" : "bad";
+  // 1.36: пинг — путь до сайта через сервер и обратно (два участка): для сервера в Европе 100–150 мс — норма
+  return ms < 150 ? "good" : ms < 300 ? "warn" : "bad";
 }
 
 function rate(bps) {
@@ -380,7 +381,7 @@ const PAGES = {
   traffic: { back: "more", title: "nav_traffic" }, updates: { back: "more", title: "nav_updates" },
   settings: { back: "more", title: "nav_settings" }, log: { back: "more", title: "nav_log" },
   tips: { back: "more", title: "nav_tips" }, manual: { back: "more", title: "nav_manual" },
-  share: { back: "more", title: "nav_share" },
+  share: { back: "more", title: "nav_share" }, vps: { back: "more", title: "vps_own" },
   errors: { back: "more", title: "nav_errors" }, status: { back: "home", title: "nav_status" },
   family: { back: "home", title: "nav_family" }, pro: { back: "more", title: "nav_pro" },
 };
@@ -429,13 +430,19 @@ function renderRail(famWait) {
   if (rail._html !== html) { rail.innerHTML = html; rail._html = html; }
 }
 
+/* 1.36: «Назад» возвращает туда же, где ты был на странице (а не в её начало); новая страница — сверху */
+const scrollAt = {};
 function go(p) {
   if (!PAGES[p]) p = "home";
+  const from = page;
+  const main = $("#main");
+  if (from) scrollAt[from] = main.scrollTop;
+  const back = (PAGES[from] || {}).back === p;
   page = p;
   dirty.clear();
   closeMenu();
   renderPage(true);
-  $("#main").scrollTop = 0;
+  main.scrollTop = back ? (scrollAt[p] || 0) : 0;
   if (p === "traffic") loadConnections();
   if (p === "log") loadLogs();
   if (p === "errors") loadErrors();
@@ -472,7 +479,7 @@ function renderProblemsBadge() {
 }
 
 /* 1.35: кнопка в карточке проблемы — только эти действия (их же разрешает программа: Engine.PROBLEM_ACTIONS) */
-const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file"]);
+const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file", "proto_rotate"]);
 
 function problemsModal() {
   const list = (S && S.problems) || [];
@@ -1038,6 +1045,8 @@ function serverRow(s) {
     s.code === "unstable" ? `<i class="tag warn">${t("tag_unstable")}</i>` : "",
     s.insecure ? `<i class="tag warn" title="${esc(t("tag_insecure_tip"))}">${t("tag_insecure")}</i>` : "",
     s.mask ? `<i class="tag" title="${esc(t("tag_mask_tip"))}">${t("tag_mask")}</i>` : "",
+    // 1.36: для чего вариант своего протокола — прямо в списке
+    s.vkind ? `<i class="tag${s.vkind === "https" || s.vkind === "quic" ? " best" : ""}" title="${esc(t("vk_" + s.vkind + "_tip"))}">${t("vk_" + s.vkind)}</i>` : "",
     s.cut ? `<i class="tag warn" title="${esc(t("tag_cut_tip"))}">${t("tag_cut")}</i>` : "",
     s.fp ? `<i class="tag" title="${esc(t("tag_fp_tip"))}">${esc(s.fp)}</i>` : "",
     s.kind === "singbox" ? `<i class="tag" title="${esc(t("tag_bridge_tip"))}">${t("tag_bridge")}</i>` : "",
@@ -1312,6 +1321,7 @@ function renderMore() {
       ${row("traffic", "traffic", t("nav_traffic"), t("more_traffic"))}
     </section>
     <section class="list-card"><h2>${t("more_program")}</h2>
+      ${row("vps", "server", t("vps_own"), t("more_vps"))}
       ${row("share", "qr", t("nav_share"), t("more_share"))}
       ${row("features", "sliders", t("nav_features"), t("more_features"), esc(t("enabled_n", { n: featOn })))}
       ${row("updates", "updates", t("nav_updates"), t("more_updates"))}
@@ -1448,7 +1458,8 @@ const PRO_GROUPS = [
     { id: "warp_fb", key: "warp_fallback", extra: () => warpFbExtra() }, { id: "whitelist", key: "whitelist_auto" },
     { id: "auto_routes", key: "auto_routes" }, { id: "auto_stall", key: "auto_stall" }, { id: "multi", key: "multi_enabled" },
   ] },
-  { title: "pg_exp", items: [{ id: "proto", key: "exp_proto" }, { id: "xdns", key: "exp_xdns" }] },
+  { title: "pg_exp", items: [{ id: "proto", key: "exp_proto" }, { id: "proto_rotate", key: "proto_auto_rotate" },
+    { id: "xdns", key: "exp_xdns" }] },
 ];
 
 function warpFbExtra() {
@@ -1678,9 +1689,16 @@ function renderShare(full) {
       </div>
     </section>
     <section class="card card-pad stack" style="gap:10px" id="qrBox"><b>${t("share_qr")}</b></section>
-    <section class="card card-pad stack" style="gap:10px" id="vpsBox"><b>${t("vps_own")}</b></section>
   </div>`;
   loadShareItems();
+}
+
+/* 1.36: свой сервер (мастер, свой протокол, ключи друзей) — отдельная страница в «Ещё», а не внизу «Поделиться» */
+function renderVps(full) {
+  if (!full && $("#vpsPage")) return;
+  $("#page").innerHTML = `<div id="vpsPage" class="stack">
+    <section class="card card-pad stack" style="gap:10px" id="vpsBox"><b>${t("vps_own")}</b></section>
+  </div>`;
   loadVps();
 }
 
@@ -3100,6 +3118,7 @@ function renderPage(full = false) {
     case "tips": return full ? renderTips() : null;
     case "manual": return renderManual(full);
     case "share": return renderShare(full);
+    case "vps": return renderVps(full);
     case "errors": return full || !$("#errorsPage") ? renderErrors() : null;
     case "status": return renderStatus(full);
     case "family": return renderFamily(full);
@@ -4271,7 +4290,8 @@ function connectEvents() {
           d.result.errors ? "error" : "ok", 6000);
         break;
       case "vps":
-        if (page === "share") { loadVps(); loadShareItems(); }
+        if (page === "share") loadShareItems();
+        if (page === "vps") loadVps();
         if (d.friend) qrModal(d.friend, t("qr_friend", { name: d.name || "" }), "friend");
         if (d.awgdev) awgRouterModal(d.awgdev.slice(7), d.name || "");
         break;

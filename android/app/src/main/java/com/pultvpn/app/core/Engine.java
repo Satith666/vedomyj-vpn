@@ -5978,15 +5978,39 @@ public final class Engine {
                 }
             }
         }
-        if (link.isEmpty()) {
-            throw new Vps.VpsError(Text.t("Не нашёл ключ основного сервера среди своих серверов — настрой его мастером ещё раз.",
-                    "The main server's key is not among your servers — set it up with the wizard again."));
-        }
         String label = name == null || name.trim().isEmpty() ? Text.t(Vps.BRIDGE_NAME, "Bridge (whitelists)") : name.trim();
         if (!Server.WL_NAME.matcher(label).find()) {
             label = Text.shorten(label + " · белые списки", 60); // по названию программа узнаёт серверы для белых списков
         }
-        vpsInstall(host, port, user, password, label, Vps.bridgeScript(Vps.parseForward(link), Vps.RU_SNI), Vps.RU_SNI, via);
+        // 1.36: есть свой протокол на основном — мост ведёт на него вариантом QUIC (держится, когда TCP морозят),
+        // иначе HTTPS; вариант, который при проверке не работал, не берём (как vps_bridge на ПК)
+        Map<String, Object> fwd = null;
+        if (Json.bool(settings, "exp_proto", false)) {
+            List<Server> proto = new ArrayList<Server>();
+            synchronized (lock) {
+                for (Server s : servers) {
+                    String k = Dialect.kind(s);
+                    if (s.subId.isEmpty() && s.address.equals(Json.str(main, "host")) && ("quic".equals(k) || "https".equals(k))
+                            && (s.testedAt == 0 || s.ok)) {
+                        proto.add("quic".equals(k) ? 0 : proto.size(), s);
+                    }
+                }
+            }
+            for (Server s : proto) {
+                try {
+                    fwd = Vps.parseForwardProto(s.link);
+                    break;
+                } catch (Vps.VpsError e) {
+                    fwd = null;
+                }
+            }
+        }
+        if (fwd == null && link.isEmpty()) {
+            throw new Vps.VpsError(Text.t("Не нашёл ключ основного сервера среди своих серверов — настрой его мастером ещё раз.",
+                    "The main server's key is not among your servers — set it up with the wizard again."));
+        }
+        vpsInstall(host, port, user, password, label, Vps.bridgeScript(fwd != null ? fwd : Vps.parseForward(link), Vps.RU_SNI),
+                Vps.RU_SNI, via);
     }
 
     private void vpsInstall(final String host, final String port, final String user, final String password,
@@ -6897,6 +6921,7 @@ public final class Engine {
     private Map<String, Object> brief(Server s) {
         return Json.obj("key", s.key(), "name", s.name, "protocol", Links.isXdns(s) ? "DNS" : Dialect.isVproto(s) ? Dialect.LABEL : s.protocol, "ping", s.pingMs, "ok", s.ok,
                 "usable", s.usable(), "note", s.note, "mask", s.mask, "wl", s.isWl(), "cut", s.cut, "manual", s.subId.isEmpty(),
+                "vkind", Dialect.kind(s),
                 "tested", s.testedAt, "kind", Links.kindOf(s));
     }
 

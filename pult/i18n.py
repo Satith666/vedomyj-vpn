@@ -21,7 +21,7 @@ def lang() -> str:
     return _lang
 
 
-_NAMES = {'предохранители': 'fuses', 'автооткат': 'auto rollback', 'безопасный запуск': 'safe start', 'память сетей': 'network memory', 'автопереход': 'auto switch', 'подбор отпечатка': 'fingerprint picking', 'маскировка': 'masking', 'мгновенное переключение': 'instant switching', 'сторож данных': 'data watch', 'обход белых списков': 'whitelist bypass', 'автоподбор для сайтов': 'auto routing for sites', 'сайты, которые не догружаются': "sites that don't finish loading", 'мультисервер': 'multi-server', 'режим маршрутизации': 'routing mode', 'режим TUN': 'TUN mode', 'движок TUN': 'TUN engine', 'шифрование DNS': 'DNS encryption', 'блокировка QUIC': 'QUIC blocking', 'режим для игр': 'game mode', 'защита от утечек': 'leak protection', 'kill switch': 'kill switch', 'российские сайты напрямую': 'Russian sites direct', 'без рекламы': 'no ads', 'системный прокси': 'system proxy', 'способ подключения': 'connection method', 'белые списки': 'whitelists', 'проверка «16 КБ»': '“16 KB” check', 'запасной WARP': 'backup WARP', 'DNS-туннель (эксперимент)': 'DNS tunnel (experiment)', 'свой протокол (эксперимент)': 'own protocol (experiment)', 'профессиональные настройки': 'advanced settings', '«Вернуть как было»': '“Reset to defaults”'}
+_NAMES = {'предохранители': 'fuses', 'автооткат': 'auto rollback', 'безопасный запуск': 'safe start', 'память сетей': 'network memory', 'автопереход': 'auto switch', 'подбор отпечатка': 'fingerprint picking', 'маскировка': 'masking', 'мгновенное переключение': 'instant switching', 'сторож данных': 'data watch', 'обход белых списков': 'whitelist bypass', 'автоподбор для сайтов': 'auto routing for sites', 'сайты, которые не догружаются': "sites that don't finish loading", 'мультисервер': 'multi-server', 'режим маршрутизации': 'routing mode', 'режим TUN': 'TUN mode', 'движок TUN': 'TUN engine', 'шифрование DNS': 'DNS encryption', 'блокировка QUIC': 'QUIC blocking', 'режим для игр': 'game mode', 'защита от утечек': 'leak protection', 'kill switch': 'kill switch', 'российские сайты напрямую': 'Russian sites direct', 'без рекламы': 'no ads', 'системный прокси': 'system proxy', 'способ подключения': 'connection method', 'белые списки': 'whitelists', 'проверка «16 КБ»': '“16 KB” check', 'запасной WARP': 'backup WARP', 'DNS-туннель (эксперимент)': 'DNS tunnel (experiment)', 'свой протокол (эксперимент)': 'own protocol (experiment)', 'свой протокол: сам менять диалект': 'own protocol: change the dialect by itself', 'профессиональные настройки': 'advanced settings', '«Вернуть как было»': '“Reset to defaults”'}
 
 
 def _names(text: str) -> str:
@@ -104,8 +104,10 @@ RULES: list[tuple[str, str]] = [
     (r"^Свой сервер: устройство AmneziaWG$", "Own server: AmneziaWG device"),
 
     # свой сервер: мост через российский сервер (vps.py, 1.23)
-    (r"^Мост «(.+?)» передаёт трафик на «(.*?)»\. При белых списках программа берёт его первым\.$",
-     r"Bridge “\1” passes traffic to “\2”. With whitelists the app takes it first."),
+    (r"^Мост «(.+?)» передаёт трафик на «(.*?)» своим протоколом \(([^)]+)\)\. При белых списках программа берёт его первым\.$",
+     r"Bridge “\1” passes traffic to “\2” with the own protocol (\3). With whitelists the app takes it first."),
+    (r"^Мост «(.+?)» передаёт трафик на «(.*?)» по Reality\. При белых списках программа берёт его первым\.$",
+     r"Bridge “\1” passes traffic to “\2” over Reality. With whitelists the app takes it first."),
     (r"^Не нашёл ключ основного сервера среди своих серверов — настрой его мастером ещё раз\.$",
      "The main server's key is not among your servers — set it up with the wizard again."),
     (r"(.+) · белые списки$", r"\1 · whitelists"),
@@ -1975,6 +1977,19 @@ RULES: list[tuple[str, str]] = [
     (r"^Скачиваю ускорение заново$", "Downloading the boost again"),
     (r"^Остановить$", "Stop"),
     (r"^Скачать заново$", "Download again"),
+    (r"^Сменить диалект$", "Change dialect"),
+    (r"^у основного сервера нет подходящего варианта своего протокола \(нужен QUIC или HTTPS\)$",
+     "the main server has no suitable own protocol variant (QUIC or HTTPS is needed)"),
+    (r"Свой протокол сервера «([^»]+)» в этой сети не работает", r"The own protocol of server “\1” does not work on this network"),
+    (r"Все варианты своего протокола не отвечают, а другие серверы работают — похоже, его закрыли\.",
+     "None of the own protocol variants answer while other servers work — it looks blocked."),
+    (r"^Нажми «Сменить диалект»: сервер получит новый вид трафика и новые ключи\. Ссылки на телефоне и у друзей после этого нужно раздать заново\.$",
+     "Press “Change dialect”: the server gets a new traffic look and new keys. Links on the phone and at friends have to be shared again after that."),
+    (r"^Свой протокол сервера «(.+)» в этой сети закрыли — меняю диалект сам\.$",
+     r"The own protocol of server “\1” is blocked on this network — changing the dialect automatically."),
+    (r"^Свой протокол сейчас работает — менять диалект не нужно\.$", "The own protocol works now — no need to change the dialect."),
+    (r"^Свои серверы$", "Own servers"),
+    (r"^Свой сервер: новый диалект$", "Own server: new dialect"),
     (r"^Взять из «Загрузок»$", "Take from “Downloads”"),
     (r"^Останавливаю «(.+?)» \(автоматика\), чтобы выполнить «(.+?)»\.$", r"Stopping “\1” (automatic) to run “\2”."),
     (r"^Автоматика не остановилась за (\d+) с — «(.+?)» не начато\. Если так повторяется, нажми «Выгрузить процессы» в «Ещё»\.$",

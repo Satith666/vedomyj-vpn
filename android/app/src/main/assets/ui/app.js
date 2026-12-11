@@ -411,6 +411,7 @@
     if (s.mask) tags.push(`<i class="tag">${esc(t("tag_mask"))}</i>`);
     if (s.wl) tags.push(`<i class="tag warn">${esc(t("tag_wl"))}</i>`);
     if (s.cut) tags.push(`<i class="tag warn">${esc(t("tag_cut"))}</i>`);
+    if (s.vkind) tags.push(`<i class="tag">${esc(t("vk_" + s.vkind))}</i>`);  // 1.36: для чего вариант своего протокола
     if (s.manual) tags.push(`<i class="tag">${esc(t("tag_mine"))}</i>`);
     const ping = !s.usable ? "" : s.ok ? `${s.ping}` : (s.tested ? t("no_answer") : t("not_tested"));
     const pc = !s.usable ? "none" : s.ok ? pingCls(s.ping) : "none";
