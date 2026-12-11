@@ -80,6 +80,11 @@ jobs:
         timeout-minutes: 15
         run: sudo python3 build/proto_bench.py
 
+      - name: Опыт — туннель через ICMP (только для сведения)
+        if: always() && matrix.os == 'ubuntu-latest'
+        timeout-minutes: 10
+        run: sudo python3 build/icmp_probe.py
+
       - name: Опыт — свой протокол (только для сведения)
         if: always()
         run: python3 build/proto_lab.py /usr/local/bin/xray
