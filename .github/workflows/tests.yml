@@ -64,7 +64,7 @@ jobs:
   server:
     name: Свой сервер на настоящем Linux (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +74,11 @@ jobs:
 
       - name: Скрипт мастера, подключение к своему серверу и мост
         run: sudo python3 build/server_check.py
+
+      - name: Скорость своего протокола на чистой и плохой сети (только для сведения)
+        if: always() && matrix.os == 'ubuntu-latest'
+        timeout-minutes: 15
+        run: sudo python3 build/proto_bench.py
 
       - name: Опыт — свой протокол (только для сведения)
         if: always()
