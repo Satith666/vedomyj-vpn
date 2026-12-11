@@ -1456,6 +1456,7 @@ const PRO_GROUPS = [
   ] },
   { title: "pg_memory", items: [{ id: "net_memory", key: "net_memory", extra: () => netMemoryExtra() }] },
   { title: "pg_auto", items: [
+    { id: "admin_task", key: "admin_task" },
     { id: "autopilot", key: "autopilot" }, { id: "fp_auto", key: "fp_auto" }, { id: "mask", key: "mask_auto" },
     { id: "failover", key: "failover" }, { id: "data_watch", key: "data_watch" }, { id: "stall16", key: "stall_check" },
     { id: "warp_fb", key: "warp_fallback", extra: () => warpFbExtra() }, { id: "whitelist", key: "whitelist_auto" },

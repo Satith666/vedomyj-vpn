@@ -208,6 +208,145 @@ def msiexec_unpack(msi: str, target: str, timeout: float) -> int:
                           creationflags=0x08000000).returncode
 
 
+# ---------- 1.36.3: «Не спрашивать разрешение каждый раз» ----------
+# Один раз (с окном Windows) помощник копирует себя, свой Python и программы, которые запускает (Xray, zapret с его
+# lua, sing-box, tun2proxy), в Program Files → VEDOMYJ → Helper — туда пишет лишь администратор, — и создаёт задачу
+# Планировщика с наивысшими правами. Дальше программа запускает помощника задачей, без окна; он берёт программы только
+# из своей копии (подменить их в папке программы бесполезно), настройки и списки — как раньше, с проверкой.
+TASK_NAME = "VedomyjVPN Helper"
+TRUST_MANIFEST = "manifest.json"
+TRUST_SKIP_DIRS = {"lists", "__pycache__"}   # списки zapret — данные, их программа меняет сама; остаются на месте
+
+
+def trust_dir() -> str:
+    root = _program_files()
+    return os.path.join(root, "VEDOMYJ", "Helper") if root else ""
+
+
+def file_sha256(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def trust_files(allowed: dict) -> dict:
+    """Что копировать: {путь относительно bin программы: полный путь}. Xray и прочие — сам exe и dll рядом (wintun),
+    zapret — вся сборка, кроме списков. Только файлы внутри папки bin (рядом с xray.exe)."""
+    bin_src = os.path.dirname(allowed.get("xray") or "")
+    out: dict = {}
+    if not bin_src:
+        return out
+    for kind, exe in sorted(allowed.items()):
+        if not exe or not os.path.isfile(exe) or not _inside(exe, bin_src):
+            continue
+        if kind in ("winws", "winws2"):
+            root = os.path.dirname(os.path.dirname(exe))
+            for top, dirs, files in os.walk(root):
+                dirs[:] = sorted(d for d in dirs if d.lower() not in TRUST_SKIP_DIRS)
+                for name in sorted(files):
+                    full = os.path.join(top, name)
+                    if not os.path.islink(full):
+                        out[os.path.relpath(full, bin_src)] = full
+        else:
+            folder = os.path.dirname(exe)
+            out[os.path.relpath(exe, bin_src)] = exe
+            for name in sorted(os.listdir(folder)):
+                if name.lower().endswith(".dll") and os.path.isfile(os.path.join(folder, name)):
+                    out[os.path.relpath(os.path.join(folder, name), bin_src)] = os.path.join(folder, name)
+    return out
+
+
+def trust_fingerprint(files: dict) -> str:
+    """Один отпечаток всех копируемых файлов: обновилось ядро или zapret — отпечаток другой, копию нужно обновить."""
+    import hashlib
+    h = hashlib.sha256()
+    for rel in sorted(files, key=str.lower):
+        h.update(rel.lower().replace("\\", "/").encode() + b"\0" + file_sha256(files[rel]).encode() + b"\n")
+    return h.hexdigest()
+
+
+def task_xml(user_sid: str, python_exe: str, script: str, manifest: str) -> str:
+    """Задача Планировщика: от имени этого пользователя (пока он вошёл в Windows), с наивысшими правами, без пароля,
+    только по запросу (без расписания), одна копия, без ограничения времени, обычный приоритет."""
+    from xml.sax.saxutils import escape
+    args = f'-I -B "{script}" --task "{manifest}"'
+    return ('<?xml version="1.0" encoding="UTF-16"?>\n'
+            '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+            '  <RegistrationInfo><Description>Enigma: helper for zapret and TUN without asking every time</Description>'
+            '</RegistrationInfo>\n'
+            f'  <Principals><Principal id="Author"><UserId>{escape(user_sid)}</UserId><LogonType>InteractiveToken</LogonType>'
+            '<RunLevel>HighestAvailable</RunLevel></Principal></Principals>\n'
+            '  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>'
+            '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>'
+            '<AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>false</StartWhenAvailable>'
+            '<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden>'
+            '<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority></Settings>\n'
+            f'  <Actions Context="Author"><Exec><Command>{escape(python_exe)}</Command><Arguments>{escape(args)}</Arguments>'
+            '</Exec></Actions>\n'
+            '</Task>\n')
+
+
+PY_SKIP_DIRS = {"site-packages", "test", "tests", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3",
+                "__pycache__", "venv", "pydoc_data", "tcl", "doc", "scripts", "tools", "include", "libs", "share"}
+REQUEST_FILE = "admin_helper_request.json"
+TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def python_files(base: str) -> dict:
+    """Файлы Python, на котором работает помощник: {путь относительно папки Python: полный путь}. Встроенный
+    Python (сборка программы) — целиком; обычный — exe, dll, DLLs и стандартная библиотека без лишнего."""
+    out: dict = {}
+    embedded = any(n.lower().endswith("._pth") for n in os.listdir(base))
+    for top, dirs, files in os.walk(base):
+        rel_top = os.path.relpath(top, base)
+        if not embedded:
+            if rel_top == ".":
+                dirs[:] = [d for d in dirs if d.lower() in ("lib", "dlls")]
+                files = [f for f in files if f.lower().endswith((".dll", ".exe")) or f.lower() == "license.txt"]
+            else:
+                dirs[:] = [d for d in dirs if d.lower() not in PY_SKIP_DIRS]
+        dirs.sort()
+        for name in sorted(files):
+            full = os.path.join(top, name)
+            if not os.path.islink(full) and not name.lower().endswith((".pyc", ".pdb")):
+                out[os.path.normpath(os.path.join(rel_top, name))] = full
+    return out
+
+
+def trust_key(allowed: dict, helper_script: str, base: str) -> str:
+    """Отпечаток всего, что ляжет в копию: программы, сам помощник и главные файлы Python (стандартную библиотеку
+    целиком не считаем — она меняется только вместе с python3xx.dll)."""
+    files = dict(trust_files(allowed))
+    files["@helper"] = helper_script
+    for name in sorted(os.listdir(base)):
+        if name.lower().endswith((".exe", ".dll")) and name.lower().startswith(("python", "vcruntime")):
+            files["@py/" + name] = os.path.join(base, name)
+    return trust_fingerprint(files)
+
+
+def read_manifest() -> dict:
+    """Описание установленной копии (его читает и программа без прав). {} — копии нет или она испорчена."""
+    folder = trust_dir()
+    if not folder:
+        return {}
+    try:
+        with open(os.path.join(folder, TRUST_MANIFEST), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and isinstance(data.get("allowed"), dict) else {}
+
+
+def _user_sid(runner=None) -> str:
+    r = (runner or subprocess.run)(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, timeout=20,
+                                   creationflags=0x08000000 if IS_WINDOWS else 0)
+    m = re.search(rb'"(S-1-5-[0-9-]+)"', r.stdout or b"")
+    return m.group(1).decode() if m else ""
+
+
 IFINDEX = re.compile(r"^\d{1,6}$")
 
 
@@ -254,9 +393,12 @@ T2P_FLAGS = {"--setup", "--ipv6-enabled", "--exit-on-fatal-error"}
 
 
 class Helper:
-    def __init__(self, token: str, allowed: dict[str, str], parent: int, data_dir: str):
+    def __init__(self, token: str, allowed: dict[str, str], parent: int, data_dir: str, src: dict | None = None):
         self.token = token
         self.allowed = {k: _norm(v) for k, v in allowed.items()}
+        # 1.36.3: запуск задачей — программы из копии в Program Files; src — где они лежат у программы (так их
+        # называет программа; подменённый там файл не запустится — берётся копия)
+        self.src = {k: _norm(v) for k, v in (src or {}).items() if k in self.allowed}
         self.parent = parent
         self.data_dir = data_dir
         self.procs: dict[str, subprocess.Popen] = {}
@@ -301,9 +443,12 @@ class Helper:
             if kind == "winws2":  # скрипты lua — только из папки самой сборки zapret (рядом с winws2.exe)
                 base = os.path.dirname(os.path.dirname(self.allowed["winws2"]))
                 for a in args:
-                    if a.lower().startswith(("--lua-init=", "--lua-gc")) and "=@" in a:
-                        if not _inside(a.split("=@", 1)[1], base):
+                    low = a.lower()
+                    if low.startswith("--lua-init"):  # 1.36.3: только файл (=@путь), не строка кода
+                        if not low.startswith("--lua-init=@") or not _inside(a.split("=@", 1)[1], base):
                             return "неверные параметры"
+                    elif low.startswith("--lua-gc") and "=@" in a and not _inside(a.split("=@", 1)[1], base):
+                        return "неверные параметры"
             return ""
         if kind in ("xray", "xray_legacy", "singbox"):
             if len(args) != 3 or args[0] != "run" or args[1] != "-c":
@@ -336,6 +481,8 @@ class Helper:
         if kind == "tun_cleanup":
             return "" if not args else "неверные параметры"
         if kind == "awg_log":
+            return "" if not args else "неверные параметры"
+        if kind in ("trust_install", "trust_remove"):
             return "" if not args else "неверные параметры"
         if kind == "awg_unpack":
             if len(args) != 1 or not isinstance(args[0], str):
@@ -382,6 +529,10 @@ class Helper:
             return self._awg_unpack(str(args[0]))
         if kind == "kill_own":
             return self._kill_own()
+        if kind == "trust_install":
+            return self._trust_install()
+        if kind == "trust_remove":
+            return self._trust_remove()
         if kind == "stop_foreign_dpi":
             return self._stop_foreign_dpi()
         if kind == "tun_cleanup":
@@ -412,7 +563,7 @@ class Helper:
         """«Выгрузить процессы»: закрыть зависшие процессы программы с правами администратора (zapret, TUN).
         Только те, что запущены ровно из разрешённых файлов (self.allowed), — ничего чужого."""
         self.stop_all()
-        own = find_own(list(self.allowed.values()), self.list_processes(), {os.getpid()})
+        own = find_own(list(self.allowed.values()) + list(self.src.values()), self.list_processes(), {os.getpid()})
         killed = [os.path.basename(path) for pid, path in own if self.kill_pid(pid)]
         return {"ok": True, "killed": killed}
 
@@ -433,7 +584,8 @@ class Helper:
         killed: list[str] = []
         for pid, path in self.list_processes():
             base = os.path.basename(path or "").lower()
-            if base in FOREIGN_DPI_EXES and not (own_root and _norm(path).startswith(own_root + os.sep)) \
+            mine = [r for r in (own_root, _norm(trust_dir()) if trust_dir() else "") if r]
+            if base in FOREIGN_DPI_EXES and not any(_norm(path).startswith(r + os.sep) for r in mine) \
                     and self.kill_pid(pid):
                 killed.append(base)
         return {"ok": True, "stopped": stopped, "killed": killed}
@@ -536,15 +688,21 @@ class Helper:
             pass
 
     def start(self, name: str, kind: str, exe: str, args: list, cwd: str) -> dict:
-        if kind not in self.allowed or _norm(exe) != self.allowed[kind]:
+        if kind not in self.allowed or _norm(exe) not in (self.allowed[kind], self.src.get(kind)):
             return {"ok": False, "error": "запрещённая программа"}
+        env = None
+        if self.src.get(kind):
+            exe = self.allowed[kind]
+            args = self._remap(kind, list(args))
+            if kind in ("xray", "xray_legacy"):  # geoip.dat / geosite.dat — данные, лежат у программы
+                env = dict(os.environ, XRAY_LOCATION_ASSET=os.path.dirname(self.src[kind]))
         error = self._check_args(kind, list(args))
         if error:
             return {"ok": False, "error": error}
         self.stop(name)
         flags = 0x08000000 if IS_WINDOWS else 0  # без окна консоли
         try:
-            proc = subprocess.Popen([exe] + list(args), cwd=cwd or None, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen([exe] + list(args), cwd=cwd or None, stdin=subprocess.DEVNULL, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
@@ -557,6 +715,105 @@ class Helper:
             time.sleep(0.2)
             return {"ok": False, "error": self._tail(name) or f"код выхода {proc.returncode}"}
         return {"ok": True, "pid": proc.pid}
+
+    def _remap(self, kind: str, args: list) -> list:
+        """Скрипты lua zapret2 (=@путь в сборке у программы) — из копии: код с правами администратора берётся только
+        оттуда, куда пишет лишь администратор."""
+        if kind != "winws2":
+            return args
+        src_root = os.path.dirname(os.path.dirname(self.src[kind]))
+        dst_root = os.path.dirname(os.path.dirname(self.allowed[kind]))
+        out = []
+        for a in args:
+            if "=@" in a and a.lower().startswith(("--lua-init", "--lua-gc")):
+                head, path = a.split("=@", 1)
+                if _inside(path, src_root):
+                    a = head + "=@" + os.path.join(dst_root, os.path.relpath(os.path.abspath(path), src_root))
+            out.append(a)
+        return out
+
+    # ---------- 1.36.3: копия в Program Files и задача Планировщика ----------
+
+    def _trust_install(self) -> dict:
+        """Положить копию (Python, помощник, программы) в Program Files → VEDOMYJ → Helper и создать задачу.
+        Только из обычного запуска с окном Windows (не из самой задачи) и только из путей, известных помощнику."""
+        if self.src:
+            return {"ok": False, "error": "обновить копию можно только из обычного запуска"}
+        dst = trust_dir()
+        if not dst or not IS_WINDOWS:
+            return {"ok": False, "error": "нет папки Program Files"}
+        files = trust_files(self.allowed)
+        if not files:
+            return {"ok": False, "error": "нет программ для копии"}
+        base = sys.base_prefix
+        tmp = dst + ".new"
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            os.makedirs(tmp)
+            for rel, full in list(python_files(base).items()):
+                target = os.path.join(tmp, "python", rel)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copy2(full, target)
+            pth = os.path.join(tmp, "python", "python%d%d._pth" % sys.version_info[:2])
+            if not any(n.lower().endswith("._pth") for n in os.listdir(os.path.join(tmp, "python"))):
+                with open(pth, "w", encoding="utf-8") as f:  # только своя библиотека: без PYTHONPATH и site-packages
+                    f.write("Lib\nDLLs\n")
+            allowed_dst = {}
+            for rel, full in files.items():
+                target = os.path.join(tmp, "bin", rel)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copy2(full, target)
+            bin_src = os.path.dirname(self.allowed["xray"])
+            for kind, exe in self.allowed.items():
+                if _inside(exe, bin_src) and os.path.relpath(exe, bin_src) in files:
+                    allowed_dst[kind] = os.path.join(dst, "bin", os.path.relpath(exe, bin_src))
+            script = os.path.abspath(__file__)
+            shutil.copy2(script, os.path.join(tmp, "admin_helper.py"))
+            sid = _user_sid()
+            if not sid:
+                raise OSError("не узнал пользователя Windows")
+            manifest = {"version": 1, "data": self.data_dir, "user_sid": sid, "allowed": allowed_dst,
+                        "src": {k: self.allowed[k] for k in allowed_dst},
+                        "key": trust_key(self.allowed, script, base), "at": int(time.time())}
+            with open(os.path.join(tmp, TRUST_MANIFEST), "w", encoding="utf-8") as f:
+                json.dump(manifest, f, ensure_ascii=False, indent=1)
+            self._trust_task_delete()
+            shutil.rmtree(dst, ignore_errors=True)
+            if os.path.exists(dst):
+                raise OSError("старая копия занята — перезапусти программу")
+            os.replace(tmp, dst)
+            xml = os.path.join(dst, "task.xml")
+            with open(xml, "w", encoding="utf-16") as f:
+                f.write(task_xml(sid, os.path.join(dst, "python", "pythonw.exe"), os.path.join(dst, "admin_helper.py"),
+                                 os.path.join(dst, TRUST_MANIFEST)))
+            r = self._exec(["schtasks", "/create", "/tn", TASK_NAME, "/xml", xml, "/f"], 30)
+            if r.returncode != 0:
+                raise OSError((r.stdout + r.stderr).decode("cp866", "replace").strip()[-300:] or "задача не создалась")
+        except (OSError, shutil.Error, subprocess.TimeoutExpired) as exc:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return {"ok": False, "error": str(exc)[-300:]}
+        return {"ok": True, "files": len(files)}
+
+    def _trust_task_delete(self) -> None:
+        try:
+            self._exec(["schtasks", "/delete", "/tn", TASK_NAME, "/f"], 30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    def _trust_remove(self) -> dict:
+        """Выключить: удалить задачу и описание копии (копией больше не воспользоваться); файлы — что не заняты
+        (занятые — сам Python задачи — уберёт следующий обычный запуск помощника)."""
+        self._trust_task_delete()
+        dst = trust_dir()
+        if dst:
+            try:
+                os.remove(os.path.join(dst, TRUST_MANIFEST))
+            except OSError:
+                pass
+            if not self.src:
+                shutil.rmtree(dst, ignore_errors=True)
+            shutil.rmtree(dst + ".new", ignore_errors=True)
+        return {"ok": True}
 
     def _tail(self, name: str) -> str:
         return self.tails.get(name, b"").decode("utf-8", "replace").strip()[-400:]
@@ -650,15 +907,58 @@ def _client(helper: Helper, conn: socket.socket) -> None:
             pass
 
 
+def task_helper(manifest_path: str) -> Helper | None:
+    """Запуск задачей Планировщика: всё — из описания копии (его может записать только администратор), от программы
+    берутся лишь ключ сеанса и номер её процесса (файл-просьба в папке data; его тут же удаляем)."""
+    folder = trust_dir()
+    if not folder or _norm(os.path.dirname(os.path.abspath(manifest_path))) != _norm(folder) \
+            or not _inside(os.path.abspath(__file__), folder):
+        return None
+    data = read_manifest()
+    data_dir = str(data.get("data") or "")
+    allowed = {k: str(v) for k, v in (data.get("allowed") or {}).items()}
+    src = {k: str(v) for k, v in (data.get("src") or {}).items()}
+    if not data_dir or not allowed or any(not _inside(v, folder) for v in allowed.values()):
+        return None
+    req = os.path.join(data_dir, REQUEST_FILE)
+    try:
+        if os.path.islink(req):
+            return None
+        with open(req, encoding="utf-8") as f:
+            ask = json.load(f)
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            os.remove(req)
+        except OSError:
+            pass
+    token, parent = str(ask.get("token") or ""), ask.get("parent")
+    if not TOKEN_RE.match(token) or not isinstance(parent, int) or parent <= 0 or not pid_alive(parent):
+        return None
+    return Helper(token, allowed, parent, data_dir, src=src)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--token", required=True)
-    p.add_argument("--port-file", required=True)
+    p.add_argument("--task", default="")
+    p.add_argument("--token", default="")
+    p.add_argument("--port-file", default="")
     p.add_argument("--parent", type=int, default=0)
-    p.add_argument("--data", required=True)
+    p.add_argument("--data", default="")
     p.add_argument("--allow", action="append", default=[])
     a = p.parse_args()
+    if a.task:
+        helper = task_helper(a.task)
+        if helper:
+            serve(helper, os.path.join(helper.data_dir, "admin_helper.json"))
+        return
+    if not (a.token and a.port_file and a.data):
+        p.error("нужны --token, --port-file и --data")
     allowed = dict(item.split("=", 1) for item in a.allow if "=" in item)
+    folder = trust_dir()  # копия выключена, а файлы были заняты — убрать остатки
+    if folder and os.path.isdir(folder) and not os.path.isfile(os.path.join(folder, TRUST_MANIFEST)):
+        shutil.rmtree(folder, ignore_errors=True)
     serve(Helper(a.token, allowed, a.parent, a.data), a.port_file)
 
 

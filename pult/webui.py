@@ -954,6 +954,8 @@ class UIServer:
             before = {k: e.settings.get(k) for k in vals if k in protect.GUARDED_KEYS}
             e.pro_set(vals)
             e.notify("settings")
+            if "admin_task" in vals:
+                e.admin_task_apply()
             if e.connected and any(k in vals for k in ("failover", "fp_auto", "mask_auto")):
                 e.guard_change(before, "профессиональные настройки")
                 vpn_task("Применяю настройки", e.reconnect)
@@ -962,6 +964,8 @@ class UIServer:
             before = {k: e.settings.get(k) for k in protect.GUARDED_KEYS}
             changed = e.pro_reset()
             e.notify("settings")
+            if "admin_task" in changed:
+                e.admin_task_apply()
             if e.connected and changed:
                 e.guard_change(before, "«Вернуть как было»")
                 vpn_task("Применяю настройки", e.reconnect)

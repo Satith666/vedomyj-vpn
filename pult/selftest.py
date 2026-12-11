@@ -6102,6 +6102,94 @@ def t_settings_save_race():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Разрешение Windows один раз (1.36.3): копия помощника, задача Планировщика, проверки")
+def t_admin_task():
+    from pult import admin_helper as ah, elevated
+    with tempfile.TemporaryDirectory() as tmp:
+        bin_dir = os.path.join(tmp, "app", "bin")
+        zap = os.path.join(bin_dir, "zapret")
+        for rel in ("xray.exe", "geoip.dat", "sing-box.exe", "wintun.dll", "zapret/bin/winws2.exe",
+                    "zapret/bin/cygwin1.dll", "zapret/lua/zapret-lib.lua", "zapret/lists/list-general.txt"):
+            path = os.path.join(bin_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(rel)
+        allowed = {"xray": os.path.join(bin_dir, "xray.exe"), "singbox": os.path.join(bin_dir, "sing-box.exe"),
+                   "winws2": os.path.join(zap, "bin", "winws2.exe"), "tun2proxy": os.path.join(bin_dir, "nope.exe")}
+        files = {k.replace(os.sep, "/") for k in ah.trust_files(allowed)}
+        check({"xray.exe", "sing-box.exe", "wintun.dll", "zapret/bin/winws2.exe", "zapret/bin/cygwin1.dll",
+               "zapret/lua/zapret-lib.lua"} <= files, f"копируются не те файлы: {sorted(files)}")
+        check(not any("lists/" in f or f.endswith(".dat") for f in files), "списки zapret и geo-файлы — данные, не копируются")
+        k1 = ah.trust_fingerprint(ah.trust_files(allowed))
+        with open(os.path.join(zap, "lua", "zapret-lib.lua"), "w") as f:
+            f.write("changed")
+        check(ah.trust_fingerprint(ah.trust_files(allowed)) != k1, "изменился скрипт lua — отпечаток копии тот же")
+        # lua в zapret2: только файл из сборки, не строка кода
+        h = ah.Helper("t", allowed, 0, tmp)
+        check(h._check_args("winws2", ["--lua-init=os.execute('calc')"]) != "", "строка кода lua принята помощником")
+        check(h._check_args("winws2", ["--lua-init=@" + os.path.join(zap, "lua", "zapret-lib.lua")]) == "", "файл lua сборки не принят")
+        check(h._check_args("winws2", ["--lua-init=@" + os.path.join(tmp, "evil.lua")]) != "", "lua вне сборки принят")
+        # режим задачи: программы — из копии, пути lua переписываются на копию, чужой exe не принимается
+        dst = os.path.join(tmp, "pf", "VEDOMYJ", "Helper")
+        copy = {"winws2": os.path.join(dst, "bin", "zapret", "bin", "winws2.exe"), "xray": os.path.join(dst, "bin", "xray.exe")}
+        ht = ah.Helper("t", copy, 0, tmp, src={"winws2": allowed["winws2"], "xray": allowed["xray"]})
+        args = ht._remap("winws2", ["--lua-init=@" + os.path.join(zap, "lua", "zapret-lib.lua"), "--hostlist=" + os.path.join(zap, "lists", "x.txt")])
+        check(args[0] == "--lua-init=@" + os.path.join(dst, "bin", "zapret", "lua", "zapret-lib.lua") and args[1].startswith("--hostlist=" + zap),
+              f"пути lua не переписаны на копию: {args}")
+        check(ht._check_args("winws2", args) == "", "переписанный путь lua не принят")
+        check("запрещ" in ht.start("x", "xray", os.path.join(tmp, "other.exe"), [], "").get("error", ""), "чужой exe принят")
+        check("только из обычного" in ht._trust_install().get("error", ""), "копию обновил помощник из самой задачи")
+        # задача: с наивысшими правами, без пароля, обычный приоритет, пути в кавычках
+        xml = ah.task_xml("S-1-5-21-1-2-3-1001", r"C:\Program Files\VEDOMYJ\Helper\python\pythonw.exe",
+                          r"C:\Program Files\VEDOMYJ\Helper\admin_helper.py", r"C:\Program Files\VEDOMYJ\Helper\manifest.json")
+        check("<RunLevel>HighestAvailable</RunLevel>" in xml and "<LogonType>InteractiveToken</LogonType>" in xml
+              and "<Priority>4</Priority>" in xml and "<Password>" not in xml and "&quot;" not in xml
+              and '-I -B "C:\\Program Files\\VEDOMYJ\\Helper\\admin_helper.py" --task' in xml, "задача Планировщика собрана неверно")
+        # Python: обычный — без site-packages, тестов и .pyc; встроенный — целиком
+        py = os.path.join(tmp, "py")
+        for rel in ("python.exe", "pythonw.exe", "python313.dll", "NEWS.txt", "DLLs/_socket.pyd", "Lib/os.py",
+                    "Lib/site-packages/evil.py", "Lib/test/t.py", "Lib/__pycache__/os.cpython-313.pyc", "Scripts/pip.exe"):
+            path = os.path.join(py, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+        got = {k.replace(os.sep, "/") for k in ah.python_files(py)}
+        check(got == {"python.exe", "pythonw.exe", "python313.dll", "DLLs/_socket.pyd", "Lib/os.py"}, f"Python копируется не так: {sorted(got)}")
+        # запуск задачей: ключ и процесс — из файла-просьбы (он удаляется), остальное — из описания копии
+        data = os.path.join(tmp, "data")
+        os.makedirs(data)
+        os.makedirs(dst, exist_ok=True)
+        real_dir, real_file = ah.trust_dir, ah.__file__
+        ah.trust_dir = lambda: dst
+        ah.__file__ = os.path.join(dst, "admin_helper.py")
+        try:
+            man = os.path.join(dst, ah.TRUST_MANIFEST)
+            req = os.path.join(data, ah.REQUEST_FILE)
+
+            def setup(allowed_map, token, parent=os.getpid()):
+                with open(man, "w", encoding="utf-8") as f:
+                    json.dump({"data": data, "allowed": allowed_map, "src": {"xray": allowed["xray"]}}, f)
+                with open(req, "w", encoding="utf-8") as f:
+                    json.dump({"token": token, "parent": parent}, f)
+            setup(copy, "a" * 32)
+            ht = ah.task_helper(man)
+            check(ht is not None and ht.token == "a" * 32 and ht.data_dir == data and ht.src.get("xray"), "задача не приняла просьбу программы")
+            check(not os.path.exists(req), "файл-просьба не удалён")
+            setup(copy, "not-a-token")
+            check(ah.task_helper(man) is None, "принят неверный ключ")
+            setup({"xray": os.path.join(tmp, "evil.exe")}, "b" * 32)
+            check(ah.task_helper(man) is None, "программа вне копии принята")
+            setup(copy, "c" * 32)
+            check(ah.task_helper(os.path.join(tmp, "manifest.json")) is None, "принято описание не из папки копии")
+            check(ah.read_manifest().get("data") == data, "описание копии не читается")
+        finally:
+            ah.trust_dir, ah.__file__ = real_dir, real_file
+        # программа: выключено (или не Windows) — обычный запуск с окном
+        a = elevated.AdminHelper(tmp, data, allowed, use_task=lambda: True)
+        check(a.task_state() == ("off" if not elevated.IS_WINDOWS else a.task_state()), "состояние задачи не «выкл» вне Windows")
+        key = a.trust_key()
+        check(key and key == a.trust_key(), "отпечаток копии непостоянен")
+
+
 @case("Код: ответы программ читаются с явной кодировкой (русская Windows не ломает чтение)")
 def t_subprocess_encoding():
     # 1.35.2: text=True без encoding → Windows читает ответ как cp1251; в ответе tasklist/sc/PowerShell (cp866)

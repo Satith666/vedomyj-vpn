@@ -47,6 +47,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python field_check.py --ci
 
+      # 1.36.3: «Не спрашивать разрешение Windows каждый раз» — копия в Program Files, задача Планировщика, запуск без окна
+      - name: Разрешение Windows один раз (копия помощника и задача)
+        if: success() || failure()
+        timeout-minutes: 10
+        run: python build/admin_task_check.py
+
       # программа целиком на настоящем ядре: свои серверы VLESS (REALITY и простой) на этой машине, подключение,
       # 75 секунд запросов к сайту — без TUN и в TUN каждым движком; падения ядра и движка TUN — ошибка
       - name: Подключение целиком (настоящее ядро, TUN, мгновенное переключение)

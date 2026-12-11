@@ -149,7 +149,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         # один помощник с правами администратора на сеанс: zapret и режим TUN
         self.admin = elevated.AdminHelper(app_dir, self.paths.data_dir, {
             "winws": self.dpi_paths.winws1, "winws2": self.dpi_paths.winws2, "singbox": self.tun_paths.singbox, "tun2proxy": self.tun_paths.tun2proxy,
-            "xray": self.paths.xray, "xray_legacy": self.paths.legacy_xray})
+            "xray": self.paths.xray, "xray_legacy": self.paths.legacy_xray},
+            use_task=lambda: bool(self.settings.get("admin_task")), log=self.log)
         self.zapret = dpi.ZapretRunner(self.dpi_paths, self.admin, iface=tun.physical_ifindex,
                                         tun_on=lambda: bool(self.tun_active))
         self.byedpi = dpi.ByeDpiRunner(self.dpi_paths)
@@ -4294,6 +4295,21 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.byedpi.start(args)
         self.dpi_errors.pop("byedpi", None)
         return True
+
+    def admin_task_apply(self) -> None:
+        """1.36.3: «Не спрашивать разрешение Windows каждый раз». Включили — сразу (один раз с окном Windows) ставим
+        помощника в Program Files и задачу Планировщика; выключили — убираем задачу."""
+        if not elevated.IS_WINDOWS:
+            return
+        if self.settings.get("admin_task"):
+            def install():
+                self.admin.ensure()
+                if self.admin.task_state() == "stale":
+                    if not self.admin.install_now():
+                        raise RuntimeError("не удалось установить помощника — подробности в журнале")
+            self.run_task("Разрешение Windows: ставлю помощника", install)
+        else:
+            threading.Thread(target=self.admin.trust_remove, name="admin-untrust", daemon=True).start()
 
     def start_dpi(self, verify: bool = False, skip: tuple = ()) -> str:
         """Включает ускорение по настройкам: главный способ, при неудаче (если разрешено) — следующий.

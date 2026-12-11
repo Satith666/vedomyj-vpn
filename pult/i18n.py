@@ -21,7 +21,7 @@ def lang() -> str:
     return _lang
 
 
-_NAMES = {'предохранители': 'fuses', 'автооткат': 'auto rollback', 'безопасный запуск': 'safe start', 'память сетей': 'network memory', 'автопереход': 'auto switch', 'подбор отпечатка': 'fingerprint picking', 'маскировка': 'masking', 'мгновенное переключение': 'instant switching', 'сторож данных': 'data watch', 'обход белых списков': 'whitelist bypass', 'автоподбор для сайтов': 'auto routing for sites', 'сайты, которые не догружаются': "sites that don't finish loading", 'мультисервер': 'multi-server', 'режим маршрутизации': 'routing mode', 'режим TUN': 'TUN mode', 'движок TUN': 'TUN engine', 'шифрование DNS': 'DNS encryption', 'блокировка QUIC': 'QUIC blocking', 'режим для игр': 'game mode', 'защита от утечек': 'leak protection', 'kill switch': 'kill switch', 'российские сайты напрямую': 'Russian sites direct', 'без рекламы': 'no ads', 'системный прокси': 'system proxy', 'способ подключения': 'connection method', 'белые списки': 'whitelists', 'проверка «16 КБ»': '“16 KB” check', 'запасной WARP': 'backup WARP', 'DNS-туннель (эксперимент)': 'DNS tunnel (experiment)', 'свой протокол (эксперимент)': 'own protocol (experiment)', 'свой протокол: сам менять диалект': 'own protocol: change the dialect by itself', 'профессиональные настройки': 'advanced settings', '«Вернуть как было»': '“Reset to defaults”'}
+_NAMES = {'предохранители': 'fuses', 'автооткат': 'auto rollback', 'безопасный запуск': 'safe start', 'память сетей': 'network memory', 'автопереход': 'auto switch', 'подбор отпечатка': 'fingerprint picking', 'маскировка': 'masking', 'мгновенное переключение': 'instant switching', 'сторож данных': 'data watch', 'обход белых списков': 'whitelist bypass', 'автоподбор для сайтов': 'auto routing for sites', 'сайты, которые не догружаются': "sites that don't finish loading", 'мультисервер': 'multi-server', 'режим маршрутизации': 'routing mode', 'режим TUN': 'TUN mode', 'движок TUN': 'TUN engine', 'шифрование DNS': 'DNS encryption', 'блокировка QUIC': 'QUIC blocking', 'режим для игр': 'game mode', 'защита от утечек': 'leak protection', 'kill switch': 'kill switch', 'российские сайты напрямую': 'Russian sites direct', 'без рекламы': 'no ads', 'системный прокси': 'system proxy', 'способ подключения': 'connection method', 'белые списки': 'whitelists', 'проверка «16 КБ»': '“16 KB” check', 'запасной WARP': 'backup WARP', 'DNS-туннель (эксперимент)': 'DNS tunnel (experiment)', 'свой протокол (эксперимент)': 'own protocol (experiment)', 'свой протокол: сам менять диалект': 'own protocol: change the dialect by itself', 'не спрашивать разрешение Windows каждый раз': 'do not ask for Windows permission every time', 'профессиональные настройки': 'advanced settings', '«Вернуть как было»': '“Reset to defaults”'}
 
 
 def _names(text: str) -> str:
@@ -1692,6 +1692,20 @@ RULES: list[tuple[str, str]] = [
     (r"WARP создан\. Чтобы включить его, установи программу AmneziaWG и нажми большую кнопку\.",
      "WARP is created. To turn it on, install the AmneziaWG app and press the big button."),
     (r"WARP: пробую обманки, вариант (\d+) из (\d+)", r"WARP: trying decoys, variant \1 of \2"),
+    (r"Разрешение Windows: помощник установлен — дальше программа не будет спрашивать\.",
+     "Windows permission: the helper is installed — the app will not ask again."),
+    (r"Разрешение Windows: не удалось установить помощника: (.*)", r"Windows permission: could not install the helper: \1"),
+    (r"Разрешение Windows: помощник без окна не запустился — спрашиваю как обычно\.",
+     "Windows permission: the helper did not start without the window — asking as usual."),
+    (r"Разрешение Windows: ставлю помощника", "Windows permission: installing the helper"),
+    (r"не удалось установить помощника — подробности в журнале", "could not install the helper — see the log for details"),
+    (r"обновить копию можно только из обычного запуска", "the copy can only be updated from a normal start"),
+    (r"нет папки Program Files", "no Program Files folder"),
+    (r"нет программ для копии", "no programs to copy"),
+    (r"не узнал пользователя Windows", "could not find out the Windows user"),
+    (r"старая копия занята — перезапусти программу", "the old copy is busy — restart the app"),
+    (r"задача не создалась", "the task was not created"),
+    (r"нужны --token, --port-file и --data", "--token, --port-file and --data are needed"),
     (r"WARP: проверяю обманки, которые работали в этой сети", "WARP: checking the decoys that worked on this network"),
     (r"WARP: обманки для этой сети проверены недавно — беру их без перебора\.",
      "WARP: the decoys for this network were checked recently — using them without a new search."),
