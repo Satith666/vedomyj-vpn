@@ -6134,7 +6134,8 @@ def t_admin_task():
         copy = {"winws2": os.path.join(dst, "bin", "zapret", "bin", "winws2.exe"), "xray": os.path.join(dst, "bin", "xray.exe")}
         ht = ah.Helper("t", copy, 0, tmp, src={"winws2": allowed["winws2"], "xray": allowed["xray"]})
         args = ht._remap("winws2", ["--lua-init=@" + os.path.join(zap, "lua", "zapret-lib.lua"), "--hostlist=" + os.path.join(zap, "lists", "x.txt")])
-        check(args[0] == "--lua-init=@" + os.path.join(dst, "bin", "zapret", "lua", "zapret-lib.lua") and args[1].startswith("--hostlist=" + zap),
+        check(os.path.normcase(args[0]) == os.path.normcase("--lua-init=@" + os.path.join(dst, "bin", "zapret", "lua", "zapret-lib.lua"))
+              and args[1].startswith("--hostlist=" + zap),
               f"пути lua не переписаны на копию: {args}")
         check(ht._check_args("winws2", args) == "", "переписанный путь lua не принят")
         check("запрещ" in ht.start("x", "xray", os.path.join(tmp, "other.exe"), [], "").get("error", ""), "чужой exe принят")
