@@ -78,7 +78,8 @@ class Tray:
         self.hotkey = ""          # заданная горячая клавиша («Ctrl+Alt+V»), пусто — выключена
         self.hotkey_ok = False    # удалось ли её занять (другая программа может уже держать её)
         if IS_WINDOWS:
-            threading.Thread(target=self._run, name="tray", daemon=True).start()
+            self._thread = threading.Thread(target=self._run, name="tray", daemon=True)
+            self._thread.start()
             self._ready.wait(5)
 
     # ---------- снаружи ----------
@@ -103,6 +104,10 @@ class Tray:
     def stop(self) -> None:
         if self.ok and self.hwnd:
             self._user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+            # 1.36.3: дождаться, пока значок уберётся (NIM_DELETE в потоке значка). Иначе программа успевала
+            # выйти раньше — у часов оставался «мёртвый» второй значок, пока не наведёшь на него мышь.
+            if self._thread is not threading.current_thread():
+                self._thread.join(3)
 
     def _apply_hotkey(self) -> None:
         self._user32.UnregisterHotKey(self.hwnd, HOTKEY_ID)

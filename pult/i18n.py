@@ -1692,6 +1692,10 @@ RULES: list[tuple[str, str]] = [
     (r"WARP создан\. Чтобы включить его, установи программу AmneziaWG и нажми большую кнопку\.",
      "WARP is created. To turn it on, install the AmneziaWG app and press the big button."),
     (r"WARP: пробую обманки, вариант (\d+) из (\d+)", r"WARP: trying decoys, variant \1 of \2"),
+    (r"WARP: проверяю обманки, которые работали в этой сети", "WARP: checking the decoys that worked on this network"),
+    (r"WARP: обманки для этой сети проверены недавно — беру их без перебора\.",
+     "WARP: the decoys for this network were checked recently — using them without a new search."),
+    (r"Не удалось подключиться к серверу - причина написана выше\.", "Could not connect to the server - the reason is shown above."),
     (r"WARP работает с обманками «(.*)» \(вариант (\d+)\)\.", r"WARP works with the “\1” decoys (variant \2)."),
     (r"WARP не пробился в этой сети: проверил (\d+) вариантов обманок\. Провайдер блокирует WARP — попробуй позже, "
      r"в другой сети или используй обычный VPN-сервер\.",

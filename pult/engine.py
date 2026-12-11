@@ -133,6 +133,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._protect_init()        # предохранители, автооткат, безопасный запуск (protect.py)
         self._collect_init()        # «Сбор ошибок» (collect.py)
         self._nw_init()             # «Не работает» (notworking.py)
+        self._dpi_starting = False  # 1.36.3: идёт включение ускорения при запуске программы
         self._warpauto_init()       # WARP во встроенном ядре: запасной путь и «WARP после VPN» (warpauto.py)
         self._fam_dht_init()        # «Семья»: посылки доставляются сами через сеть торрентов (family.py, dht.py)
         self._monitor = threading.Thread(target=self._monitor_loop, daemon=True)
@@ -503,10 +504,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if dpi_ready:
             self.progress("Включаю обход замедлений")
             self._apply_network_strategies()
+            self._dpi_starting = True  # 1.36.3: при запуске недавно проверенные обманки WARP — без перебора
             try:
                 self.start_dpi(verify=True)
             except Exception as exc:
                 self.log(f"Обход замедлений не включился: {exc}")
+            finally:
+                self._dpi_starting = False
         if last:
             self.connect_start(last)
 
@@ -4126,7 +4130,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.dpi_errors["warp"] = "ядро Xray старое — обнови его на странице «Обновления»"
             return False
         if verify:
-            srv = self.warp_pick()
+            srv = self.warp_pick(trust_recent=self._dpi_starting)
             if not srv:
                 self.dpi_errors["warp"] = "WARP в этой сети не отвечает ни с одним набором обманок"
                 return False

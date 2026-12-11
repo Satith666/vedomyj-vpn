@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from urllib.parse import quote
 
@@ -622,6 +623,54 @@ def ssh_path() -> str:
     return win if os.path.isfile(win) else ""
 
 
+WINDOW_TITLE = "Enigma - ssh"
+
+
+def bring_to_front(title: str, wait: float = 4.0) -> bool:
+    """1.36.3: окно ssh открывалось ЗА окном программы (Windows не даёт фоновой программе выводить окна вперёд) —
+    человек его не видел. Ждём окно с нашим заголовком и выводим вперёд (нажатие Alt снимает этот запрет)."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    except (OSError, AttributeError):
+        return False
+    # заголовок начинается с нашего: пока идёт ssh, cmd дописывает к нему команду
+    proc_t = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+
+    def find() -> int:
+        found: list = []
+
+        def check(hwnd, _lp):
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, buf, 256)
+            if buf.value.startswith(title) and user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+                return False
+            return True
+        user32.EnumWindows(proc_t(check), None)
+        return found[0] if found else 0
+
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        hwnd = find()
+        if hwnd:
+            try:
+                user32.keybd_event(0x12, 0, 0, 0)  # Alt вниз-вверх
+                user32.keybd_event(0x12, 0, 2, 0)
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                return bool(user32.SetForegroundWindow(hwnd))
+            except OSError:
+                return False
+        time.sleep(0.15)
+    return False
+
+
 def start(host: str, port: int, user: str, script_path: str, out_path: str, hint: str = "",
           body: str | None = None) -> subprocess.Popen:
     """Открывает окно с ssh: там человек вводит пароль от сервера. Вывод скрипта пишется в out_path.
@@ -638,8 +687,13 @@ def start(host: str, port: int, user: str, script_path: str, out_path: str, hint
     if IS_WINDOWS:
         hint = re.sub(r'[&|<>^"%]', "", hint or "Enigma")  # текст для echo — без спецсимволов cmd
         # строка целиком, а не списком: иначе Python экранирует кавычки так, что cmd их не поймёт (/s — снять внешние)
-        inner = f"chcp 65001 >nul & title Enigma & echo {hint} & echo. & {line}"
-        return subprocess.Popen(f'cmd.exe /s /c "{inner}"', creationflags=subprocess.CREATE_NEW_CONSOLE)
+        # 1.36.3: ssh не подключился (сервер недоступен, сменился ключ сервера…) — окно не закрывается сразу:
+        # раньше оно мелькало и пропадало, и казалось, что «окно не открывается». Текст ошибки ssh виден в окне.
+        fail = "echo. & echo Не удалось подключиться к серверу - причина написана выше. & pause"
+        inner = f"chcp 65001 >nul & title {WINDOW_TITLE} & echo {hint} & echo. & {line} || ({fail})"
+        proc = subprocess.Popen(f'cmd.exe /s /c "{inner}"', creationflags=subprocess.CREATE_NEW_CONSOLE)
+        threading.Thread(target=bring_to_front, args=(WINDOW_TITLE,), daemon=True).start()
+        return proc
     return subprocess.Popen(["/bin/sh", "-c", line])
 
 

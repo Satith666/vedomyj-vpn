@@ -4024,6 +4024,7 @@ const ACTIONS = {
   quit: async () => {
     if (await confirmModal(t("quit_q"), t("quit_text"), t("quit"), false)) {
       await act("quit");
+      setTimeout(() => { try { window.close(); } catch (e) { /* окно закроет сама программа */ } }, 200);
       document.body.innerHTML = `<div class="lost"><div><h2>${t("closed_title")}</h2><p>${t("closed_text")}</p></div></div>`;
     }
   },

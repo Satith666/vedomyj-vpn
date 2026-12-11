@@ -316,3 +316,58 @@ class MinSize:
                 time.sleep(2)
             if len(mine) > 200:
                 mine.clear()
+
+
+def close_windows(title: str = APP_NAME) -> int:
+    """1.36.3: «Выход» (из значка у часов или в окне) — закрыть и окно программы. Раньше программа выходила, а окно
+    браузера оставалось на панели задач («Программа закрыта»), и при новом запуске открывалось второе. Закрываются
+    только окна браузера в режиме приложения с заголовком ровно «Enigma» (как и для наименьшего размера):
+    у обычных окон браузера заголовок другой («… — Microsoft Edge»). → сколько окон попросили закрыться."""
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (ImportError, OSError, AttributeError):
+        return 0
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+    found: list = []
+
+    def check(hwnd, _lparam):
+        try:
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n != len(title) or not user32.IsWindowVisible(hwnd):
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            cls = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, cls, 64)
+            if buf.value != title or not cls.value.startswith("Chrome_WidgetWin"):
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            h = kernel32.OpenProcess(0x1000, False, pid.value)
+            if h:
+                try:
+                    b = ctypes.create_unicode_buffer(1024)
+                    size = wintypes.DWORD(1024)
+                    if kernel32.QueryFullProcessImageNameW(h, 0, b, ctypes.byref(size)) \
+                            and os.path.basename(b.value).lower() in BROWSERS:
+                        found.append(hwnd)
+                finally:
+                    kernel32.CloseHandle(h)
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(enum_proc(check), 0)
+    except Exception:  # noqa: BLE001
+        return 0
+    for hwnd in found:
+        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE — как крестик: браузер закрывает окно сам
+    return len(found)

@@ -27,6 +27,7 @@ WARP_NAME = "WARP"
 REVIVE_STEPS = (300, 600, 1200, 1800)  # с: когда снова проверить серверы, пока работает запасной WARP
 FORCE_BACK_S = 1800                    # дольше получаса на WARP — возвращаемся, даже если идут данные
 VARIANTS_MAX = 8
+TRUST_RECENT_S = 12 * 3600  # 1.36.3: обманки проверены в этой сети меньше 12 ч назад — при запуске не перебирать заново
 
 
 class WarpServer(Server):
@@ -87,14 +88,26 @@ class WarpAutoMixin:
             uniq.append(p)
         return uniq[:VARIANTS_MAX]
 
-    def warp_pick(self) -> WarpServer | None:
-        """Перебрать наборы обманок временным ядром: первый, через который идут данные. Рабочий запоминается для сети."""
+    def warp_pick(self, trust_recent: bool = False) -> WarpServer | None:
+        """Перебрать наборы обманок временным ядром: первый, через который идут данные. Рабочий запоминается для сети.
+        1.36.3: trust_recent — ускорение при запуске (и после обновления): обманки, проверенные в этой сети меньше
+        12 ч назад, берутся сразу, без перебора (если YouTube не пойдёт, наблюдение за ускорением подберёт заново).
+        Запомненный набор проверяется первым и называется так («проверяю запомненные»), а не «вариант 1 из 8»."""
         self._core_versions()
+        net = self._warp_net()
+        saved = (self.settings.get("warp_nets") or {}).get(net) if net else None
+        at = float((self.settings.get("warp_nets_at") or {}).get(net, 0) or 0) if net else 0.0
+        if trust_recent and saved and 0 < time.time() - at < TRUST_RECENT_S:
+            self.log("WARP: обманки для этой сети проверены недавно — беру их без перебора.")
+            return self.warp_xray(saved)
         variants = self._warp_variants()
         exe = self.paths.xray
         for i, params in enumerate(variants, 1):
             self.check_stop()
-            self.progress(f"WARP: пробую обманки, вариант {i} из {len(variants)}")
+            if i == 1 and saved and params is saved:
+                self.progress("WARP: проверяю обманки, которые работали в этой сети")
+            else:
+                self.progress(f"WARP: пробую обманки, вариант {i} из {len(variants)}")
             srv = self.warp_xray(params)
             r = tester.probe_data(self.paths, [srv], self.stop_event, exe=exe)[0]
             if r.get("ok"):
@@ -106,6 +119,9 @@ class WarpAutoMixin:
                     while len(nets) > self.WARP_NETS_MAX:
                         nets.pop(next(iter(nets)))
                     self.settings["warp_nets"] = nets
+                    stamps = {k: v for k, v in dict(self.settings.get("warp_nets_at") or {}).items() if k in nets}
+                    stamps[net] = int(time.time())
+                    self.settings["warp_nets_at"] = stamps
                     self.save()
                 self.log(f"WARP во встроенном ядре: данные идут (обманки «{(p or {}).get('label', '')}», вариант {i}).")
                 return srv

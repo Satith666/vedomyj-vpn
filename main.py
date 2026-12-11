@@ -45,7 +45,7 @@ UPDATED_TO = _apply_update()
 from pult import autostart, errorlog, unload  # noqa: E402
 from pult.engine import Engine  # noqa: E402
 from pult.tray import Tray  # noqa: E402
-from pult.winsize import MinSize  # noqa: E402
+from pult.winsize import MinSize, close_windows  # noqa: E402
 from pult.webui import UIServer  # noqa: E402
 
 TRAY_TEXTS = {
@@ -264,6 +264,13 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        # 1.36.3: сначала окно (оно на панели задач — его видно), потом значок у часов и всё остальное
+        sizer.stop()
+        if ui.exit_event.is_set():  # «Выход» или перезапуск; окно уже закрыто — закрывать нечего
+            try:
+                close_windows()
+            except Exception:  # noqa: BLE001
+                pass
         tray.stop()
         engine.shutdown()
         ui.stop()
