@@ -301,6 +301,8 @@ Enigma — клиент VPN для Windows (и приложение для Andro
 
 ### 1.36.2 — zapret2 и исключения в каждом профиле
 - У владельца winws2 1.0.7 (Flowseal 2.0) не запустился с `exclude_every_profile`: «failed to register ipset '…ipset-exclude-user.txt'» (точная причина не найдена — документация zapret не объясняет; путь с кириллицей тот же, что и раньше). `ZapretRunner.start`: ошибка с «ipset» и параметры отличаются от сборки → `no_extra_exclude = True` и сразу второй запуск с `strategy["args"]` как есть (дальше — всегда так в этом запуске программы); `Engine._start_zapret` пишет в журнал один раз. `dpi.winws_error` — короткий текст ошибки (без «github version … lua_compat_ver N» и папки). Тест — в `t_zapret_iface`.
+- Telegram-путь на Android: `Engine.tgCheck(force)` (временные ядра `serverTestConfig`, замер — время `STALL.test("telegram.org", порт)`; кандидаты — текущий, 4 из `ranked()`, до 2 `quic`/`udp`), `TG_EVERY_MS`, `TG_MARGIN`; `tgTarget(main)` → запись в конце `routePlan` (домены `Routing.TELEGRAM_DOMAINS`, IP `BUILTIN_PROXY_IPS`, тег `pinN`); монитор — `tgCheckLater(false)` раз в 3 ч, `Api pro_set` с `tg_route` → `tgCheckLater(true)`; `tg_route` в `PRO_KEYS` и `BOOL_KEYS`, профессиональные → «Автоматика» (`s_tg`); из `Share.WINDOWS_ONLY` убран. Тест — CoreTest «Telegram-путь 1.36.3».
+- Замер пинга (`proto_bench.ping`): QUIC и HTTPS = RTT сети, UDP ≈ 1,3 RTT, TCP-варианты и Reality TCP ≈ 3 RTT (новое соединение на запрос). У владельца QUIC 181 мс против 106 у HTTPS — особенность его сети/UDP, на стенде не воспроизводится.
 - Окно: `dpiSide` — длинная ошибка → «Не запустился» (`title` — целиком); `.list-row .list-side` не шире 45 %, `.list-text` не уже 40 %.
 
 ### 1.36.1 — этап 2 (защита своего протокола) и правки окна

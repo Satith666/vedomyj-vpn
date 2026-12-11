@@ -677,7 +677,7 @@ public final class Engine {
             "fp_auto", "engine_pick", "wl_priority"};
     /** Профессиональные настройки и их значения по умолчанию («Вернуть как было»). */
     static final String[] PRO_KEYS = {"fuses_enabled", "guard_rollback", "safe_start", "net_memory", "autopilot", "fp_auto",
-            "mask_auto", "data_watch", "whitelist_auto", "stall_check", "warp_fallback", "exp_xdns", "exp_proto"};
+            "mask_auto", "data_watch", "whitelist_auto", "stall_check", "warp_fallback", "tg_route", "exp_xdns", "exp_proto"};
     private final Object fuseLock = new Object();
     private Map<String, Boolean> ladderKinds;
     private volatile Map<String, Object> guard;
@@ -5431,6 +5431,10 @@ public final class Engine {
         if (monitorExtras(on, now)) {
             return;
         }
+        if (on && tick % 60 == 30 && Json.bool(settings, "tg_route", true) && !bgBusy()
+                && now - Json.num(settings, "tg_checked_at", 0) >= TG_EVERY_MS) {
+            tgCheckLater(false);
+        }
         dataWatch(on, now);
         // Автопереход: связь проверяется раз в 20 секунд (после неудачи — сразу ещё раз, через 5 секунд).
         // Пока с сервера идут данные, он жив — лишних запросов не делаем (пинг на экране — раз в минуту).
@@ -5733,7 +5737,8 @@ public final class Engine {
 
     static final String[] BOOL_KEYS = {"ru_direct", "autopilot", "dns_encrypted", "mask_auto",
             "whitelist_auto", "sub_alerts", "encrypt_data", "app_lock", "net_profiles", "app_update", "block_quic", "cert_watch", "fp_auto",
-            "data_watch", "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check", "warp_fallback", "exp_xdns", "exp_proto"};
+            "data_watch", "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check", "warp_fallback", "exp_xdns", "exp_proto",
+            "tg_route"};
     static final String[] RESTART_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "proxy_list",
             "direct_list", "block_list", "excluded_apps"};
 
@@ -7822,7 +7827,7 @@ public final class Engine {
     }
 
     /** Свои маршруты для настроек ядра. Сайты — раньше списков и сервисов, точный адрес — раньше общего. */
-    List<Map<String, Object>> routePlan(Server main) {
+    public List<Map<String, Object>> routePlan(Server main) {
         List<String> keys = new ArrayList<String>(routes().keySet());
         Collections.sort(keys, new Comparator<String>() {
             private int[] order(String k) {
@@ -7896,7 +7901,132 @@ public final class Engine {
             }
             plan.add(entry);
         }
+        Server tg = tgTarget(main);
+        if (tg != null) { // 1.36.3: Telegram-путь — сайты и сети Telegram через самый быстрый для него сервер
+            if (!pins.containsKey(tg.key())) {
+                pins.put(tg.key(), "pin" + pins.size());
+            }
+            List<Object> doms = new ArrayList<Object>();
+            for (String d : Routing.TELEGRAM_DOMAINS) {
+                doms.add("domain:" + d);
+            }
+            plan.add(Json.obj("domains", doms, "ips", new ArrayList<Object>(Routing.BUILTIN_PROXY_IPS), "early", false,
+                    "tag", pins.get(tg.key()), "server", tg, "mask", tg.mask));
+        }
         return plan;
+    }
+
+    // ---------- 1.36.3: Telegram-путь (как tg_check на ПК; на телефоне — своим маршрутом, без Мультисервера) ----------
+
+    static final long TG_EVERY_MS = 3L * 3600 * 1000;
+    static final double TG_MARGIN = 0.8;
+
+    /** Текущий сервер (для проверок). */
+    public Server currentServer() {
+        return current;
+    }
+
+    public Server tgTarget(Server main) {
+        if (!Json.bool(settings, "tg_route", true) || routes().containsKey("svc:Telegram") || main == null) {
+            return null;
+        }
+        Server s = find(Json.str(settings, "tg_server"));
+        return s == null || s.key().equals(main.key()) || !s.usable() ? null : s;
+    }
+
+    /** Меряет через временное ядро, как быстро открывается telegram.org через текущий сервер, 4 лучших других и до
+     * 2 вариантов своего протокола для UDP; другой сервер — только если он быстрее текущего на 20 %. true — выбор
+     * поменялся (нужно применить). */
+    public boolean tgCheck(boolean force) {
+        Server cur = current;
+        if (!Json.bool(settings, "tg_route", true) || !isOn() || cur == null || routes().containsKey("svc:Telegram")) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && now - Json.num(settings, "tg_checked_at", 0) < TG_EVERY_MS) {
+            return false;
+        }
+        List<Server> cands = new ArrayList<Server>();
+        cands.add(cur);
+        List<Server> pool = ranked();
+        int others = 0, udp = 0;
+        for (Server x : pool) {
+            if (!x.key().equals(cur.key()) && others < 4) {
+                cands.add(x);
+                others++;
+            }
+        }
+        for (Server x : pool) {
+            String k = Dialect.kind(x);
+            if (("quic".equals(k) || "udp".equals(k)) && udp < 2 && !cands.contains(x)) {
+                cands.add(x);
+                udp++;
+            }
+        }
+        Map<String, Long> score = new LinkedHashMap<String, Long>();
+        if (cands.size() > 1) {
+            progress(Text.t("Telegram-путь: ищу самый быстрый для Telegram сервер", "Telegram path: looking for the fastest server for Telegram"));
+            for (Server x : cands) {
+                checkStop();
+                int port = freePort();
+                java.io.Closeable core = null;
+                try {
+                    core = p.startTestCore(Json.write(serverTestConfig(x, port)));
+                    long t0 = System.currentTimeMillis();
+                    Map<String, Object> st = STALL.test("telegram.org", port);
+                    String state = Json.str(st, "state");
+                    if (!"stall".equals(state) && !"fail".equals(state)) {
+                        score.put(x.key(), System.currentTimeMillis() - t0);
+                    }
+                } catch (Cancelled c) {
+                    throw c;
+                } catch (Exception e) {
+                    // этот сервер не запустился — просто без него
+                } finally {
+                    if (core != null) {
+                        try {
+                            core.close();
+                        } catch (Exception ignored) {
+                            // уже остановлено
+                        }
+                    }
+                }
+            }
+        }
+        settings.put("tg_checked_at", now);
+        String best = "";
+        for (Map.Entry<String, Long> e : score.entrySet()) {
+            if (best.isEmpty() || e.getValue() < score.get(best)) {
+                best = e.getKey();
+            }
+        }
+        Long mainMs = score.get(cur.key());
+        String pick = best.isEmpty() || best.equals(cur.key()) || (mainMs != null && score.get(best) > mainMs * TG_MARGIN) ? "" : best;
+        String old = Json.str(settings, "tg_server");
+        settings.put("tg_server", pick);
+        saveSettings();
+        if (!pick.equals(old)) {
+            Server s = find(pick);
+            if (s != null) {
+                log("Telegram-путь: Telegram — через «" + s.name + "» (он быстрее для Telegram).",
+                        "Telegram path: Telegram goes via “" + s.name + "” (it is faster for Telegram).");
+            } else {
+                log("Telegram-путь: Telegram — через основной сервер.", "Telegram path: Telegram goes via the main server.");
+            }
+        }
+        return !pick.equals(old);
+    }
+
+    /** Фоновая проверка Telegram-пути (из монитора, не чаще раза в 3 часа) или сразу при включении. */
+    public boolean tgCheckLater(final boolean force) {
+        return runTask(Text.t("Проверяю Telegram-путь", "Checking the Telegram path"), "bg", new Runnable() {
+            @Override
+            public void run() {
+                if (tgCheck(force)) {
+                    applyCore();
+                }
+            }
+        });
     }
 
     private boolean planUsesDpi(List<Map<String, Object>> plan) {

@@ -162,6 +162,9 @@ public final class Api {
                     }
                 }
                 e.setSettings(ok);
+                if (Boolean.TRUE.equals(ok.get("tg_route"))) {
+                    e.tgCheckLater(true); // 1.36.3: включили Telegram-путь — сразу найти сервер для Telegram
+                }
                 return e.proState();
             }
             case "pro_reset":

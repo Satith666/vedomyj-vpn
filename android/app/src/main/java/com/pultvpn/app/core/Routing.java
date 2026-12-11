@@ -50,6 +50,9 @@ public final class Routing {
             "domain:snapchat.com", "domain:twitch.tv", "domain:ttvnw.net", "domain:jtvnw.net");
 
     /** Сети Telegram (приложение часто подключается напрямую по IP). */
+    /** 1.36.3: Telegram-путь — домены Telegram (как routing.TELEGRAM_DOMAINS); его сети по IP — BUILTIN_PROXY_IPS. */
+    static final List<String> TELEGRAM_DOMAINS = Arrays.asList("telegram.org", "t.me", "telegram.me", "telesco.pe",
+            "tdesktop.com", "telegra.ph", "telegram-cdn.org");
     static final List<String> BUILTIN_PROXY_IPS = Arrays.asList(
             "91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22",
             "91.108.56.0/22", "91.105.192.0/23", "95.161.64.0/20", "149.154.160.0/20", "185.76.151.0/24",

@@ -1084,7 +1084,7 @@
     ["pg_protect", [["fuses_enabled", "s_fuses"], ["guard_rollback", "s_guard"], ["safe_start", "s_safe"]]],
     ["pg_memory", [["net_memory", "s_netmem"]]],
     ["pg_auto", [["autopilot", "s_auto"], ["fp_auto", "s_fp"], ["mask_auto", "s_mask"], ["data_watch", "s_dwatch"],
-      ["stall_check", "s_stall16"], ["warp_fallback", "s_warpfb"], ["whitelist_auto", "s_wl"]]],
+      ["stall_check", "s_stall16"], ["warp_fallback", "s_warpfb"], ["whitelist_auto", "s_wl"], ["tg_route", "s_tg"]]],
     ["pg_exp", [["exp_proto", "s_proto"], ["exp_xdns", "s_xdns"]]],
   ];
   function leftText(sec) {

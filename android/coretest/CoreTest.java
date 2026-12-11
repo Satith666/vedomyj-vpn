@@ -2882,6 +2882,49 @@ public class CoreTest {
             }
         });
 
+        test("Telegram-путь 1.36.3: Telegram через самый быстрый для него сервер, разница меньше 20 % — через основной", () -> {
+            Fake ft = new Fake(tmpDir());
+            Engine et = engine(ft);
+            et.addServers(link("fast1.example.com", "Быстрый") + "\n" + link("slow1.example.com", "Медленный"));
+            waitIdle(et);
+            et.connect();
+            waitIdle(et);
+            Server main = et.currentServer();
+            final long[] slowMs = {5};
+            Engine.Staller old = Engine.STALL;
+            Engine.STALL = (h, port) -> {
+                String w = ft.portWhat.containsKey(port) ? ft.portWhat.get(port) : "";
+                try {
+                    Thread.sleep(w.contains("slow1") ? slowMs[0] : 120);
+                } catch (InterruptedException ignored) {
+                    // не важно
+                }
+                return Json.obj("state", "ok", "bytes", 70000L, "detail", "68 КБ");
+            };
+            try {
+                check(main != null && main.name.contains("Быстрый"), "основной — быстрый по пингу: " + (main == null ? "-" : main.name));
+                check(et.tgCheck(true), "выбор поменялся");
+                Server tg = et.find(Json.str(et.settings, "tg_server"));
+                check(tg != null && tg.name.contains("Медленный"), "Telegram быстрее через другой сервер — выбран он");
+                boolean found = false;
+                for (Map<String, Object> r : et.routePlan(main)) {
+                    if (Json.list(r, "ips").contains("149.154.160.0/20") && Json.list(r, "domains").contains("domain:telegram.org")
+                            && r.get("server") == tg) {
+                        found = true;
+                    }
+                }
+                check(found, "в маршрутах: сайты и сети Telegram по IP — через этот сервер");
+                check(!et.tgCheck(false), "повтор — не раньше чем через 3 часа");
+                slowMs[0] = 110;
+                check(et.tgCheck(true) && Json.str(et.settings, "tg_server").isEmpty(), "разница меньше 20 % — через основной");
+                et.settings.put("tg_route", false);
+                et.settings.put("tg_server", tg.key());
+                check(!et.tgCheck(true) && et.tgTarget(main) == null, "выключенный Telegram-путь ничего не делает");
+            } finally {
+                Engine.STALL = old;
+            }
+        });
+
         test("Ускорение 1.30: WARP для YouTube и Discord (и во «Всё через VPN»), при неудаче — обычный способ", () -> {
             String priv = Warp.keypair(null)[0];
             Map<String, Object> acct = Json.obj("private_key", priv, "peer", Warp.PEER_KEY, "v4", "172.16.0.2", "v6", "2606:4700:110:8a36::1");
