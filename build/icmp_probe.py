@@ -87,14 +87,20 @@ def case(title: str, uid: str, pw: str, mtu: int, port: int, dgram: bool = False
             "users": [{"id": uid, "encryption": "none"}]}]},
             "streamSettings": {"network": "kcp", "kcpSettings": kcp(mtu), "finalmask": mask(pw, dgram)}}],
            "inbounds": [{"listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": {"udp": False}}],
-           "log": {"loglevel": "warning"}}
+           "log": {"loglevel": "debug"}}
     p = run(out, f"client-{port}")
+    dump = subprocess.Popen(["tcpdump", "-ni", "vic0", "-c", "40", "icmp"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
     try:
-        code, sec, _ = fetch(port, "/small", 40)
+        code, sec, _ = fetch(port, "/small", 25)
         if code != "200":
             say(f"[FAIL] {title}: страница не открылась (код {code}, {sec:.1f} с)")
-            print(sh(f"tail -n 15 /tmp/icmp-client-{port}.log").stdout)
+            dump.terminate()
+            print("--- tcpdump:\n" + (dump.communicate(timeout=5)[0] or "")[-2500:])
+            print("--- client log:\n" + sh(f"grep -v 'Reading config' /tmp/icmp-client-{port}.log | tail -n 25").stdout)
+            print("--- server log:\n" + sh("tail -n 25 /tmp/icmp-server-*.log").stdout)
             return
+        dump.terminate()
         code, sec, size = fetch(port, "/big", 120)
         mbit = size * 8 / max(sec, 0.01) / 1e6
         say(f"[OK]   {title}: открывается; {size // 1024} КБ за {sec:.1f} с ≈ {mbit:.1f} Мбит/с (код {code})")
@@ -123,7 +129,7 @@ def main() -> int:
     uid, pw = str(uuidmod.uuid4()), uuidmod.uuid4().hex
     srv = {"inbounds": [{"port": 4444, "protocol": "vless", "settings": {"clients": [{"id": uid}], "decryption": "none"},
             "streamSettings": {"network": "kcp", "kcpSettings": kcp(1200), "finalmask": mask(pw)}}],
-           "outbounds": [{"protocol": "freedom"}], "log": {"loglevel": "warning"}}
+           "outbounds": [{"protocol": "freedom"}], "log": {"loglevel": "debug"}}
     r = sh(f"ip netns exec {NS} ping -c1 -W2 {CLI_IP}; ping -c1 -W2 {SRV_IP}")
     say(f"[i]    ping между машинами: {'есть' if r.returncode == 0 else 'нет'}")
     try:
