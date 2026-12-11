@@ -92,7 +92,7 @@ def xray_version(paths: Paths, exe: str | None = None) -> str | None:
     if not os.path.isfile(exe):
         return None
     try:
-        out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=8,
+        out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace",
                              **_popen_kwargs(paths.bin_dir)).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -790,7 +790,8 @@ class XrayProcess:
 def query_stats(paths: Paths, api_port: int, exe: str | None = None) -> dict[str, dict[str, int]]:
     """Счётчики трафика по outbound: {"proxy": {"uplink": n, "downlink": n}, ...}."""
     proc = subprocess.run([exe or paths.xray, "api", "statsquery", f"--server=127.0.0.1:{api_port}"],
-                          capture_output=True, text=True, timeout=5, **_popen_kwargs(paths.bin_dir))
+                          capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace",
+                          **_popen_kwargs(paths.bin_dir))
     if proc.returncode != 0:
         raise XrayError(short_error(proc.stderr or proc.stdout or "statsquery failed"))
     data = json.loads(proc.stdout or "{}")
@@ -856,7 +857,8 @@ def api_command(paths: Paths, api_port: int, args: list[str], exe: str | None = 
     """Команда управления работающим ядром (xray api ...). True — выполнено."""
     try:
         proc = subprocess.run([exe or paths.xray, "api", args[0], f"--server=127.0.0.1:{api_port}", *args[1:]],
-                              capture_output=True, text=True, timeout=8, **_popen_kwargs(paths.bin_dir))
+                              capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace",
+                              **_popen_kwargs(paths.bin_dir))
     except (OSError, subprocess.SubprocessError):
         return False
     return proc.returncode == 0
@@ -913,7 +915,8 @@ def kill_stale(paths: Paths) -> bool:
     if pid and IS_WINDOWS:
         try:
             out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
-                                 text=True, timeout=5, creationflags=NO_WINDOW).stdout
+                                 text=True, encoding="oem" if IS_WINDOWS else "utf-8", errors="replace",
+                                 timeout=5, creationflags=NO_WINDOW).stdout or ""
             if "xray" in out.lower():
                 subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=5,
                                creationflags=NO_WINDOW)

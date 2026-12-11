@@ -117,6 +117,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._ping_failures = 0
         self._stats_prev = None
         self._metrics_fail = 0
+        self._metrics_empty = 0      # 1.35.2: опросов подряд, где страница метрик не показала ни байта
+        self._metrics_crossed = False  # сверка со старым способом уже была для этого запуска ядра
         self._health_at = 0.0       # когда последний раз решали, проверять ли связь
         self._health_running = False
         self._rx_at = -1e9          # когда с сервера последний раз приходили данные (monotonic)
@@ -447,6 +449,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.settings["results"] = {s.key: s.result for s in self.servers if s.result}
         try:
             self.settings.save()
+        except PermissionError:
+            self.log("Не удалось сохранить настройки: файл занят другой программой (часто антивирус) — "
+                     "сохраню при следующем изменении")
         except OSError as exc:
             self.log(f"Не удалось сохранить настройки: {exc}")
 
@@ -1393,6 +1398,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                           "health": extra[0], "api": extra[1], "direct": extra[2], "direct_http": extra[3],
                           "metrics": extra[4]}
             self._metrics_fail = 0
+            self._metrics_empty, self._metrics_crossed = 0, False
         wait = [self.ports["socks"], self.ports["http"], self.ports["health"]]
         try:
             open(self.paths.access_log, "w").close()
@@ -5737,13 +5743,36 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             try:
                 stats = xray.query_metrics(port)
                 self._metrics_fail = 0
-                return stats
+                return self._metrics_cross(stats)
             except Exception:
                 self._metrics_fail += 1
                 if self._metrics_fail < self.METRICS_GIVE_UP:
                     raise  # ядро могло ещё не подняться — следующий опрос попробует снова
                 self.log("Ядро не отдаёт страницу метрик — скорость читаю по-старому (запуском xray.exe).")
         return xray.query_stats(self.paths, self.ports["api"], exe=self.proc.exe)
+
+    METRICS_EMPTY_CHECK = 15  # столько опросов подряд без единого байта — один раз сверяемся старым способом
+
+    def _metrics_cross(self, stats: dict) -> dict:
+        """1.35.2: на одном компьютере страница метрик Xray 26.11.9 отвечала, но без счётчиков трафика — скорость
+        была нулевой, а сторож данных видел «тишину». Если страница долго показывает ноль, один раз за запуск ядра
+        спрашиваем «xray api statsquery»: видит трафик — дальше читаем им."""
+        if any(v for b in stats.values() for v in b.values()):
+            self._metrics_empty = 0
+            return stats
+        self._metrics_empty += 1
+        if self._metrics_crossed or self._metrics_empty < self.METRICS_EMPTY_CHECK or not self.ports.get("api"):
+            return stats
+        self._metrics_crossed = True
+        try:
+            old = xray.query_stats(self.paths, self.ports["api"], exe=self.proc.exe)
+        except Exception:
+            return stats
+        if any(v for b in old.values() for v in b.values()):
+            self._metrics_fail = self.METRICS_GIVE_UP
+            self.log("Страница метрик ядра не считает трафик — скорость читаю по-старому (запуском xray.exe).")
+            return old
+        return stats
 
     def _poll_stats(self) -> None:
         try:

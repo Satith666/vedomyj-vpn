@@ -38,7 +38,7 @@ import urllib.request
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
 
-from pult import APP_VERSION, amneziawg, geofile, i18n, netutil, services, tun, unload, update  # noqa: E402
+from pult import APP_VERSION, amneziawg, dialect, dpi, geofile, i18n, links, netutil, services, tun, unload, update  # noqa: E402
 from pult.engine import Engine  # noqa: E402
 
 # сайты: как их открывает браузер. Любой ответ сервера (даже 403) — «открывается»; ошибка сети или TLS — нет.
@@ -52,6 +52,9 @@ SITES = [
     ("Яндекс", "https://ya.ru/"),
 ]
 YT = [s for s in SITES if s[0] in ("YouTube", "Видео YouTube")]
+# 1.35.2: сайты для перебора всех сочетаний — через VPN, ускоряемые и российский
+MATRIX_SITES = [s for s in SITES if s[0] in ("Google", "YouTube", "Видео YouTube", "Яндекс")]
+MATRIX_TIMEOUT = 10.0
 SPEED_URL = "https://speed.cloudflare.com/__down?bytes=8000000"
 OTHER_VPN = ("happ", "v2rayn", "nekoray", "nekobox", "hiddify", "throne", "amneziavpn", "outline", "clash",
              "mihomo", "karing", "invisible man", "v2raytun", "streisand", "windscribe", "protonvpn", "nordvpn")
@@ -156,7 +159,7 @@ def tasklist() -> list[str]:
         return []
     try:
         out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20,
-                             creationflags=0x08000000).stdout
+                             encoding=tun.CONSOLE_ENC, errors="replace", creationflags=0x08000000).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return []
     return [ln.split('","')[0].strip('"').lower() for ln in out.splitlines() if ln.strip()]
@@ -169,7 +172,7 @@ def services_running() -> list[str]:
     for name in DPI_SERVICES:
         try:
             out = subprocess.run(["sc", "query", name], capture_output=True, text=True, timeout=10,
-                                 creationflags=0x08000000).stdout
+                                 encoding=tun.CONSOLE_ENC, errors="replace", creationflags=0x08000000).stdout or ""
         except (OSError, subprocess.SubprocessError):
             continue
         if "RUNNING" in out:
@@ -184,7 +187,8 @@ def other_vpn_adapters() -> list[str]:
            "$_.InterfaceDescription -match '%s' } | ForEach-Object { $_.InterfaceDescription }") % (tun.ADAPTER, tun.TUNNEL_RX)
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
-                             text=True, timeout=30, creationflags=0x08000000).stdout
+                             text=True, timeout=30, encoding=tun.CONSOLE_ENC, errors="replace",
+                             creationflags=0x08000000).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return []
     return sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
@@ -384,8 +388,191 @@ def stage_accel(r: Report, e, pool: list, quick: bool) -> None:
     e.disconnect(quiet=True)
 
 
+# ---------- 1.35.2: все сочетания ----------
+
+def matrix_servers(e, pool: list) -> list:
+    """[(подпись, сервер)]: лучший обычный и лучший каждого особого вида — свой протокол (TCP, HTTP, UDP),
+    DNS-туннель, Hysteria2, TUIC/AnyTLS. Особые берутся, даже если проверка серверов их забраковала:
+    именно их и нужно проверить с ускорением."""
+    picks = [("обычный", pool[0])] if pool else []
+    groups: dict = {}
+    for srv in e.servers:
+        if srv.stub or not srv.supported or srv.engine == "awg":
+            continue
+        k = dialect.kind(srv)
+        if k:
+            label = "свой протокол " + k.upper()
+        elif links.is_xdns(srv):
+            label = "DNS-туннель"
+        elif links.kind_of(srv) == "hy2":
+            label = "Hysteria2"
+        elif links.kind_of(srv) == "singbox":
+            label = "TUIC/AnyTLS"
+        else:
+            continue
+        groups.setdefault(label, []).append(srv)
+    order = ["свой протокол TCP", "свой протокол HTTP", "свой протокол UDP", "DNS-туннель", "Hysteria2", "TUIC/AnyTLS"]
+    for label in order:
+        lst = groups.get(label) or []
+        if lst:
+            lst.sort(key=lambda x: (not (x.result or {}).get("ok"), (x.result or {}).get("ping_ms") or 10 ** 6))
+            picks.append((label, lst[0]))
+    return picks
+
+
+def server_ip(srv) -> str:
+    h = (srv.address or "").strip("[]")
+    if srv.pinned_ip:
+        return srv.pinned_ip
+    try:
+        import ipaddress
+        ipaddress.ip_address(h)
+        return h
+    except ValueError:
+        pass
+    try:
+        import socket
+        return socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    except (OSError, UnicodeError, IndexError):
+        return ""
+
+
+def zapret_excludes(e, srv) -> str:
+    """Есть ли адрес сервера в исключениях zapret: «да», «НЕТ» или пусто (не узнать)."""
+    try:
+        strat = e._zapret_by_name(e.settings.get("zapret_strategy", ""))
+        path = dpi.exclude_file(strat["args"]) if strat else ""
+        ip = server_ip(srv)
+        if not path or not ip:
+            return ""
+        with open(path, encoding="utf-8", errors="replace") as f:
+            have = {ln.strip() for ln in f}
+        return "да" if ip in have else "НЕТ"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def accel_on(e, main: str) -> str:
+    """Включить ускорение main (off/zapret/byedpi/warp). '' — получилось, иначе причина."""
+    try:
+        e.set_dpi({"dpi_main": main, "dpi_fallback": False})
+        if main == "off":
+            e.stop_dpi()
+            return ""
+        got = e.start_dpi(verify=(main == "warp"))
+    except Exception as exc:  # noqa: BLE001
+        return str(exc)[:160] or "ошибка"
+    if got != main:
+        return e.dpi_errors.get(main, "") or f"работает: {got or 'ничего'}"
+    return ""
+
+
+def stage_matrix(r: Report, e, pool: list, quick: bool) -> dict:
+    """Все сочетания «сервер × подключение × режим × ускорение» сами, без настроек человека (на копии data).
+    Таблица в конце и вывод: какое ускорение ломает какой сервер. Возвращает таблицу (для самопроверки)."""
+    r.head("5. Все сочетания: сервер × подключение × режим × ускорение")
+    s = e.settings
+    s.update(exp_proto=True, exp_xdns=True)  # копия data: особые серверы проверяются, даже если эксперимент выключен
+    servers = matrix_servers(e, pool)
+    if not servers:
+        r.add("skip", "Серверов для проверки нет")
+        return {}
+    r.add("info", "Серверы: " + "; ".join(f"{label} — «{srv.name}»" for label, srv in servers))
+    accels = [("off", "без ускорения")]
+    if e.dpi_supported:
+        if _ensure_strategy(r, e, "zapret"):
+            accels.append(("zapret", "Zapret"))
+    if _ensure_strategy(r, e, "byedpi"):
+        accels.append(("byedpi", "ByeDPI"))
+    accels.append(("warp", "WARP"))
+    ways = [("порты", None)]
+    if e.tun_supported and not quick:
+        mine = USER.get("tun_engine") if USER.get("tun_engine") in tun.ENGINES else "xray"
+        ways.append((f"TUN {tun.ENGINE_NAMES[mine]}", mine))
+    table: dict = {}
+    for label, srv in servers:
+        for way, engine in ways:
+            # TUN — только без ускорения и с Zapret (zapret сильнее всего зависит от адаптера); обычный сервер
+            # ещё и в «Экономном»: особые серверы в нём ведут себя так же, как во «Всё через VPN»
+            modes = [("vpn", "Всё через VPN")]
+            if label == "обычный" and engine is None and not quick:
+                modes.append(("smart", "Экономный"))
+            s["tun_enabled"] = bool(engine)
+            if engine:
+                s["tun_engine"] = engine
+            for mode, mode_name in modes:
+                s["mode"] = mode
+                e.stop_dpi()
+                row = f"{label} · {way} · {mode_name}"
+                try:
+                    e.connect(srv)
+                except Exception as exc:  # noqa: BLE001
+                    r.add("fail", f"{row}: не подключилось — {exc}")
+                    table[row] = {m: None for m, _ in accels}
+                    continue
+                if engine and e.tun_active != engine:
+                    r.add("warn", f"{row}: TUN этим движком не включился ({e.tun_error or 'без объяснения'})")
+                port = None if e.tun_active else int(s["http_port"])
+                cells = table.setdefault(row, {})
+                for main, title in accels:
+                    if engine and main not in ("off", "zapret"):
+                        continue
+                    why = accel_on(e, main)
+                    if why:
+                        r.add("fail", f"{row} + {title}: ускорение не включилось — {why}")
+                        cells[main] = None
+                        continue
+                    time.sleep(2)
+                    got = {}
+                    for name, url in MATRIX_SITES:
+                        ok, what, dt = fetch(url, port, timeout=MATRIX_TIMEOUT)
+                        got[name] = (ok, what)
+                    n_ok = sum(1 for ok, _ in got.values() if ok)
+                    cells[main] = (n_ok, len(got))
+                    parts = ", ".join(f"{n} {'да' if ok else 'НЕТ (' + what + ')'}" for n, (ok, what) in got.items())
+                    extra = ""
+                    if main == "zapret":
+                        ex = zapret_excludes(e, srv)
+                        extra = f"; адрес сервера в исключениях zapret: {ex}" if ex else ""
+                    base = cells.get("off")
+                    level = "ok" if n_ok == len(got) else ("fail" if main != "off" and base and base[0] > n_ok else "warn")
+                    r.add(level, f"{row} + {title}: {parts}{extra}")
+            e.stop_dpi()
+            e.disconnect(quiet=True)
+            time.sleep(1)
+    # таблица и вывод
+    r._out("")
+    r._out("Таблица (открылось сайтов из " + str(len(MATRIX_SITES)) + "; «—» не проверялось, «х» не включилось):")
+    head = ["", *[t for _, t in accels]]
+    rows = [head] + [[row, *[("—" if m not in cells else "х" if cells[m] is None else f"{cells[m][0]}")
+                             for m, _ in accels]] for row, cells in table.items()]
+    width = [max(len(x[i]) for x in rows) for i in range(len(head))]
+    for x in rows:
+        r._out("  " + "  ".join(x[i].ljust(width[i]) for i in range(len(head))))
+    r._out("")
+    n_before = r.counts["fail"] + r.counts["warn"]
+    for row, cells in table.items():
+        base = cells.get("off")
+        if base is None and "off" in cells:
+            r.add("fail", f"Вывод: «{row}» не работает даже без ускорения — дело в сервере или подключении")
+            continue
+        if not base:
+            continue
+        if base[0] < base[1]:
+            r.add("warn", f"Вывод: «{row}» без ускорения открывает {base[0]} из {base[1]}")
+        off_ = [t for m, t in accels if m != "off" and m in cells and cells[m] is None]
+        if off_:
+            r.add("warn", f"Вывод: с «{row}» не включилось: {', '.join(off_)}")
+        broke = [t for m, t in accels if m != "off" and cells.get(m) and cells[m][0] < base[0]]
+        if broke:
+            r.add("fail", f"Вывод: с «{row}» ломается: {', '.join(broke)}")
+    if r.counts["fail"] + r.counts["warn"] == n_before:
+        r.add("ok", "Вывод: все серверы работают, ускорение ничего не ломает")
+    return table
+
+
 def stage_switch(r: Report, e, pool: list) -> None:
-    r.head("5. Смена сервера и скорость")
+    r.head("6. Смена сервера и скорость")
     if len(pool) < 2:
         r.add("skip", "Рабочий сервер один — менять не на что")
         return
@@ -413,7 +600,7 @@ def stage_switch(r: Report, e, pool: list) -> None:
 
 
 def stage_awg(r: Report, e) -> None:
-    r.head("6. AmneziaWG")
+    r.head("7. AmneziaWG")
     awg = [s for s in e.servers if getattr(s, "engine", "") == "awg"]
     if not awg:
         r.add("skip", "Конфигов AmneziaWG нет")
@@ -436,7 +623,7 @@ def stage_awg(r: Report, e) -> None:
 
 
 def stage_files(r: Report, e) -> None:
-    r.head("7. Файлы из Telegram")
+    r.head("8. Файлы из Telegram")
     dirs = update.download_dirs()
     r.add("info", f"Где ищу: {len(dirs)} папки (Загрузки, Загрузки/Telegram Desktop, рабочий стол)")
     ups = update.find_files()
@@ -482,7 +669,8 @@ def main(args: list[str]) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print("Проверка всего — Enigma", APP_VERSION)
     print("Программа сама включит по очереди все способы подключения и ускорения и проверит сайты.")
-    print("Это 15–30 минут. Всё это время интернет будет переключаться — не пугайся.\n")
+    print("Это 25–45 минут: проверяются все сочетания серверов (и твоего протокола) с каждым ускорением.")
+    print("Твои настройки не меняются — проверка работает на их копии. Интернет будет переключаться — не пугайся.\n")
     if app_running():
         print("Сначала закрой Enigma: правый клик по значку в трее → «Выход». Жду…")
         for _ in range(200):
@@ -537,7 +725,7 @@ def main(args: list[str]) -> int:
         pool = stage_subs(r, e)
         if pool:
             for stage in (lambda: stage_connect(r, e, pool, quick), lambda: stage_accel(r, e, pool, quick),
-                          lambda: stage_switch(r, e, pool), lambda: stage_awg(r, e)):
+                          lambda: stage_matrix(r, e, pool, quick), lambda: stage_switch(r, e, pool), lambda: stage_awg(r, e)):
                 try:
                     stage()
                 except Exception as exc:  # noqa: BLE001 — один сломанный этап не должен ронять остальные

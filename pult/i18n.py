@@ -655,7 +655,7 @@ RULES: list[tuple[str, str]] = [
     (r" Через VPN он настоящий\.", " Via the VPN it's genuine."),
     (r"Соединения в этой сети перехватывают\. Включи «Всё через VPN» и kill switch, пароли вводи только через VPN\.",
      "Connections on this network are intercepted. Turn on “Everything via VPN” and the kill switch, enter passwords only via the VPN."),
-    (r"^Сертификат (\S+) выдан неизвестным центром «(.*)»$", r"The \1 certificate is issued by an unknown authority “\2”"),
+    (r"Сертификат (\S+) выдан неизвестным центром «([^»]*)»", r"The \1 certificate is issued by an unknown authority “\2”"),
     (r"Так бывает в сетях с проверкой трафика \(работа, учёба, публичный Wi-Fi\) или при перехвате\.",
      "This happens on networks with traffic inspection (work, school, public Wi-Fi) or during interception."),
     (r"^Пароли и личное — только через VPN\.$", "Passwords and personal stuff — only via the VPN."),
@@ -1044,7 +1044,11 @@ RULES: list[tuple[str, str]] = [
 
     # --- настройки и действия ---
     (r"Подожди: сейчас выполняется «([^»]+)»\.", r"Please wait: “\1” is in progress."),
+    (r"Не удалось сохранить настройки: файл занят другой программой \(часто антивирус\) — сохраню при следующем изменении",
+     "Could not save settings: the file is busy in another program (often an antivirus) — will save on the next change"),
     (r"Не удалось сохранить настройки: ", "Could not save settings: "),
+    (r"Страница метрик ядра не считает трафик — скорость читаю по-старому \(запуском xray\.exe\)\.",
+     "The core metrics page does not count traffic — reading speed the old way (by launching xray.exe)."),
     (r"Порты должны быть разными, от 1024 до 65535\.", "Ports must be different, from 1024 to 65535."),
     (r"Порты и часы должны быть числами\.", "Ports and hours must be numbers."),
     (r"Меняю порты", "Changing ports"),

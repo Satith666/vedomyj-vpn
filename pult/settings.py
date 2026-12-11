@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import os
+import threading
+import time
 
 DEFAULTS: dict = {
     "subscription_url": "",
@@ -121,10 +123,14 @@ SECRET_KEYS = ("subscriptions", "manual_links", "proxies", "lan_user", "lan_pass
                "subscription_url", "vps_hosts", "family")
 
 
+SAVE_TRIES = 20  # повторов замены файла настроек (по 0,1 с)
+
+
 class Settings(dict):
     def __init__(self, path: str):
         super().__init__(copy.deepcopy(DEFAULTS))  # глубокая копия: списки не должны быть общими
         self.path = path
+        self._save_lock = threading.RLock()  # 1.35.2: два потока писали один settings.json.tmp → WinError 32
         # поверх сохранённых значений на один запуск (безопасный запуск выключает необязательную автоматику);
         # на диск overlay не попадает: save() пишет настоящие значения
         self.overlay: dict = {}
@@ -172,7 +178,21 @@ class Settings(dict):
             else:
                 out["_secure"] = secure.encode(json.dumps(blob, ensure_ascii=False))
                 self.secure_failed = False
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(out, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+        text = json.dumps(out, ensure_ascii=False, indent=2)
+        with self._save_lock:
+            tmp = f"{self.path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            for i in range(SAVE_TRIES):
+                try:
+                    os.replace(tmp, self.path)
+                    return
+                except PermissionError:
+                    # Windows: файл на миг держит антивирус или индексатор
+                    if i == SAVE_TRIES - 1:
+                        try:
+                            os.remove(tmp)
+                        except OSError:
+                            pass
+                        raise
+                    time.sleep(0.1)

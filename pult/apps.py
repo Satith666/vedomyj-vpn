@@ -84,7 +84,7 @@ def _netstat_pids() -> dict[int, int]:
     flags = 0x08000000 if IS_WINDOWS else 0  # CREATE_NO_WINDOW
     try:
         out = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=10,
-                             creationflags=flags, errors="replace").stdout
+                             creationflags=flags, encoding="oem" if IS_WINDOWS else "utf-8", errors="replace").stdout or ""
     except (OSError, subprocess.SubprocessError):
         return {}
     counts: dict[int, int] = {}

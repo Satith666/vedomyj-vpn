@@ -2853,7 +2853,7 @@ def t_live_check():
     import live_check as lc
     tmp = tempfile.mkdtemp(prefix="pult-selftest-")
     e = None
-    old_sites, old_yt, old_user = list(lc.SITES), list(lc.YT), dict(lc.USER)
+    old_sites, old_yt, old_user, old_mx = list(lc.SITES), list(lc.YT), dict(lc.USER), list(lc.MATRIX_SITES)
     try:
         e = make_engine(tmp)
         e.tun_supported = False  # настоящий TUN и Zapret — только у человека
@@ -2863,6 +2863,7 @@ def t_live_check():
         e.pick_byedpi = lambda: None
         lc.SITES[:] = [("Google", f"http://127.0.0.1:{WEB}/big"), ("YouTube", f"http://127.0.0.1:{WEB}/big")]
         lc.YT[:] = lc.SITES[1:]
+        lc.MATRIX_SITES[:] = lc.SITES + [("Нет сайта", "http://127.0.0.1:1/")]
         lc.USER.update({"tun_enabled": False, "tun_engine": "auto", "mode": "vpn"})
         r = lc.Report(e._scrub_secrets, echo=False)
         lc.stage_install(r, e)
@@ -2870,17 +2871,22 @@ def t_live_check():
         check(len(pool) >= 2, f"рабочие серверы найдены: {len(pool)}")
         lc.stage_connect(r, e, pool, True)
         lc.stage_accel(r, e, pool, True)
+        table = lc.stage_matrix(r, e, pool, True)
         lc.stage_switch(r, e, pool)
         lc.stage_awg(r, e)
         lc.stage_files(r, e)
         text = "\n".join(r.lines)
         check("Только порты: Google — открывается" in text and "Смена на" in text, f"этапы прошли: {r.counts}")
+        check("обычный · порты · Всё через VPN" in table and (table["обычный · порты · Всё через VPN"].get("off") or (0, 0))[1] == 3,
+              f"все сочетания: {table}")
+        check("Таблица (открылось сайтов" in text and "Вывод: с «обычный · порты · Всё через VPN» не включилось: WARP" in text
+              and "ничего не ломает" not in text, "в отчёте есть таблица сочетаний и честный вывод")
         check(not e.connected and e.dpi_mode == "", "после проверки всё выключено")
         secrets_ = [x.link for x in e.servers if x.link] + [x.address for x in e.servers if x.address]
         check(not any(sv and sv in text for sv in secrets_), "в отчёте нет ссылок и адресов серверов")
         check(lc.fetch("http://127.0.0.1:1/", None, timeout=2)[0] is False, "недоступный сайт — «не открывается»")
     finally:
-        lc.SITES[:], lc.YT[:] = old_sites, old_yt
+        lc.SITES[:], lc.YT[:], lc.MATRIX_SITES[:] = old_sites, old_yt, old_mx
         lc.USER.clear()
         lc.USER.update(old_user)
         if e:
@@ -3559,6 +3565,23 @@ def t_zapret_iface():
         txt = open(ex, encoding="utf-8").read()
         check("203.0.113.7" not in txt and "192.0.2.1" in txt and txt.count(engmod.dpi.EXCLUDE_BEGIN) == 1, "своя часть заменяется, не копится")
         check(not engmod.dpi.set_exclude_ips(["--new"], {"192.0.2.1"}), "в сборке нет исключений — ничего не пишем")
+        # 1.35.2: исключение — в каждом профиле с обработкой (у zapret оно действует только внутри профиля)
+        tok = f"--ipset-exclude={ex}"
+        a3 = ["--wf-tcp=80,443", "--filter-tcp=443", "--hostlist=list.txt", tok, "--dpi-desync=fake", "--new",
+              "--filter-tcp=80", "--filter-l7=http", "--lua-desync=fake:blob=x", "--new",
+              "--filter-udp=443", "--ipset=ipset-all.txt", tok, "--lua-desync=fake", "--new", "--skip"]
+        got = engmod.dpi.exclude_every_profile(a3)
+        profs, cur = [], []
+        for x in got + ["--new"]:
+            if x == "--new":
+                profs.append(cur)
+                cur = []
+            else:
+                cur.append(x)
+        check([p.count(tok) for p in profs] == [1, 1, 1, 0], f"исключение в каждом профиле с обработкой: {got}")
+        check(got[0] == "--wf-tcp=80,443" and got.count("--new") == 3, "общие параметры и профили на месте")
+        check(engmod.dpi.exclude_every_profile(["--new", "--dpi-desync=fake"]) == ["--new", "--dpi-desync=fake"],
+              "в сборке нет исключений — параметры не трогаем")
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if sys.platform == "win32":
@@ -5834,6 +5857,108 @@ def t_update_atomic():
         check(os.path.isfile(os.path.join(app, ".gitignore")), "в git-репозитории файлы разработки не трогаются")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Скорость: страница метрик без счётчиков — один раз сверяемся старым способом и переходим на него")
+def t_metrics_cross():
+    import types
+    from . import engine as engine_mod
+    from . import xray as xray_mod
+    E = engine_mod.Engine
+    logs, calls = [], []
+    fake = types.SimpleNamespace(METRICS_EMPTY_CHECK=E.METRICS_EMPTY_CHECK, METRICS_GIVE_UP=E.METRICS_GIVE_UP,
+                                 _metrics_empty=0, _metrics_crossed=False, _metrics_fail=0,
+                                 ports={"api": 1}, paths=None, proc=types.SimpleNamespace(exe=None), log=logs.append)
+    real = xray_mod.query_stats
+    old_stats = {"proxy": {"uplink": 10, "downlink": 5000}}
+    xray_mod.query_stats = lambda *a, **k: calls.append(1) or old_stats
+    try:
+        empty = {"proxy": {"uplink": 0, "downlink": 0}}
+        for _ in range(E.METRICS_EMPTY_CHECK - 1):
+            check(E._metrics_cross(fake, empty) == empty, "ноль до сверки должен возвращаться как есть")
+        check(not calls, "сверка раньше времени")
+        check(E._metrics_cross(fake, empty) == old_stats, "после сверки — счётчики старого способа")
+        check(fake._metrics_fail == E.METRICS_GIVE_UP and logs, "не перешли на старый способ")
+        for _ in range(E.METRICS_EMPTY_CHECK * 2):
+            E._metrics_cross(fake, empty)
+        check(len(calls) == 1, "сверка должна быть одна за запуск ядра")
+        fake2 = types.SimpleNamespace(**{**vars(fake), "_metrics_empty": 7, "_metrics_crossed": False, "_metrics_fail": 0})
+        check(E._metrics_cross(fake2, old_stats) == old_stats and fake2._metrics_empty == 0, "трафик есть — счёт сбрасывается")
+    finally:
+        xray_mod.query_stats = real
+
+
+@case("Настройки: сохранение из нескольких потоков сразу и повтор, если файл на миг занят")
+def t_settings_save_race():
+    import threading
+    from . import settings as settings_mod
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    try:
+        st = settings_mod.Settings(os.path.join(tmp, "settings.json"))
+        st["encrypt_data"] = False
+        errors = []
+
+        def worker(n):
+            try:
+                for i in range(30):
+                    st[f"race_{n}"] = i
+                    st.save()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        check(not errors, "сохранение из потоков упало: " + "; ".join(errors[:3]))
+        data = json.load(open(st.path, encoding="utf-8"))
+        check(all(data.get(f"race_{n}") == 29 for n in range(6)), "в файле не последнее состояние")
+        check(not [f for f in os.listdir(tmp) if f.endswith(".tmp")], "остались временные файлы")
+        # файл занят два раза подряд (как антивирус) — сохранение всё равно проходит
+        real, calls = os.replace, []
+
+        def busy(a, b):
+            calls.append(1)
+            if len(calls) <= 2:
+                raise PermissionError(32, "busy")
+            return real(a, b)
+        settings_mod.os.replace = busy
+        try:
+            st["after_busy"] = True
+            st.save()
+        finally:
+            settings_mod.os.replace = real
+        check(json.load(open(st.path, encoding="utf-8")).get("after_busy") is True and len(calls) == 3,
+              "повтор при занятом файле не сработал")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Код: ответы программ читаются с явной кодировкой (русская Windows не ломает чтение)")
+def t_subprocess_encoding():
+    # 1.35.2: text=True без encoding → Windows читает ответ как cp1251; в ответе tasklist/sc/PowerShell (cp866)
+    # байт 0x98 («Ш») роняет поток чтения, и .stdout становится None («NoneType has no attribute splitlines»).
+    import glob
+    files = [f for f in sorted(glob.glob(os.path.join(APP_DIR, "pult", "*.py"))) if not f.endswith("selftest.py")] + [
+        os.path.join(APP_DIR, n) for n in ("main.py", "check.py", "field_check.py", "update_from_zip.py",
+                                            "full_check.py", "live_check.py")
+        if os.path.isfile(os.path.join(APP_DIR, n))]
+    bad = []
+    for path in files:
+        tree = ast.parse(open(path, encoding="utf-8").read())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            kw = {k.arg: k.value for k in node.keywords if k.arg}
+            text = kw.get("text") or kw.get("universal_newlines")
+            if isinstance(text, ast.Constant) and text.value is True and ("encoding" not in kw or "errors" not in kw):
+                bad.append(f"{os.path.relpath(path, APP_DIR)}:{node.lineno}")
+    check(not bad, "text=True без encoding= и errors=: " + ", ".join(bad))
+    # и сама ловушка: ответ в cp866 с буквой «Ш» читается, а не превращается в None
+    if os.name != "nt":
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write('Ш служба'.encode('cp866'))"],
+                           capture_output=True, text=True, encoding="cp866", errors="replace", timeout=20)
+        check(r.stdout == "Ш служба", f"ответ в cp866 прочитан неверно: {r.stdout!r}")
 
 
 @case("Код: нет необъявленных имён (ошибки вида «name … is not defined»)")

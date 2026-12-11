@@ -217,6 +217,34 @@ def exclude_file(args: list[str]) -> str:
     return (user or files or [""])[0]
 
 
+def exclude_every_profile(args: list[str]) -> list[str]:
+    """1.35.2: исключение в zapret действует только внутри своего профиля (профили разделяет --new, у каждого свой
+    фильтр). В сборке бывают профили без --ipset-exclude — например «любой HTTP на 80» или «любой TLS на 443»; они
+    продолжали «чинить» соединение с VPN-сервером (свой протокол похож на HTTP — ему доставалось сильнее всех).
+    Дописываем тот же файл исключений, что уже есть в сборке, в каждый профиль с обработкой, где его нет."""
+    path = exclude_file(args)
+    if not path:
+        return list(args)
+    token = next(a for a in args if a.partition("=")[0] == "--ipset-exclude" and a.partition("=")[2].strip('"') == path)
+    out: list[str] = []
+    prof: list[str] = []
+
+    def flush() -> None:
+        acts = any(a.startswith(("--dpi-desync", "--lua-desync")) for a in prof)
+        has = any(a.partition("=")[0] == "--ipset-exclude" and a.partition("=")[2].strip('"') == path for a in prof)
+        out.extend(prof + ([token] if acts and not has else []))
+
+    for a in args:
+        if a == "--new":
+            flush()
+            out.append(a)
+            prof = []
+        else:
+            prof.append(a)
+    flush()
+    return out
+
+
 def set_exclude_ips(args: list[str], ips) -> bool:
     """1.32.1: адреса VPN-серверов — в список исключений zapret. В сборке есть профили «IP TLS» и «IP Quic»
     по огромному списку зарубежных адресов (ipset-all): без исключения zapret «чинит» и само соединение с
@@ -669,7 +697,7 @@ class ZapretRunner:
             if not index and self.tun_on and self.tun_on():
                 # 1.34: без привязки к адаптеру winws обрабатывает и пакеты внутри туннеля — лучше не запускать
                 raise DpiError(self.NO_IFACE_WITH_TUN)
-            args = self.with_iface(strategy["args"], index)
+            args = self.with_iface(exclude_every_profile(strategy["args"]), index)
             try:
                 r = self.helper.start(self.NAME, self.paths.winws_kind, args, os.path.dirname(self.paths.winws))
             except AdminError as exc:

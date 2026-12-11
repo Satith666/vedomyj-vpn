@@ -18,6 +18,10 @@ import re
 import shutil
 import subprocess
 import sys
+
+# Системные команды Windows (tasklist, sc, PowerShell) отвечают в кодировке консоли (cp866 в русской Windows).
+# Без явной кодировки Python читает их как cp1251, на байте 0x98 («Ш») поток чтения падает, и .stdout = None.
+CONSOLE_ENC = "oem" if os.name == "nt" else "utf-8"
 import zipfile
 
 from . import netutil
@@ -242,7 +246,8 @@ def default_interface() -> str:
            "Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1).InterfaceAlias")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
-                             text=True, timeout=15, creationflags=0x08000000).stdout
+                             text=True, encoding=CONSOLE_ENC, errors="replace", timeout=15,
+                             creationflags=0x08000000).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.strip().splitlines()[0].strip() if out.strip() else ""
@@ -268,7 +273,8 @@ def physical_ifindex() -> int:
            "if ($best) { $best.InterfaceIndex } else { 0 }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
-                             text=True, timeout=15, creationflags=0x08000000).stdout
+                             text=True, encoding=CONSOLE_ENC, errors="replace", timeout=15,
+                             creationflags=0x08000000).stdout or ""
         return int(out.strip().splitlines()[0]) if out.strip() else 0
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0

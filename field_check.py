@@ -207,6 +207,24 @@ def check_live_rules(paths: xray.Paths) -> None:
                 pass
 
 
+def _metrics_shape(port: int) -> str:
+    """1.35.2: что на самом деле отдаёт страница метрик (только имена разделов и тегов, без чисел) —
+    чтобы по отчёту понять, почему счётчиков нет."""
+    try:
+        data = xray.read_metrics(port)
+    except Exception as exc:  # noqa: BLE001
+        return f"page: {str(exc)[:80]}"
+    stats = data.get("stats")
+    out = stats.get("outbound") if isinstance(stats, dict) else None
+    parts = ["keys: " + ",".join(sorted(map(str, data))[:12])]
+    if isinstance(stats, dict):
+        parts.append("stats: " + ",".join(sorted(map(str, stats))[:8]))
+    if isinstance(out, dict):
+        parts.append("outbound: " + ";".join(f"{t}={','.join(sorted(map(str, w))) if isinstance(w, dict) else type(w).__name__}"
+                                              for t, w in list(out.items())[:6]))
+    return " | ".join(parts)[:300]
+
+
 def check_metrics(paths: xray.Paths) -> None:
     """Скорость без запуска xray.exe: ядро отдаёт счётчики по HTTP (/debug/vars), программа читает их
     тем же кодом, что и в работе. Трафик идёт через вход ядра к маленькому веб-серверу на этом компьютере."""
@@ -255,6 +273,8 @@ def check_metrics(paths: xray.Paths) -> None:
                 err = str(exc)[:200]
             time.sleep(0.3)
         down = stats.get("proxy", {}).get("downlink", 0)
+        if not down and not err:
+            err = T("счётчиков трафика нет", "no traffic counters") + " — " + _metrics_shape(ports[1])
         add("ok" if down >= got > 0 else "error",
             T("Скорость без запуска xray.exe (страница метрик ядра)", "Speed without launching xray.exe (core metrics page)"),
             T(f"через ядро прошло {down} байт", f"{down} bytes went through the core") if down else (
@@ -684,7 +704,7 @@ def check_xdns(paths: xray.Paths) -> None:
     if xray._ver(ver) < links.XDNS_MIN:
         add("info", T(f"DNS-туннель: ядро {ver or '?'} старое (нужно 26.10.21+)", f"DNS tunnel: core {ver or '?'} is old (26.10.21+ is needed)"))
         return
-    out = subprocess.run([paths.xray, "vlessenc"], capture_output=True, text=True, timeout=30,
+    out = subprocess.run([paths.xray, "vlessenc"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace",
                          creationflags=xray.NO_WINDOW).stdout
     import re as _re
     encs = _re.findall(r'"encryption": *"([^"]+)"', out)
@@ -749,7 +769,7 @@ def check_proto(paths: xray.Paths) -> None:
     if xray._ver(ver) < dialect.PROTO_MIN:
         add("info", T(f"Свой протокол: ядро {ver or '?'} старое (нужно 26.10.21+)", f"Own protocol: core {ver or '?'} is old (26.10.21+ is needed)"))
         return
-    out = subprocess.run([paths.xray, "vlessenc"], capture_output=True, text=True, timeout=30,
+    out = subprocess.run([paths.xray, "vlessenc"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace",
                          creationflags=xray.NO_WINDOW).stdout
     encs = _re.findall(r'"encryption": *"([^"]+)"', out)
     decs = _re.findall(r'"decryption": *"([^"]+)"', out)

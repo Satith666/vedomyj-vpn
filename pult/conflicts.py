@@ -12,6 +12,10 @@ import json
 import os
 import subprocess
 
+# Системные команды Windows (tasklist, sc, PowerShell) отвечают в кодировке консоли (cp866 в русской Windows).
+# Без явной кодировки Python читает их как cp1251, на байте 0x98 («Ш») поток чтения падает, и .stdout = None.
+CONSOLE_ENC = "oem" if os.name == "nt" else "utf-8"
+
 IS_WINDOWS = os.name == "nt"
 NO_WINDOW = 0x08000000
 
@@ -32,7 +36,8 @@ VPN_EXES = {
 def _ps(cmd: str, timeout: float = 20.0) -> str:
     try:
         return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
-                              text=True, timeout=timeout, creationflags=NO_WINDOW).stdout
+                              text=True, encoding=CONSOLE_ENC, errors="replace", timeout=timeout,
+                              creationflags=NO_WINDOW).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return ""
 
