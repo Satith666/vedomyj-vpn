@@ -1284,7 +1284,10 @@ function geoText() {
 function dpiSide(which) {
   if (!S.dpi) return "";
   const st = dpiStatus(which);
-  return `<span class="side-state"><i class="dot ${st.cls}"></i>${esc(st.cls === "busy" ? t("dpi_st_working") : st.text)}</span>`;
+  // 1.36.2: длинная ошибка (текст zapret) — коротко «не запустился», целиком — в подсказке и на странице способа
+  const long = st.cls === "warn" && st.text.length > 40;
+  const text = st.cls === "busy" ? t("dpi_st_working") : long ? t("dpi_st_fail") : st.text;
+  return `<span class="side-state"${long ? ` title="${esc(st.text)}"` : ""}><i class="dot ${st.cls}"></i>${esc(text)}</span>`;
 }
 
 function renderMore() {

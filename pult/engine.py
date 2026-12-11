@@ -4213,6 +4213,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         dpi.ensure_list_files(strat["args"])
         dpi.set_exclude_ips(strat["args"], self._vpn_server_ips())
         self.zapret.start(strat)
+        if self.zapret.no_extra_exclude and not getattr(self, "_zx_logged", False):
+            self._zx_logged = True
+            self.log("Zapret: эта сборка не принимает исключение VPN-серверов во всех своих профилях — запущен как раньше.")
         self.dpi_errors.pop("zapret", None)
         return True
 

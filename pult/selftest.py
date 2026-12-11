@@ -3582,6 +3582,26 @@ def t_zapret_iface():
         check(got[0] == "--wf-tcp=80,443" and got.count("--new") == 3, "общие параметры и профили на месте")
         check(engmod.dpi.exclude_every_profile(["--new", "--dpi-desync=fake"]) == ["--new", "--dpi-desync=fake"],
               "в сборке нет исключений — параметры не трогаем")
+        # 1.36.2: сборка не приняла исключение в каждом профиле («failed to register ipset») — запуск как раньше
+        import types
+        calls = []
+
+        def fake_start(name, kind, args, cwd):
+            calls.append(list(args))
+            if sum(1 for x in args if x == tok) > 2:
+                return {"ok": False, "error": "github version v1.0.7 (038c97e5) lua_compat_ver 6 failed to register ipset "
+                                              f"'{ex}'"}
+            return {"ok": True}
+        fpaths = types.SimpleNamespace(zapret_installed=lambda: True, winws_kind="winws2", winws=os.path.join(d, "winws2.exe"))
+        runner = engmod.dpi.ZapretRunner(fpaths, types.SimpleNamespace(start=fake_start, stop=lambda n: None))
+        runner.start({"name": "x", "args": a3})
+        check(len(calls) == 2 and calls[1] == a3 and runner.no_extra_exclude and runner.running_name == "x",
+              f"не принял — второй запуск с параметрами сборки как есть: {len(calls)}")
+        runner.start({"name": "x", "args": a3})
+        check(len(calls) == 3 and calls[2] == a3, "дальше сразу как есть, без лишней попытки")
+        check(engmod.dpi.winws_error("github version v1.0.7 (038c97e5) lua_compat_ver 6 failed to register ipset "
+                                     "'C:\\Users\\Алекс\\Desktop\\x\\lists\\ipset-exclude-user.txt'")
+              == "failed to register ipset 'ipset-exclude-user.txt'", "ошибка zapret — коротко, без версии и папки пользователя")
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if sys.platform == "win32":

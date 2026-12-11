@@ -44,6 +44,11 @@ BLOCK = os.urandom(1 << 20)
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
+        if self.path.startswith("/ping"):
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         n = int(self.path.split("n=")[1]) if "n=" in self.path else 1 << 20
         self.send_response(200)
         self.send_header("Content-Length", str(n))
@@ -155,6 +160,23 @@ def curl(port: int, up: bool) -> float:
     return size * 8 / sec / 1e6 if sec > 0 and size > 0 else 0.0
 
 
+def ping(port: int) -> float:
+    """Пинг, как его меряет программа: запросы по уже открытому соединению (через клиента), медиана, мс (0 — не прошло).
+    Первый запрос (с открытием соединения) не считается."""
+    url = f"http://{WEB_IP}:{WEB_PORT}/ping"
+    reqs = " ".join(f"-o /dev/null {url}" for _ in range(6))
+    r = sh(f"ip netns exec {CNS} curl -s -x http://127.0.0.1:{port} --max-time 20 {reqs} -w '%{{time_total}}\\n'",
+           timeout=40)
+    vals = []
+    for ln in r.stdout.split():
+        try:
+            vals.append(float(ln) * 1000)
+        except ValueError:
+            pass
+    vals = sorted(vals[1:])
+    return vals[len(vals) // 2] if vals else 0.0
+
+
 def main_links() -> list[tuple[str, str]]:
     """Ссылки основного сервера (Reality TCP и XHTTP) — по его настройкам: для сравнения."""
     try:
@@ -216,9 +238,10 @@ def main() -> int:
             set_profile(delay, jitter, loss)
             print(f"--- {pname} ---", flush=True)
             for name, port in ports.items():
+                pg = ping(port)
                 dl, ul = curl(port, False), curl(port, True)
-                table.setdefault(name, {})[pname] = (dl, ul)
-                print(f"[INFO] {name}: скачивание {dl:.1f} Мбит/с, отдача {ul:.1f} Мбит/с", flush=True)
+                table.setdefault(name, {})[pname] = (dl, ul, pg)
+                print(f"[INFO] {name}: пинг {pg:.0f} мс, скачивание {dl:.1f} Мбит/с, отдача {ul:.1f} Мбит/с", flush=True)
     finally:
         set_profile(0, 0, 0)
         for p in procs:
@@ -227,11 +250,11 @@ def main() -> int:
         sh("systemctl stop vedomyj-proto")
         sh(f"ip netns del {CNS}; ip netns del {WNS}; ip link del vbc0; ip link del vbw0; ip route del {WEB_IP}/32")
     head = "| Вариант | " + " | ".join(p[0] for p in profiles) + " |"
-    lines = ["", "### Скорость своего протокола (Мбит/с, скачивание / отдача)", "", head,
+    lines = ["", "### Скорость своего протокола (Мбит/с, скачивание / отдача; пинг через открытое соединение, мс)", "", head,
              "|" + "---|" * (len(profiles) + 1)]
     for name, cells in table.items():
         lines.append(f"| {name} | " + " | ".join(
-            (f"{cells[p[0]][0]:.1f} / {cells[p[0]][1]:.1f}" if p[0] in cells else "—") for p in profiles) + " |")
+            (f"{cells[p[0]][0]:.1f} / {cells[p[0]][1]:.1f}; {cells[p[0]][2]:.0f} мс" if p[0] in cells else "—") for p in profiles) + " |")
     text = "\n".join(lines) + "\n"
     print(text, flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

@@ -217,6 +217,16 @@ def exclude_file(args: list[str]) -> str:
     return (user or files or [""])[0]
 
 
+def winws_error(text: str) -> str:
+    """1.36.2: коротко, что ответил winws: без строки о версии («github version v1.0.7 (…) lua_compat_ver 6») и
+    без длинного пути (папка пользователя — только имя файла)."""
+    text = re.sub(r"^.*?lua_compat_ver\s+\d+\s*", "", (text or "").strip(), flags=re.S)
+    text = re.sub(r"^github version \S+( \([0-9a-f]+\))?\s*", "", text)
+    text = re.sub(r"'([A-Za-z]:\\[^']*\\)([^'\\]+)'", r"'\2'", text)
+    text = " ".join(text.split())
+    return text[:200] or "неизвестная ошибка"
+
+
 def exclude_every_profile(args: list[str]) -> list[str]:
     """1.35.2: исключение в zapret действует только внутри своего профиля (профили разделяет --new, у каждого свой
     фильтр). В сборке бывают профили без --ipset-exclude — например «любой HTTP на 80» или «любой TLS на 443»; они
@@ -672,6 +682,7 @@ class ZapretRunner:
         self.tun_on = tun_on  # () -> работает ли сейчас адаптер VPN (TUN)
         self.running_name = ""
         self.running_iface = 0
+        self.no_extra_exclude = False  # 1.36.2: сборка не приняла исключения в каждом профиле — запускать как есть
         self._lock = threading.Lock()
 
     @staticmethod
@@ -697,13 +708,19 @@ class ZapretRunner:
             if not index and self.tun_on and self.tun_on():
                 # 1.34: без привязки к адаптеру winws обрабатывает и пакеты внутри туннеля — лучше не запускать
                 raise DpiError(self.NO_IFACE_WITH_TUN)
-            args = self.with_iface(exclude_every_profile(strategy["args"]), index)
+            plain = self.with_iface(strategy["args"], index)
+            args = plain if self.no_extra_exclude else self.with_iface(exclude_every_profile(strategy["args"]), index)
             try:
                 r = self.helper.start(self.NAME, self.paths.winws_kind, args, os.path.dirname(self.paths.winws))
+                if not r.get("ok") and args != plain and "ipset" in str(r.get("error") or "").lower():
+                    # 1.36.2: у владельца zapret2 (winws2 1.0.7) не принял файл исключений, дописанный в каждый профиль
+                    # («failed to register ipset»). Тогда — как раньше, исключение только там, где его поставила сборка.
+                    self.no_extra_exclude = True
+                    r = self.helper.start(self.NAME, self.paths.winws_kind, plain, os.path.dirname(self.paths.winws))
             except AdminError as exc:
                 raise DpiAdminError(str(exc)) from exc
             if not r.get("ok"):
-                raise DpiError(f"zapret не запустился: {r.get('error') or 'неизвестная ошибка'}")
+                raise DpiError(f"zapret не запустился: {winws_error(str(r.get('error') or ''))}")
             self.running_name = strategy["name"]
             self.running_iface = index
 

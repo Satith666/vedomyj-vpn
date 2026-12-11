@@ -1545,3 +1545,9 @@ select.input option { background: var(--panel); color: var(--text); }
 @container card (max-width: 340px) {  /* совсем узкая панель — плотнее, как раньше */
   .con-main .hero-actions .auto-split > .hero-auto, .con-main .hero-actions .quick-btn { padding: 0 8px; }
 }
+
+/* 1.36.2: правая колонка строки списка не сжимает описание: не шире 45 %, длинное — с многоточием */
+.list-row .list-side { max-width: 45%; min-width: 0; flex: 0 1 auto; }
+.list-row .list-side .side-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.list-row .list-side .side-state .dot { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.list-row .list-text { min-width: 40%; }

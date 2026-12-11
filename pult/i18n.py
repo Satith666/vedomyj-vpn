@@ -1978,6 +1978,8 @@ RULES: list[tuple[str, str]] = [
     (r"^Остановить$", "Stop"),
     (r"^Скачать заново$", "Download again"),
     (r"^Сменить диалект$", "Change dialect"),
+    (r"^Zapret: эта сборка не принимает исключение VPN-серверов во всех своих профилях — запущен как раньше\.$",
+     "Zapret: this build does not accept the VPN server exclusion in all of its profiles — started as before."),
     (r"^у основного сервера нет подходящего варианта своего протокола \(нужен QUIC или HTTPS\)$",
      "the main server has no suitable own protocol variant (QUIC or HTTPS is needed)"),
     (r"Свой протокол сервера «([^»]+)» в этой сети не работает", r"The own protocol of server “\1” does not work on this network"),
