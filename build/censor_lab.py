@@ -361,8 +361,13 @@ def main() -> int:
     ns("sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.vbc1.disable_ipv6=0 net.ipv6.conf.lo.disable_ipv6=0")
     sh(f"ip -6 addr add {V6_C}/64 dev vbc0 nodad")
     ns(f"ip -6 addr add {V6_CL}/64 dev vbc1 nodad")
+    fw6 = sh("ip6tables -S INPUT 2>/dev/null | head -5").stdout.strip().replace("\n", " / ")
+    sh("ip6tables -I INPUT -i vbc0 -j ACCEPT")  # только лаборатория: брандмауэр машины GitHub — не то, что проверяем
     time.sleep(1)
     p6 = ns(f"ping -6 -c1 -W2 {V6_C}")
+    t6 = ns(f"curl -s -o /dev/null -w '%{{http_code}}' --max-time 6 -k https://[{V6_C}]:443/")
+    print(f"[INFO] Брандмауэр IPv6 до лаборатории: {fw6[:200] or 'правил нет'}; TCP 443 по IPv6: "
+          f"{t6.stdout.strip() or 'нет ответа'}", flush=True)
     print(f"[INFO] IPv6 в лаборатории: {'есть связь' if p6.returncode == 0 else 'нет связи — ' + (p6.stdout + p6.stderr).strip()[-160:]}"
           f"; на сервере: {sh('ip -6 -o addr show dev vbc0').stdout.strip()[:120] or 'адреса нет'}", flush=True)
     ns("sysctl -qw net.netfilter.nf_conntrack_acct=1")
@@ -498,6 +503,7 @@ def main() -> int:
             stop_client(v)
         web.terminate()
         sh("systemctl stop vedomyj-proto")
+        sh("ip6tables -D INPUT -i vbc0 -j ACCEPT")
         sh(f"ip netns del {CNS}; ip netns del {WNS}; ip link del vbc0; ip link del vbw0; ip route del {WEB_IP}/32")
     fails = [r for r in RESULTS if not r["ok"] and not r["info"]]
     lines = ["", "### Лаборатория с «цензором»", "",
