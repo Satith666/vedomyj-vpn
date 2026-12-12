@@ -1664,7 +1664,7 @@ public final class Engine {
         synchronized (lock) {
             Map<String, Object> old = problems.get(key);
             fresh = old == null || !title.equals(Json.str(old, "title"));
-            problems.put(key, Json.obj("key", key, "title", title, "detail", detail));
+            problems.put(key, Json.obj("key", key, "title", title, "detail", detail, "code", Codes.codeFor(key)));
         }
         if (fresh && errors != null) {
             errors.record("problem", title, detail, "", key);
@@ -9618,27 +9618,39 @@ public final class Engine {
         });
     }
 
+    /** Версия для телефона в файле выпуска: у APK своя (android.version), иначе общая. */
+    static String phoneVersion(Map<String, Object> m) {
+        Map<String, Object> apk = Json.map(m, "android");
+        return apk != null && !Json.str(apk, "version").isEmpty() ? Json.str(apk, "version") : Json.str(m, "version");
+    }
+
     void appUpdateFlow() {
-        @SuppressWarnings("unchecked")
-        final Map<String, Object>[] box = new Map[1];
-        final int[] status = {0};
+        // 1.38.2: все зеркала — самая новая версия с верной подписью (зеркало может отставать или быть подменено)
+        Map<String, Object> m = null;
+        boolean anyGot = false;
         List<String> errs = new ArrayList<String>();
-        boolean got = downloadAny(new PortJob() {
-            @Override
-            public void run(int route) throws Exception {
-                Http.Response r = Http.requestOwn(Update.URL, null, 20000, route, 256 * 1024);
-                status[0] = r.status;
-                if (r.status != 200) {
-                    throw new IOException(Text.t("сервер ответил кодом ", "server answered with code ") + r.status);
+        for (final String src : Update.sources()) {
+            @SuppressWarnings("unchecked")
+            final Map<String, Object>[] box = new Map[1];
+            boolean got = downloadAny(new PortJob() {
+                @Override
+                public void run(int route) throws Exception {
+                    Http.Response r = Http.requestOwn(src, null, 20000, route, 256 * 1024);
+                    if (r.status != 200) {
+                        throw new IOException(Text.t("сервер ответил кодом ", "server answered with code ") + r.status);
+                    }
+                    box[0] = Update.unpack(Json.parseObject(r.text()), Update.PUBLIC_N, Update.PUBLIC_E);
                 }
-                box[0] = Update.unpack(Json.parseObject(r.text()), Update.PUBLIC_N, Update.PUBLIC_E);
+            }, "Обновление приложения", "App update", errs);
+            anyGot |= got;
+            if (got && box[0] != null && (m == null || Update.newer(phoneVersion(box[0]), phoneVersion(m)))) {
+                m = box[0];
             }
-        }, "Обновление приложения", "App update", errs);
-        if (!got) {
+        }
+        if (!anyGot) {
             throw new UserError(Text.t("Файл выпуска не скачался: ", "The release file didn't download: ")
                     + (errs.isEmpty() ? "" : errs.get(0)));
         }
-        Map<String, Object> m = box[0];
         if (m == null) {
             throw new UserError(Text.t("Подпись выпуска не сходится — обновление не будет установлено.",
                     "The release signature doesn't match — the update won't be installed."));
@@ -9652,39 +9664,44 @@ public final class Engine {
             changed();
             return;
         }
-        String url = Json.str(apk, "url");
         String want = Json.str(apk, "sha256").toLowerCase(Locale.ROOT);
-        if (!url.startsWith("https://") && !url.startsWith("http://127.0.0.1")) {
+        List<String> apkUrls = Update.fileUrls(apk);
+        if (apkUrls.isEmpty()) {
             throw new UserError(Text.t("В файле выпуска нет приложения для телефона.", "The release has no phone app."));
         }
         final File dest = updateApk();
         dest.getParentFile().mkdirs();
         progress(Text.t("Скачиваю обновление " + ver, "Downloading update " + ver));
-        final String apkUrl = url;
         List<String> apkErrs = new ArrayList<String>();
-        boolean apkOk = downloadAny(new PortJob() {
-            @Override
-            public void run(int route) throws Exception {
-                Http.downloadTo(apkUrl, dest, 60000, route, 200L * 1024 * 1024);
+        boolean verified = false;
+        for (final String apkUrl : apkUrls) { // зеркала APK: первое, с которого пришло ровно то, что подписано
+            boolean apkOk = downloadAny(new PortJob() {
+                @Override
+                public void run(int route) throws Exception {
+                    Http.downloadTo(apkUrl, dest, 60000, route, 200L * 1024 * 1024);
+                }
+            }, "Обновление приложения", "App update", apkErrs);
+            if (!apkOk) {
+                continue;
             }
-        }, "Обновление приложения", "App update", apkErrs);
-        if (!apkOk) {
-            dest.delete();
-            throw new UserError(Text.t("Обновление не скачалось: ", "The update didn't download: ")
-                    + (apkErrs.isEmpty() ? "" : apkErrs.get(0)));
-        }
-        try {
-            if (!Update.sha256(dest).equals(want)) {
-                dest.delete();
-                throw new UserError(Text.t("Обновление повреждено (не совпала контрольная сумма).", "The update is damaged (checksum mismatch)."));
+            try {
+                if (Update.sha256(dest).equals(want)) {
+                    verified = true;
+                    break;
+                }
+                apkErrs.add(Text.t("не совпала контрольная сумма", "checksum mismatch"));
+            } catch (Exception e) {
+                apkErrs.add(Http.human(e));
             }
-        } catch (UserError e) {
-            throw e;
-        } catch (Exception e) {
-            dest.delete();
-            throw new UserError(Text.t("Обновление не скачалось: ", "The update didn't download: ") + Http.human(e));
         }
-        appUpdate = Json.obj("version", ver, "newer", true, "ready", true, "notes", Json.str(m, "notes"));
+        if (!verified) {
+            dest.delete();
+            throw new UserError(Text.t("Обновление не скачалось или повреждено: ", "The update didn't download or is damaged: ")
+                    + (apkErrs.isEmpty() ? "" : apkErrs.get(apkErrs.size() - 1)));
+        }
+        String minVer = Json.str(m, "min_version");
+        appUpdate = Json.obj("version", ver, "newer", true, "ready", true, "notes", Json.str(m, "notes"),
+                "critical", !minVer.isEmpty() && Update.newer(minVer, p.appVersion()));
         log("Обновление " + ver + " скачано и проверено — нажми «Установить».", "Update " + ver + " is downloaded and verified — tap Install.");
         if (p instanceof Notices) {
             try {

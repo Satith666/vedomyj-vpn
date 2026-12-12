@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, quote
 
 from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
-from . import conflicts, geofile, links, schedule
+from . import codes, conflicts, geofile, links, schedule
 from .links import Server, is_private_host, parse_link
 from .settings import Settings
 from .xray import Paths, XrayError, XrayProcess
@@ -224,7 +224,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         old = self.problems.get(key)
         self.problems[key] = {"key": key, "title": title, "detail": str(detail)[:600], "where": where, "fix": fix,
                               "level": level, "since": old["since"] if old else time.time(),
-                              "count": (old["count"] + 1) if old else 1}
+                              "count": (old["count"] + 1) if old else 1, "code": codes.code_for(key)}
         if action in self.PROBLEM_ACTIONS:
             self.problems[key]["action"] = {"act": action, "label": self.PROBLEM_ACTIONS[action]}
         if not old:
@@ -268,7 +268,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if not self.problems:
             lines.append("- нет")
         for p in self.problems.values():
-            lines.append(f"- [{p['level']}] {p['title']} (раз: {p['count']}, где: {p['where'] or '-'})")
+            code = f"{p['code']} " if p.get("code") else ""
+            lines.append(f"- [{p['level']}] {code}{p['title']} (раз: {p['count']}, где: {p['where'] or '-'})")
             if p["detail"]:
                 lines.append(f"  подробности: {p['detail']}")
             if p["fix"]:
@@ -6334,7 +6335,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         manifest = self._fetch_any(update.fetch_manifest, "Обновление программы")
         s["app_update_checked"] = time.time()
         ver = str(manifest.get("version", ""))
-        info = {"version": ver, "notes": str(manifest.get("notes", ""))[:2000], "staged": False}
+        info = {"version": ver, "notes": str(manifest.get("notes", ""))[:2000], "staged": False,
+                "critical": update.critical(manifest)}
         if not update.newer(ver, APP_VERSION):
             s["app_update_info"] = {}
             self.save()
@@ -6342,6 +6344,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.notify("settings")
             return {"version": APP_VERSION, "newer": False}
         self.log(f"Вышла новая версия программы: {ver}.")
+        if info["critical"]:
+            self.log("Это важное обновление: в твоей версии нашли проблему, обнови программу как можно скорее.")
         if auto or s.get("app_update", True):
             self.check_stop()
             self.progress(f"Скачиваю обновление {ver}")
@@ -6499,6 +6503,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             raise
         except Exception as exc:
             self.log(f"Автообновление программы: {exc}")
+            # 1.38.2: не повторять на каждом круге — следующая попытка через час (или через обычный срок, если он меньше)
+            hours = float(self.settings.get("app_update_hours") or 24)
+            self.settings["app_update_checked"] = time.time() - max(0.0, hours - 1) * 3600
+            self.save()
 
     # ---------- проверка утечек ----------
 

@@ -33,7 +33,7 @@ ISSUE_BODY_LIMIT = 6000  # ссылка на новую заявку GitHub с �
 # ошибки, которые программа и так показывает человеку понятным текстом: это не баг кода, а сеть или настройки
 EXPECTED = (RuntimeError, OSError, TimeoutError, ConnectionError)
 
-_REPO = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
+_REPO = re.compile(r"github(?:usercontent)?\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 
 
 def repo_from_url(url: str) -> str:

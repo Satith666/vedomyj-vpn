@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 public final class ErrorLog {
     public static final int MAX_ENTRIES = 300;
     static final int ISSUE_BODY_LIMIT = 6000;
-    private static final Pattern REPO = Pattern.compile("github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)");
+    private static final Pattern REPO = Pattern.compile("github(?:usercontent)?\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)");
 
     public interface Scrubber {
         String scrub(String text);

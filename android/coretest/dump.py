@@ -66,6 +66,12 @@ elif mode == "listspkg":
             d = zi.read(n)
             zo.writestr(n, d if n != "geoip.dat" else b"x" * len(d))
     print(key["n"])
+elif mode == "codes":
+    from pult import codes
+    for k in ("connect", "sub_expire:a", "subalert_traffic_b", "sub_c", "servers", "whitelist", "zzz"):
+        print(f"{k}={codes.code_for(k)}")
+    for k in sorted(codes.CODES):
+        print(f"{k}:{codes.CODES[k][0]}")
 elif mode == "services":
     print(canon([[[s["name"], s["domains"], bool(s.get("russian"))] for s in services.SERVICES], dpi.YOUTUBE_DOMAINS, dpi.DISCORD_DOMAINS]))
 elif mode == "vps":

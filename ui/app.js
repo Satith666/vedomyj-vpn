@@ -484,7 +484,7 @@ const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file
 function problemsModal() {
   const list = (S && S.problems) || [];
   const body = list.length ? list.map(p => `<div class="problem ${p.level}">
-      <div class="problem-head">${icon("alert")}<b>${esc(p.title)}</b>
+      <div class="problem-head">${icon("alert")}<b>${esc(p.title)}</b>${p.code ? ` <span class="hint" title="${esc(t("problem_code_hint"))}">${esc(p.code)}</span>` : ""}
         <button class="btn btn-small btn-ghost" data-dismiss="${esc(p.key)}">${t("problem_hide")}</button></div>
       ${p.where ? `<div class="hint">${esc(t("problem_where", { w: p.where }))}</div>` : ""}
       ${p.fix ? `<div>${esc(t("problem_fix", { f: p.fix }))}</div>` : ""}
@@ -2601,6 +2601,7 @@ function appUpdateCard() {
       <span class="list-ico">${icon("download")}</span>
       <span class="list-text"><b>${t("au_title", { v: a.version || S.version })}</b><span style="display:block">${esc(state)}</span>
         ${a.just_updated ? `<span class="hint" style="display:block">${esc(t("au_just", { v: a.just_updated }))}</span>` : ""}
+        ${info.critical ? `<span class="hint" style="display:block;color:var(--bad)">${esc(t("au_critical"))}</span>` : ""}
         ${notes ? `<span class="hint upd-notes">${esc(notes)}</span>` : ""}</span>
       <span class="upd-btns">${btns}</span></div></section>`;
 }

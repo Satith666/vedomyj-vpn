@@ -3253,6 +3253,92 @@ def t_geo_file():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Коды проблем (1.38.2): у каждой проблемы в коде есть код, коды не повторяются, FAQ.md совпадает с таблицей")
+def t_problem_codes():
+    from pult import codes
+    keys = set()
+    for name in os.listdir(os.path.join(APP_DIR, "pult")):
+        if name.endswith(".py") and name != "selftest.py":
+            text = open(os.path.join(APP_DIR, "pult", name), encoding="utf-8").read()
+            keys |= {codes.key_of(k) for k in re.findall(r'self\.problem\(\s*f?"([a-z_]+)', text)}
+    missing = sorted(k for k in keys if k not in codes.CODES)
+    check(not missing, f"проблемы без кода (допиши в pult/codes.py): {missing}")
+    all_codes = [c[0] for c in codes.CODES.values()]
+    check(len(all_codes) == len(set(all_codes)) and all(re.fullmatch(r"E-\d{3}", c) for c in all_codes),
+          "коды повторяются или не вида E-123")
+    check(codes.code_for("sub_expire:abc") == codes.CODES["sub"][0] and codes.code_for("nope") == "", "ключи подписок")
+    faq = os.path.join(APP_DIR, "FAQ.md")
+    check(os.path.isfile(faq) and open(faq, encoding="utf-8").read() == codes.faq_markdown(),
+          "FAQ.md устарел — python build/faq.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            e.problem("connect", "Не удалось подключиться")
+            item = next(p for p in e.problems_list() if p["key"] == "connect")
+            check(item.get("code") == "E-101" and "E-101" in e.problem_report(), "код в карточке и в отчёте")
+        finally:
+            e.shutdown()
+
+
+@case("Выпуск: адреса обновления вписываются в ПК и телефон, latest.json подписан, без ключа — отказ")
+def t_release_manifest():
+    import shutil as _sh
+    sys.path.insert(0, os.path.join(APP_DIR, "build"))
+    import release_files
+    import release_keys
+    from pult import update
+    key = release_keys.generate(1024)
+    tmp = tempfile.mkdtemp(prefix="pult-selftest-")
+    old_env = os.environ.get("RELEASE_KEY")
+    try:
+        java_rel = os.path.join("android", "app", "src", "main", "java", "com", "pultvpn", "app", "core", "Update.java")
+        os.makedirs(os.path.join(tmp, "pult"))
+        os.makedirs(os.path.dirname(os.path.join(tmp, java_rel)))
+        _sh.copy(os.path.join(APP_DIR, "pult", "update.py"), os.path.join(tmp, "pult", "update.py"))
+        _sh.copy(os.path.join(APP_DIR, java_rel), os.path.join(tmp, java_rel))
+        check(not release_files.inject_urls(tmp, "not a repo"), "без репозитория адреса не вписываются")
+        check(release_files.inject_urls(tmp, "owner/enigma"), "адреса вписаны")
+        py = open(os.path.join(tmp, "pult", "update.py"), encoding="utf-8").read()
+        jv = open(os.path.join(tmp, java_rel), encoding="utf-8").read()
+        check('UPDATE_URL = "https://raw.githubusercontent.com/owner/enigma/updates/latest.json"' in py
+              and 'UPDATE_URLS: list = ["https://cdn.jsdelivr.net/gh/owner/enigma@updates/latest.json"]' in py,
+              "в программе: GitHub и зеркало jsDelivr")
+        check('URL = "https://raw.githubusercontent.com/owner/enigma/updates/latest.json";' in jv
+              and 'URLS = {"https://cdn.jsdelivr.net/gh/owner/enigma@updates/latest.json"};' in jv, "в приложении — те же")
+        out = os.path.join(tmp, "out")
+        os.makedirs(out)
+        with open(os.path.join(out, "Enigma-9.9.9-update.zip"), "wb") as f:
+            f.write(b"zip")
+        with open(os.path.join(out, "Enigma-9.9.8.apk"), "wb") as f:
+            f.write(b"apk")
+        os.environ.pop("RELEASE_KEY", None)
+        try:
+            release_files.make_manifest(out, "owner/enigma", "v9.9.9")
+            check(False, "без ключа подписи latest.json не делается")
+        except SystemExit:
+            pass
+        os.environ["RELEASE_KEY"] = json.dumps({"n": str(key["n"]), "e": key["e"], "d": str(key["d"])})
+        for bad in (("owner/enigma", "v9.9.9; rm -rf /", ""), ("owner/enigma", "v9.9.9", "1.0 && x")):
+            try:
+                release_files.make_manifest(out, *bad)
+                check(False, f"неверные параметры должны отклоняться: {bad}")
+            except SystemExit:
+                pass
+        path = release_files.make_manifest(out, "owner/enigma", "v9.9.9", "9.0.0")
+        m = update.unpack(json.load(open(path, encoding="utf-8")), {"n": key["n"], "e": key["e"]})
+        check(m and m["version"] == "9.9.9" and m["min_version"] == "9.0.0", f"подпись и версия: {m}")
+        check(len(m["pc"]["urls"]) == 3 and "cdn.jsdelivr.net" in m["pc"]["urls"][1]
+              and m["pc"]["sha256"] == hashlib.sha256(b"zip").hexdigest(), "архив для ПК: три адреса и контрольная сумма")
+        check(m["android"]["version"] == "9.9.8" and not any("jsdelivr" in u for u in m["android"]["urls"])
+              and "updates-android" in m["android"]["urls"][0], "APK — своя ветка, без jsDelivr (лимит 50 МБ)")
+    finally:
+        if old_env is None:
+            os.environ.pop("RELEASE_KEY", None)
+        else:
+            os.environ["RELEASE_KEY"] = old_env
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Обновление программы: подпись выпуска, контрольная сумма, установка при запуске, данные не трогаются")
 def t_app_update():
     import hashlib as _hl
@@ -3317,6 +3403,32 @@ def t_app_update():
         except update.UpdateError:
             pass
         check(not os.path.isdir(os.path.join(e.paths.data_dir, "update")), "повреждённое обновление не остаётся")
+        # 1.38.2: зеркала — подменённое и отстающее не выбираются, архив берётся со второго адреса
+        RELEASE["app.zip"] = archive
+        m2 = {"version": "99.2.0", "notes": "", "min_version": "99.0.0",
+              "pc": {"urls": [f"http://127.0.0.1:{WEB}/release/missing.zip", f"http://127.0.0.1:{WEB}/release/app.zip"],
+                     "sha256": _hl.sha256(archive).hexdigest()}}
+        RELEASE["mirror.json"] = json.dumps(update.pack(m2, key["n"], key["d"])).encode()
+        old_urls = list(update.UPDATE_URLS)
+        update.UPDATE_URLS = [f"http://127.0.0.1:{WEB}/release/forged.json", f"http://127.0.0.1:{WEB}/release/mirror.json",
+                              f"http://127.0.0.1:{WEB}/release/gone.json"]
+        try:
+            got = update.fetch_manifest()
+            check(got.get("version") == "99.2.0", f"зеркала: выбрана новейшая верная версия, а не {got.get('version')}")
+            check(update.critical(got), "min_version выше текущей — обновление важное")
+            r2 = e.app_update_check()
+            check(r2["staged"] and r2.get("critical"), f"архив скачан со второго адреса: {r2}")
+            update.UPDATE_URLS = [f"http://127.0.0.1:{WEB}/release/forged.json"]
+            saved = update.UPDATE_URL
+            update.UPDATE_URL = f"http://127.0.0.1:{WEB}/release/gone.json"
+            try:
+                update.fetch_manifest()
+                check(False, "одни подделки и пустые зеркала — ошибка")
+            except update.UpdateError as exc:
+                check("подпись" in str(exc), f"о подделке сказано прямо: {exc}")
+            update.UPDATE_URL = saved
+        finally:
+            update.UPDATE_URLS = old_urls
         update.UPDATE_URL = ""
         try:
             e.app_update_check()
@@ -6421,6 +6533,30 @@ def t_admin_task():
         check(ht._check_args("winws2", ["--lua-init=os.execute('calc')"]) != "", "чужая строка кода lua принята в режиме задачи")
         check("запрещ" in ht.start("x", "xray", os.path.join(tmp, "other.exe"), [], "").get("error", ""), "чужой exe принят")
         check("только из обычного" in ht._trust_install().get("error", ""), "копию обновил помощник из самой задачи")
+        # 1.38.2: аудит — в режиме задачи только DNS «автоматически»; ядро не читает файлы вне программы; чужая папка
+        check("обычного запуска" in ht._check_run("dns", ["static", "12", "203.0.113.5"]), "чужой DNS без окна Windows")
+        check(ht._check_run("dns", ["dhcp", "12"]) == "", "DNS «автоматически» в режиме задачи не принят")
+        check(h._check_run("dns", ["static", "12", "203.0.113.5"]) == "", "прежний DNS при обычном запуске не принят")
+        cfgdir = os.path.join(tmp, "cfgs")
+        os.makedirs(cfgdir, exist_ok=True)
+        hc = ah.Helper("t", allowed, 0, cfgdir)
+        for kind, cfg, good in (
+                ("xray", {"routing": {"rules": [{"domain": ["geosite:ru", "ext:geosite.dat:ru"]}]}}, True),
+                ("xray", {"routing": {"rules": [{"ip": ["ext:..\\..\\Windows\\system32\\config\\SAM:x"]}]}}, False),
+                ("xray", {"routing": {"rules": [{"domain": ["ext:C:/secret.dat:x"]}]}}, False),
+                ("singbox", {"route": {"rule_set": [{"type": "local", "tag": "a", "path": os.path.join(cfgdir, "a.srs")}]}}, True),
+                ("singbox", {"route": {"rule_set": [{"type": "local", "tag": "a", "path": "C:\\Users\\x\\secret"}]}}, False),
+                ("singbox", {"outbounds": [{"type": "vless", "transport": {"type": "ws", "path": "/ws"}}]}, True),
+                ("singbox", {"inbounds": [{"type": "x", "tls": {"key_path": "C:\\other\\key.pem"}}]}, False)):
+            path = os.path.join(cfgdir, "c.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(cfg, f)
+            err = hc._check_config(path, kind)
+            check((err == "") == good, f"конфиг {kind} {json.dumps(cfg)[:80]}: {err or 'принят'}")
+        check("рабочая папка" in h.start("x", "xray", allowed["xray"], ["run", "-c", os.path.join(tmp, "c.json")],
+                                          os.path.join(tmp, "elsewhere")).get("error", "")
+              or "конфиг" in h.start("x", "xray", allowed["xray"], ["run", "-c", os.path.join(tmp, "c.json")],
+                                     os.path.join(tmp, "elsewhere")).get("error", ""), "запуск из чужой папки")
         # задача: с наивысшими правами, без пароля, обычный приоритет, пути в кавычках
         xml = ah.task_xml("S-1-5-21-1-2-3-1001", r"C:\Program Files\VEDOMYJ\Helper\python\pythonw.exe",
                           r"C:\Program Files\VEDOMYJ\Helper\admin_helper.py", r"C:\Program Files\VEDOMYJ\Helper\manifest.json")
@@ -6557,7 +6693,7 @@ def t_i18n_static():
     skip_strings = set(links.STUB_WORDS) | {s["name"] for s in services.SERVICES} | {
         "Enigma", "работает", "не отвечает", "не поддерживается", "сообщение провайдера", "ошибка настроек",
         "ошибка ядра", "медленно/обрыв", "проверяю…", "замер скорости…", "перестал отвечать", "<ссылка на подписку>",
-        "Провайдер:", "Загрузки", "Отчёты", "уже существует", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
+        "Провайдер:", "Загрузки", "Отчёты", "уже существует", "подпись", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
         *subscription.BLOCK_PAGE_MARKS, "страницу блокировки", *xray.VIRUS_WORDS,
         __import__("pult.collect", fromlist=["x"])._IMPORTANT.pattern}
     i18n.set_lang("en")
@@ -6565,7 +6701,8 @@ def t_i18n_static():
     try:
         for path in sorted(glob.glob(os.path.join(APP_DIR, "pult", "*.py"))):
             if os.path.basename(path) in ("countries.py", "i18n.py", "selftest.py", "diagnostics.py", "fullcheck.py",
-                                          "errorlog.py", "apply_update.py"):  # apply_update: отчёт об обновлении — файл на русском
+                                          "errorlog.py", "apply_update.py",  # apply_update: отчёт об обновлении — файл на русском
+                                          "codes.py"):  # 1.38.2: codes — тексты FAQ для канала (в окне показывается только код)
                 continue
             tree = ast.parse(open(path, encoding="utf-8").read())
             ignore = set()

@@ -5,6 +5,10 @@ python build/release_files.py key <папка программы>
     ставить только обновления, подписанные этим ключом. Без секрета — ничего не меняет.
 python build/release_files.py update <папка программы> <папка для файлов>
     файл обновления Enigma-<версия>-update.zip (подписан ключом RELEASE_KEY, если он есть).
+python build/release_files.py manifest <папка с файлами выпуска> <владелец/репозиторий> <метка> [мин. версия]
+    1.38.2: подписанный latest.json для автообновления (запускает workflow «Опубликовать обновление»): в папке
+    Enigma-<версия>-update.zip и Enigma-<версия телефона>.apk; у каждого файла — зеркала (ветка updates на GitHub,
+    jsDelivr, файл выпуска). Без RELEASE_KEY — отказ: неподписанный файл выпуска программа всё равно не примет.
 python build/release_files.py post <папка для файлов> [версия телефона]
     telegram-post.txt — готовый текст поста для канала.
 python build/release_files.py lists <папка с geosite.dat и geoip.dat> <папка для файлов> [источник]
@@ -16,6 +20,7 @@ python build/release_files.py lists <папка с geosite.dat и geoip.dat> <п
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -62,7 +67,97 @@ def inject_key(app_dir: str) -> bool:
         with open(java, "w", encoding="utf-8") as f:
             f.write(new)
     print(f"Открытый ключ вписан ({key['n'].bit_length()} бит).")
+    inject_urls(app_dir, os.environ.get("GITHUB_REPOSITORY", ""))
     return True
+
+
+UPDATES_BRANCH = "updates"           # latest.json и архив для ПК: маленькая ветка — её отдаёт и jsDelivr
+APK_BRANCH = "updates-android"       # APK отдельно: jsDelivr не берёт с GitHub пакеты больше 50 МБ
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def mirror_urls(repo: str, name: str, branch: str = UPDATES_BRANCH) -> list[str]:
+    """Адреса файла в ветке: GitHub напрямую и (для маленькой ветки updates) jsDelivr — другой домен,
+    работает, когда GitHub недоступен."""
+    out = [f"https://raw.githubusercontent.com/{repo}/{branch}/{name}"]
+    if branch == UPDATES_BRANCH:
+        out.append(f"https://cdn.jsdelivr.net/gh/{repo}@{branch}/{name}")
+    return out
+
+
+def inject_urls(app_dir: str, repo: str) -> bool:
+    """1.38.2: адреса latest.json — в программу и приложение (вместе с ключом: без ключа они не нужны)."""
+    if not _REPO_RE.match(repo or ""):
+        print("Репозиторий не известен (GITHUB_REPOSITORY) — автообновление по сети не включено, только файлы из канала.")
+        return False
+    first, *rest = mirror_urls(repo, "latest.json")
+    path = os.path.join(app_dir, "pult", "update.py")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    text, n1 = re.subn(r'^UPDATE_URL = ""$', f'UPDATE_URL = "{first}"', text, flags=re.M)
+    text, n2 = re.subn(r"^UPDATE_URLS: list = \[\]$", f"UPDATE_URLS: list = {json.dumps(rest)}", text, flags=re.M)
+    if n1 != 1 or n2 != 1:
+        raise SystemExit("В pult/update.py не найдено место для адресов обновления.")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    java = os.path.join(app_dir, "android", "app", "src", "main", "java", "com", "pultvpn", "app", "core", "Update.java")
+    if os.path.isfile(java):
+        with open(java, encoding="utf-8") as f:
+            text = f.read()
+        arr = ", ".join(json.dumps(u) for u in rest)
+        text, n1 = re.subn(r'^(    public static String URL = )"";$', rf'\1"{first}";', text, flags=re.M)
+        text, n2 = re.subn(r"^(    public static String\[\] URLS = )\{\};$", rf"\1{{{arr}}};", text, flags=re.M)
+        if n1 != 1 or n2 != 1:
+            raise SystemExit("В Update.java не найдено место для адресов обновления.")
+        with open(java, "w", encoding="utf-8") as f:
+            f.write(text)
+    print(f"Адреса обновления вписаны: ветка {UPDATES_BRANCH} репозитория {repo} и зеркало jsDelivr.")
+    return True
+
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def make_manifest(folder: str, repo: str, tag: str, min_version: str = "") -> str:
+    """Подписанный latest.json для файлов выпуска в folder. → путь к файлу."""
+    if not _REPO_RE.match(repo) or not re.fullmatch(r"v?\d+(\.\d+){1,3}", tag):
+        raise SystemExit("Неверный репозиторий или метка выпуска.")
+    if min_version and not re.fullmatch(r"\d+(\.\d+){1,3}", min_version):
+        raise SystemExit("Минимальная версия — в виде 1.38.2.")
+    key = release_key()
+    if not key:
+        raise SystemExit("Нет секрета RELEASE_KEY: неподписанный файл выпуска программа не примет — публиковать нечего.")
+    names = os.listdir(folder)
+    zips = [n for n in names if n.startswith(update.FILE_PREFIX) and n.endswith(update.FILE_SUFFIX)]
+    apks = [n for n in names if n.startswith("Enigma-") and n.endswith(".apk")]
+    if len(zips) != 1:
+        raise SystemExit(f"В папке должен быть ровно один файл обновления для ПК, а их {len(zips)}.")
+    ver = zips[0][len(update.FILE_PREFIX):-len(update.FILE_SUFFIX)]
+
+    def urls(name, branch=UPDATES_BRANCH):
+        return mirror_urls(repo, name, branch) + [f"https://github.com/{repo}/releases/download/{tag}/{name}"]
+    manifest = {"version": ver, "notes": plain(notes_for(ver)) if ver else "",
+                "pc": {"urls": urls(zips[0]), "sha256": _sha256(os.path.join(folder, zips[0]))}}
+    if apks:
+        aver = apks[0][len("Enigma-"):-len(".apk")]
+        manifest["android"] = {"version": aver, "urls": urls(apks[0], APK_BRANCH),
+                               "sha256": _sha256(os.path.join(folder, apks[0]))}
+    if min_version:
+        manifest["min_version"] = min_version
+    signed = update.pack(manifest, key["n"], key["d"])
+    if update.unpack(signed, {"n": key["n"], "e": key["e"]}) != manifest:
+        raise SystemExit("Подпись не проверилась — файл не записан.")
+    out = os.path.join(folder, "latest.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(signed, f, ensure_ascii=False)
+    print(f"latest.json: версия {ver}" + (f", телефон {manifest['android']['version']}" if apks else "")
+          + (f", важное для версий ниже {min_version}" if min_version else "") + ".")
+    return out
 
 
 def notes_for(version: str) -> str:
@@ -152,6 +247,11 @@ def main() -> int:
             print(__doc__)
             return 2
         make_lists(sys.argv[2], sys.argv[3], *(sys.argv[4:5]))
+    elif cmd == "manifest":
+        if len(sys.argv) < 5:
+            print(__doc__)
+            return 2
+        make_manifest(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else "")
     elif cmd == "post":
         out = os.path.join(sys.argv[2], "telegram-post.txt")
         os.makedirs(sys.argv[2], exist_ok=True)

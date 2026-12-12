@@ -1971,6 +1971,25 @@ public class CoreTest {
                 eu.appUpdateCheck();
                 waitIdle(eu);
                 check(!eu.updateApk().exists(), "повреждённый APK не остаётся");
+                // 1.38.2: зеркала — подменённое и старое не выбираются, APK берётся со второго адреса
+                UPD.put("new.apk", apk);
+                String payload2 = Json.write(Json.obj("version", "99.0.0", "notes", "", "min_version", "99.0.0", "android",
+                        Json.obj("version", "99.3.0", "urls", Json.arr(base + "missing.apk", base + "new.apk"),
+                                "sha256", Update.sha256(tmpApk))));
+                String sig2 = rsaSign(payload2.getBytes(StandardCharsets.UTF_8), priv.getModulus(), priv.getPrivateExponent());
+                UPD.put("mirror.json", Json.write(Json.obj("payload", payload2, "sig", sig2)).getBytes(StandardCharsets.UTF_8));
+                String[] oldUrls = Update.URLS;
+                Update.URL = base + "latest.json";
+                Update.URLS = new String[]{base + "forged.json", base + "mirror.json", base + "gone.json"};
+                try {
+                    eu.appUpdateCheck();
+                    waitIdle(eu);
+                    String st2 = Json.write(Json.map(eu.state(), "app_update"));
+                    check(st2.contains("99.3.0") && st2.contains("\"critical\":true") && eu.updateApk().length() == apk.length,
+                            "зеркала: новейшая верная версия, APK со второго адреса: " + st2);
+                } finally {
+                    Update.URLS = oldUrls;
+                }
                 eu.shutdown();
             } finally {
                 Update.URL = oldUrl;

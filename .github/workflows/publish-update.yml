@@ -1,0 +1,87 @@
+# Опубликовать обновление (1.38.2): после того как выпуск проверен, файлы из черновика выпуска становятся доступны
+# программе и приложению — они сами найдут новую версию.
+# Запуск: Actions → «Опубликовать обновление» → Run workflow → метка выпуска (например v1.38.2).
+# Только вручную: людям уходит лишь то, что владелец сам решил выпустить.
+#
+# Что делает: берёт из выпуска с этой меткой (черновик тоже подходит) файл обновления для ПК и APK, подписывает
+# latest.json секретом RELEASE_KEY и кладёт в ветки:
+#   updates          — latest.json и архив для ПК (маленькая: её же отдаёт зеркало jsDelivr, если GitHub недоступен);
+#   updates-android  — APK (отдельно: jsDelivr не берёт с GitHub пакеты больше 50 МБ).
+# Ветки каждый раз пишутся заново (одна версия), поэтому репозиторий не растёт.
+# «Важное для версий ниже» — программы старее этой версии покажут красную надпись «обнови как можно скорее».
+name: Опубликовать обновление
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Метка выпуска, например v1.38.2"
+        required: true
+      min_version:
+        description: "Важное для версий ниже (например 1.38.0; пусто — обычное обновление)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: latest.json и ветки обновлений
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+      MIN_VERSION: ${{ inputs.min_version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Проверка метки
+        run: |
+          echo "$TAG" | grep -Eq '^v?[0-9]+(\.[0-9]+){1,3}$' || { echo "::error::Метка вида v1.38.2"; exit 1; }
+          [ -z "$MIN_VERSION" ] || echo "$MIN_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$' \
+            || { echo "::error::Версия вида 1.38.0"; exit 1; }
+
+      - name: Файлы выпуска
+        run: |
+          mkdir -p out
+          gh release download "$TAG" --dir out --pattern "Enigma-*-update.zip" --pattern "Enigma-*.apk"
+          ls -la out
+
+      - name: Подписанный latest.json
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: python3 build/release_files.py manifest out "$GITHUB_REPOSITORY" "$TAG" "$MIN_VERSION"
+
+      - name: Ветки updates и updates-android
+        run: |
+          push_branch() {  # $1 — ветка, дальше — файлы
+            b="$1"; shift
+            d=$(mktemp -d)
+            cp "$@" "$d"/
+            cd "$d"
+            git init -q -b "$b"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -q -m "Обновление $TAG"
+            git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$b"
+            cd - >/dev/null
+          }
+          push_branch updates out/latest.json out/Enigma-*-update.zip
+          if ls out/Enigma-*.apk >/dev/null 2>&1; then push_branch updates-android out/Enigma-*.apk; fi
+
+      - name: Сбросить кэш зеркала jsDelivr
+        run: |
+          for f in latest.json $(cd out && ls Enigma-*-update.zip); do
+            curl -fsS --max-time 30 "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@updates/$f" >/dev/null \
+              && echo "кэш сброшен: $f" || echo "::warning::кэш jsDelivr не сброшен ($f) — обновится сам за 12 часов"
+          done
+
+      - name: Проверка с той стороны — файл выпуска скачивается и подпись сходится
+        run: |
+          sleep 20
+          curl -fsS --max-time 30 "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/updates/latest.json" -o check.json
+          cmp -s check.json out/latest.json && echo "GitHub: latest.json совпадает" \
+            || echo "::warning::GitHub ещё отдаёт старый latest.json (кэш до нескольких минут)"

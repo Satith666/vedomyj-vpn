@@ -17,14 +17,57 @@ public final class Update {
 
     /** Адрес latest.json (тот же, что в pult/update.py). */
     public static String URL = "";
+    /** 1.38.2: зеркала того же подписанного файла (как UPDATE_URLS на ПК); берётся самая новая версия с верной подписью. */
+    public static String[] URLS = {};
     /** Открытый ключ подписи выпусков: модуль (десятичное число) и экспонента. */
     public static String PUBLIC_N = "";
     public static long PUBLIC_E = 65537;
 
     private static final byte[] SHA256_PREFIX = hex("3031300d060960864801650304020105000420");
 
+    /** Все адреса файла выпуска по порядку, без повторов. */
+    public static java.util.List<String> sources() {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (!URL.isEmpty()) {
+            out.add(URL);
+        }
+        for (String u : URLS) {
+            if (u != null && !u.isEmpty() && !out.contains(u)) {
+                out.add(u);
+            }
+        }
+        return out;
+    }
+
     public static boolean configured() {
-        return !URL.isEmpty() && !PUBLIC_N.isEmpty();
+        return !sources().isEmpty() && !PUBLIC_N.isEmpty();
+    }
+
+    /** Адреса файла из раздела выпуска ("urls" или один "url"), только https (и локальный адрес для проверок). */
+    @SuppressWarnings("unchecked")
+    public static java.util.List<String> fileUrls(Map<String, Object> part) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (part == null) {
+            return out;
+        }
+        Object list = part.get("urls");
+        if (list instanceof java.util.List) {
+            for (Object o : (java.util.List<Object>) list) {
+                if (o instanceof String) {
+                    out.add((String) o);
+                }
+            }
+        }
+        if (out.isEmpty() && part.get("url") instanceof String) {
+            out.add((String) part.get("url"));
+        }
+        java.util.List<String> ok = new java.util.ArrayList<String>();
+        for (String u : out) {
+            if (u.startsWith("https://") || u.startsWith("http://127.0.0.1")) {
+                ok.add(u);
+            }
+        }
+        return ok;
     }
 
     static byte[] hex(String s) {

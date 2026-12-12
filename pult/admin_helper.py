@@ -392,6 +392,14 @@ T2P_FLAGS_WITH_VALUE = {"--proxy", "--dns", "--tun", "--bypass", "--verbosity", 
 T2P_FLAGS = {"--setup", "--ipv6-enabled", "--exit-on-fatal-error"}
 
 
+def _bad_ext(value: str) -> bool:
+    """«ext:файл:метка» в правилах xray: файл — только имя в папке списков (без путей, диска и «..»)."""
+    if not value.lower().startswith("ext:"):
+        return False
+    name = value[4:].rsplit(":", 1)[0] if value.count(":") >= 2 else ""
+    return not name or any(c in name for c in "/\\:") or ".." in name
+
+
 class Helper:
     def __init__(self, token: str, allowed: dict[str, str], parent: int, data_dir: str, src: dict | None = None):
         self.token = token
@@ -424,6 +432,9 @@ class Helper:
         except (OSError, ValueError):
             return "конфиг не читается"
         log = cfg.get("log") if isinstance(cfg.get("log"), dict) else {}
+        bad = self._config_paths(cfg, kind)
+        if bad:
+            return bad
         if kind in ("xray", "xray_legacy"):
             for key in ("access", "error"):
                 value = log.get(key)
@@ -432,6 +443,30 @@ class Helper:
         else:  # sing-box
             if log.get("output") or "experimental" in cfg:
                 return "лишние параметры в конфиге"
+        return ""
+
+    def _config_paths(self, cfg, kind: str) -> str:
+        """1.38.2: ядро с правами администратора не должно читать файлы вне программы по указке конфига
+        (а их содержимое — попадать в ответ помощника через текст ошибки)."""
+        stack = [cfg]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if isinstance(v, str):
+                        # xray: «ext:файл:метка» — только имя файла в папке списков, без путей
+                        if kind in ("xray", "xray_legacy") and _bad_ext(v):
+                            return "путь к файлу в конфиге"
+                        # sing-box: *_path и файлы правил (route.rule_set[].path) — только в папке программы
+                        if kind == "singbox" and (k.endswith("_path") or (k == "path" and node.get("type") == "local")) \
+                                and not _inside(v, self.data_dir):
+                            return "путь к файлу в конфиге"
+                    else:
+                        stack.append(v)
+            elif isinstance(node, list):
+                stack.extend(node)
+            elif isinstance(node, str) and kind in ("xray", "xray_legacy") and _bad_ext(node):
+                return "путь к файлу в конфиге"
         return ""
 
     def _check_args(self, kind: str, args: list) -> str:
@@ -479,6 +514,11 @@ class Helper:
         """Разовые команды: клиент AmneziaWG («включить наш конфиг» или «выключить туннель») и DNS адаптера
         (только наш фильтр 127.0.0.1 или прежние адреса — см. dns_commands)."""
         if kind == "dns":
+            # 1.38.2: в режиме задачи (без окна Windows) — только «автоматически» (DHCP). Любые адреса DNS для всего
+            # компьютера без вопроса Windows — это то, о чём попросила бы и чужая программа того же пользователя;
+            # прежние адреса старой версии возвращает обычный запуск помощника (с окном)
+            if self.src and args and args[0] == "static":
+                return "прежние адреса DNS возвращаются только из обычного запуска (с окном Windows)"
             return "" if dns_commands(list(args)) else "неверные параметры"
         if kind == "kill_own":
             return "" if not args else "неверные параметры"
@@ -705,6 +745,9 @@ class Helper:
         error = self._check_args(kind, list(args))
         if error:
             return {"ok": False, "error": error}
+        homes = [os.path.dirname(self.allowed[kind])] + ([os.path.dirname(self.src[kind])] if self.src.get(kind) else [])
+        if cwd and not any(_inside(cwd, h) for h in homes):
+            return {"ok": False, "error": "рабочая папка вне программы"}  # 1.38.2: не запускать из чужой папки
         self.stop(name)
         flags = 0x08000000 if IS_WINDOWS else 0  # без окна консоли
         try:

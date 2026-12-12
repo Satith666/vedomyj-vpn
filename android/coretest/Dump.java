@@ -434,6 +434,12 @@ public class Dump {
             String[] u = Vps.parseUpdate("26.11.9|26.12.1");
             out.println(Json.canonical(Json.arr(u[0], u[1])));
         }
+        if (mode.equals("codes")) {
+            for (String k : new String[]{"connect", "sub_expire:a", "subalert_traffic_b", "sub_c", "servers", "whitelist", "zzz"}) {
+                out.println(k + "=" + Codes.codeFor(k));
+            }
+            for (Map.Entry<String, String> en : Codes.C.entrySet()) out.println(en.getKey() + ":" + en.getValue());
+        }
         if (mode.equals("services")) {
             List<Object> l = new ArrayList<Object>();
             for (Services.Service sv : Services.ALL) l.add(Json.arr(sv.name, new ArrayList<Object>(sv.domains), sv.russian));

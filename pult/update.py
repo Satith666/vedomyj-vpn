@@ -21,8 +21,11 @@ import zipfile
 
 from . import APP_VERSION, netutil
 
-# адрес latest.json, например https://github.com/<владелец>/vedomyj-vpn/releases/latest/download/latest.json
+# адрес latest.json; вписывает сборка (build/release_files.py key): ветка updates репозитория на GitHub
 UPDATE_URL = ""
+# 1.38.2: зеркала того же подписанного файла (jsDelivr — другой домен: работает, когда GitHub недоступен).
+# Подпись одна, поэтому подменённое зеркало ничего не испортит; берётся самая новая версия с верной подписью.
+UPDATE_URLS: list = []
 # открытый ключ подписи выпусков: {"n": <модуль>, "e": 65537} (создаётся build/release_keys.py)
 PUBLIC_KEY: dict = {}
 
@@ -35,8 +38,23 @@ class UpdateError(Exception):
     pass
 
 
+def sources() -> list[str]:
+    """Все адреса файла выпуска по порядку, без повторов."""
+    out: list[str] = []
+    for u in [UPDATE_URL] + list(UPDATE_URLS or []):
+        if isinstance(u, str) and u and u not in out:
+            out.append(u)
+    return out
+
+
 def configured() -> bool:
-    return bool(UPDATE_URL and PUBLIC_KEY.get("n"))
+    return bool(sources() and PUBLIC_KEY.get("n"))
+
+
+def critical(manifest: dict) -> bool:
+    """Выпуск просит обновиться обязательно: эта версия ниже min_version (например, в ней нашли уязвимость)."""
+    mv = str(manifest.get("min_version", "") or "")
+    return bool(mv) and newer(mv, APP_VERSION)
 
 
 def pack(manifest: dict, n: int, d: int) -> dict:
@@ -87,9 +105,8 @@ def newer(a: str, b: str) -> bool:
     return parts(a) > parts(b)
 
 
-def fetch_manifest(proxy_port: int | None = None, url: str | None = None, key: dict | None = None) -> dict:
-    status, _, body = netutil.http_get(url or UPDATE_URL, proxy_port=proxy_port, timeout=20, max_bytes=256 * 1024,
-                                       doh=True)
+def _fetch_one(url: str, proxy_port: int | None, key: dict | None) -> dict:
+    status, _, body = netutil.http_get(url, proxy_port=proxy_port, timeout=20, max_bytes=256 * 1024, doh=True)
     if status != 200:
         raise UpdateError(f"файл выпуска не скачался (код {status})")
     try:
@@ -102,24 +119,57 @@ def fetch_manifest(proxy_port: int | None = None, url: str | None = None, key: d
     return manifest
 
 
+def fetch_manifest(proxy_port: int | None = None, url: str | None = None, key: dict | None = None) -> dict:
+    """Файл выпуска: с одного адреса (url) или со всех зеркал — самая новая версия с верной подписью.
+    Зеркало может отставать (кэш jsDelivr) или быть подменено — такое просто не выбирается."""
+    if url:
+        return _fetch_one(url, proxy_port, key)
+    best: dict | None = None
+    errors: list[Exception] = []
+    for u in sources():
+        try:
+            m = _fetch_one(u, proxy_port, key)
+        except Exception as exc:  # noqa: BLE001 — одно зеркало не отвечает, пробуем остальные
+            errors.append(exc)
+            continue
+        if best is None or newer(str(m.get("version", "")), str(best.get("version", ""))):
+            best = m
+    if best is not None:
+        return best
+    forged = [e for e in errors if "подпись" in str(e)]
+    raise (forged or errors or [UpdateError("адрес файла выпуска не задан")])[0]
+
+
 def stage(manifest: dict, data_dir: str, proxy_port: int | None = None) -> str:
     """Скачать архив для ПК, проверить SHA-256, распаковать в data/update/files. → путь к готовому обновлению."""
     pc = manifest.get("pc") or {}
-    url, want = pc.get("url", ""), str(pc.get("sha256", "")).lower()
-    if not (url.startswith("https://") or (ALLOW_HTTP and url.startswith("http://"))) or len(want) != 64:
+    want = str(pc.get("sha256", "")).lower()
+    urls = [u for u in (pc.get("urls") or [pc.get("url", "")]) if isinstance(u, str)
+            and (u.startswith("https://") or (ALLOW_HTTP and u.startswith("http://")))]
+    if not urls or len(want) != 64:
         raise UpdateError("в файле выпуска нет архива для компьютера")
     root = os.path.join(data_dir, "update")
     shutil.rmtree(root, ignore_errors=True)
     os.makedirs(root, exist_ok=True)
     archive = os.path.join(root, "update.zip")
-    netutil.download_file(url, archive, proxy_port=proxy_port, timeout=300)
-    h = hashlib.sha256()
-    with open(archive, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    if h.hexdigest() != want:
+    err: Exception | None = None
+    for url in urls:  # зеркала архива: первое, с которого скачалось ровно то, что подписано
+        try:
+            netutil.download_file(url, archive, proxy_port=proxy_port, timeout=300)
+        except Exception as exc:  # noqa: BLE001
+            err = err or exc
+            continue
+        h = hashlib.sha256()
+        with open(archive, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() == want:
+            err = None
+            break
+        err = UpdateError("архив обновления повреждён (не совпала контрольная сумма)")
+    if err is not None:
         shutil.rmtree(root, ignore_errors=True)
-        raise UpdateError("архив обновления повреждён (не совпала контрольная сумма)")
+        raise err if isinstance(err, UpdateError) else UpdateError(f"архив обновления не скачался: {err}")
     with zipfile.ZipFile(archive) as z:
         _extract(z, os.path.join(root, "files"))
     os.remove(archive)
