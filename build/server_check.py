@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import re
 import time
 import urllib.error
 import urllib.request
@@ -830,6 +831,16 @@ def main() -> int:
         return 2
     rel = next((ln.split("=", 1)[1].strip().strip('"') for ln in open("/etc/os-release") if ln.startswith("PRETTY_NAME=")), "?")
     print(f"Система: {rel}, ядро {os.uname().release}")
+    # На части образов GitHub порт 443 уже занят службой образа — на настоящем VPS мастер честно говорит «порт
+    # занят», а здесь это не то, что проверяем: показываем, кто занял, и освобождаем (только на GitHub).
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        busy = sh(f"ss -ltnpH 'sport = :{vps.PORT_TCP}'").stdout.strip()
+        if busy:
+            print(f"[INFO] Порт {vps.PORT_TCP} на машине GitHub занят до начала проверки: {busy[:200]} — освобождаю")
+            for pid in sorted(set(re.findall(r"pid=(\d+)", busy))):
+                unit = sh(f"ps -o unit= -p {pid}").stdout.strip()
+                sh(f"systemctl stop '{unit}'" if unit.endswith(".service") else f"kill {pid}")
+            time.sleep(1)
     # 1. скрипт мастера — как на настоящем сервере
     out = subprocess.run(["bash", "-s"], input=vps.script(), capture_output=True, text=True, timeout=900)
     res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
