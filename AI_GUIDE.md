@@ -299,6 +299,13 @@ Enigma — клиент VPN для Windows (и приложение для Andro
 - Адреса VPN-серверов — в исключения zapret: `dpi.set_exclude_ips(args, ips)` пишет свою часть (между метками `EXCLUDE_BEGIN`/`EXCLUDE_END`) в `--ipset-exclude` сборки (лучше `…-user.txt`); `engine._vpn_server_ips()` (текущий + 12 лучших), `_zapret_exclude_update()` после подключения. Причина: профили Flowseal «IP TLS»/«IP Quic» по `ipset-all.txt` трогают и соединение с VPN-сервером.
 - `repair_site` (1.32.1): сначала собирает, что открывает каждый из до 5 других серверов (`opened`), потом решает: текущий не открывает сам сайт или ≥ 2 адресов, а один сервер открывает все → `connect()` на него, прежнему `result["site_fail_until"]` (+6 ч, штраф `CUT_PENALTY` в `_rank_key`). Своё правило (`_auto_covered`) больше не останавливает проверку — только запрещает менять маршрут (тогда `item["works"]` — подсказка). Ничего не помогло и работает zapret → `_repair_try_without_zapret()`. Строки «Что проверено» — `NotWorkingMixin._repair_step`.
 
+### 1.37.0 — ICMP-туннель
+
+- Сервер: `vps.ICMP_SCRIPT` / `icmp_server_config` / `make_icmp_link` — служба `vedomyj-icmp` (`/usr/local/etc/xray-icmp`), VLESS Encryption + mKCP (`mkcp-legacy` с паролем) + Finalmask `xicmp`; User=nobody с `CAP_NET_RAW`; на время работы `icmp_echo_ignore_all=1` (`/usr/local/sbin/vedomyj-icmp-ping off/on`, прежние значения в `ping.saved`). Наружу портов нет (mKCP-порт 5301 на 127.0.0.1, по факту xicmp его не открывает).
+- Клиент: `links.is_xicmp`, `XICMP_KCP` (mtu 1300). В Windows ядро для ICMP-сервера — `xray_admin` (помощник), в общей проверке на Windows — «проверка при подключении», в «Авто» — нет (`_exp_ok`).
+- Опыт в CI: `build/icmp_probe.py` (workflow `icmp-lab.yml`), настоящая служба — `server_check.icmp_check`, на Windows — `field_check.check_icmp` (только с правами).
+- Важно: Xray 26 по умолчанию не пускает к частным адресам (finalrules) — цели проверок должны быть «внешними» (11.22.33.44).
+
 ### 1.36.3 — разрешение Windows один раз, выход, окно ssh, WARP при запуске
 
 - «Не спрашивать разрешение Windows каждый раз» (`admin_task`, выкл. по умолчанию, «Профессиональные» → «Автоматика»). Обычный запуск помощника (с окном UAC) кладёт копию в `Program Files\VEDOMYJ\Helper`: Python (обычный — exe/dll, DLLs, Lib без site-packages/тестов + свой `._pth`; встроенный — целиком), `admin_helper.py`, программы из `bin` (exe + dll рядом; zapret — вся сборка без `lists`) и `manifest.json` (data, allowed — пути в копии, src — пути у программы, key — отпечаток). Задача `VedomyjVPN Helper`: InteractiveToken + HighestAvailable, только по запросу, приоритет 4.
