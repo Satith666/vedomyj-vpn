@@ -33,16 +33,22 @@ def ok(cond: bool, title: str, detail: str = "") -> None:
         fails.append(title)
 
 
-def via_proxy(port: int, url: str = URL, timeout: float = 15.0) -> int:
+def via_proxy(port: int, url: str = URL, timeout: float = 15.0, tries: int = 3) -> int:
+    """Код ответа через прокси клиента; 0 — соединиться не удалось. Только на 0 — ещё попытки через 2 с: сразу после
+    запуска клиента или перезапуска сервера порт иногда ещё не слушает (на GitHub из-за этого случайно краснели
+    «мост по TCP» и «прежняя ссылка после обновления»). Настоящий ответ сервера, любой код, — без повторов."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{port}",
                                                                       "https": f"http://127.0.0.1:{port}"}))
-    try:
-        with opener.open(url, timeout=timeout) as r:
-            return r.status
-    except urllib.error.HTTPError as exc:
-        return exc.code
-    except OSError:
-        return 0
+    for attempt in range(max(1, tries)):
+        try:
+            with opener.open(url, timeout=timeout) as r:
+                return r.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+        except OSError:
+            if attempt + 1 < tries:
+                time.sleep(2)
+    return 0
 
 
 def run_xray(cfg: dict, name: str) -> subprocess.Popen:
