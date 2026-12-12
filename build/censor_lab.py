@@ -208,7 +208,7 @@ def start_client(v: Variant, port: int, address: str = HOST_C) -> bool:
     srv = links.parse_link(link)
     if srv is None:
         return False
-    cfg = {"log": {"loglevel": "info"},
+    cfg = {"log": {"loglevel": "warning"},
            "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": port, "protocol": "socks",
                          "settings": {"udp": True, "ip": "127.0.0.1"}}],
            "outbounds": [dict(srv.outbound, tag="proxy")] + list(srv.extra_outbounds or [])}
@@ -339,6 +339,7 @@ def reconnect(v: Variant, down_s: int = 5, limit: int = 20) -> float | None:
     ns("ip link set vbc1 down")
     time.sleep(down_s)
     ns("ip link set vbc1 up")
+    ns(f"ip -6 addr add {V6_CL}/64 dev vbc1 nodad 2>/dev/null")  # на случай, если адрес всё же стёрся
     t0 = time.time()
     while time.time() - t0 < limit:
         ok, _, _ = probe_dl(v.port, SOAK_N, 5)
@@ -359,7 +360,9 @@ def main() -> int:
     sh(f"ip addr add {ALT_C}/24 dev vbc0")
     # на новых veth IPv6 бывает выключен по умолчанию (net.ipv6.conf.default.disable_ipv6) — включаем явно
     sh("sysctl -qw net.ipv6.conf.vbc0.disable_ipv6=0")
-    ns("sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.vbc1.disable_ipv6=0 net.ipv6.conf.lo.disable_ipv6=0")
+    # keep_addr_on_down: проверка «после разрыва сети» выключает vbc1, а Linux при этом стирает адреса IPv6
+    ns("sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.vbc1.disable_ipv6=0 net.ipv6.conf.lo.disable_ipv6=0 "
+       "net.ipv6.conf.vbc1.keep_addr_on_down=1")
     sh(f"ip -6 addr add {V6_C}/64 dev vbc0 nodad")
     ns(f"ip -6 addr add {V6_CL}/64 dev vbc1 nodad")
     fw6 = sh("ip6tables -S INPUT 2>/dev/null | head -5").stdout.strip().replace("\n", " / ")
