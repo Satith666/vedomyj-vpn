@@ -450,7 +450,13 @@ def main() -> int:
                             "" if r["works"] else f"пришло {r['dl_bytes']} байт")
                     stop_client(alt)
                     alt_port += 1
-                for v in [x for x in live if x.main]:  # 1.38.3: запасной вход «· IPv6» — те же ключи
+                try:
+                    dual = '"listen": "::"' in open("/usr/local/etc/xray/config.json", encoding="utf-8").read()
+                except OSError:
+                    dual = False
+                if not dual:
+                    verdict(f"{title}: вход по IPv6", True, "сервер без IPv6 (на машине нет IPv6) — пропущено", info=True)
+                for v in [x for x in live if x.main and dual]:  # 1.38.3: запасной вход «· IPv6» — те же ключи
                     alt = Variant(v.name + " (IPv6)", v.kind, v.link)
                     if not start_client(alt, alt_port, V6_C):
                         alt_port += 1

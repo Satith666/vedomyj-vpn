@@ -33,6 +33,15 @@ def ok(cond: bool, title: str, detail: str = "") -> None:
         fails.append(title)
 
 
+def _has_ipv6() -> bool:
+    """Есть ли IPv6 у ядра. Размер файлов /proc всегда 0 — поэтому читаем содержимое."""
+    try:
+        with open("/proc/net/if_inet6", encoding="ascii", errors="ignore") as f:
+            return bool(f.read().strip())
+    except OSError:
+        return False
+
+
 def via_proxy(port: int, url: str = URL, timeout: float = 15.0, tries: int = 3) -> int:
     """Код ответа через прокси клиента; 0 — соединиться не удалось. Только на 0 — ещё попытки через 2 с: сразу после
     запуска клиента или перезапуска сервера порт иногда ещё не слушает (на GitHub из-за этого случайно краснели
@@ -797,7 +806,7 @@ def panel_check(main_links: list[str]) -> None:
     before = {c: digest(c) for c in cfgs}
     res, err, text = run(vps.panel_script("update"))
     try:
-        old, new = vps.parse_update(res)
+        old, new, _ip6 = vps.parse_update(res)
         ok(True, "Обновление Xray на сервере (панель)", f"{old} → {new}")
     except vps.VpsError:
         ok(False, "Обновление Xray на сервере (панель)", err or text[-300:])
@@ -847,6 +856,14 @@ def main() -> int:
                 unit = sh(f"ps -o unit= -p {pid}").stdout.strip()
                 sh(f"systemctl stop '{unit}'" if unit.endswith(".service") else f"kill {pid}")
             time.sleep(1)
+        # 1.38.3: на машинах GitHub IPv6 выключен настройкой (/proc/net/if_inet6 есть, но пуст) — включаем, чтобы
+        # проверить вход по IPv6 (на настоящем VPS мастер берёт IPv6, только если он у сервера есть)
+        if not _has_ipv6():
+            sh("sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0 "
+               "net.ipv6.conf.lo.disable_ipv6=0")
+            time.sleep(1)
+            print("[INFO] IPv6 на машине GitHub был выключен — включён для проверки: "
+                  + ("есть" if _has_ipv6() else "не включился"))
     # 1. скрипт мастера — как на настоящем сервере
     out = subprocess.run(["bash", "-s"], input=vps.script(), capture_output=True, text=True, timeout=900)
     res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
@@ -877,7 +894,7 @@ def main() -> int:
             code = via_proxy(20800 + i)
             ok(code == 204, f"Подключение к своему серверу ({'TCP' if i == 0 else 'XHTTP'})", f"ответ {code}")
         # 1.38.3: основной вход слушает и IPv6 — запасной адрес, когда адрес IPv4 заблокирован
-        if os.path.exists("/proc/net/if_inet6") and os.path.getsize("/proc/net/if_inet6") > 0:
+        if _has_ipv6():
             listen = sh(f"ss -ltnH 'sport = :{vps.PORT_TCP}'").stdout
             ok("[::]" in listen or "*:" in listen, "Основной вход слушает и IPv6", listen.strip()[:120])
             vps.ALLOW_LOCAL_V6 = True

@@ -89,7 +89,7 @@ say config
 # 1.38.3: the main entry listens on IPv4 and IPv6 at once (if the kernel has IPv6); the global IPv6 address
 # goes to the client as a spare entry (a ban of the IPv4 address often leaves IPv6 working)
 LISTEN=0.0.0.0
-[ -s /proc/net/if_inet6 ] && LISTEN="::"
+grep -q . /proc/net/if_inet6 2>/dev/null && LISTEN="::"  # /proc files always have size 0: read them
 IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)
 mkdir -p /usr/local/etc/xray
 cat > /usr/local/etc/xray/config.json <<JSON
@@ -282,7 +282,7 @@ rm -f /usr/local/bin/xray.enigma-old
 # 1.38.3: the main entry also on IPv6 (spare address); config with IPv6 not accepted - left as it was
 M=/usr/local/etc/xray/config.json
 IP6=""
-if [ -s /proc/net/if_inet6 ] && [ -f "$M" ]; then
+if grep -q . /proc/net/if_inet6 2>/dev/null && [ -f "$M" ]; then
   if ! grep -q '"listen": "::"' "$M"; then
     cp -f "$M" "$M.enigma-v4"
     python3 - "$M" <<'PY' 2>/dev/null || cp -f "$M.enigma-v4" "$M"

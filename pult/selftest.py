@@ -5556,6 +5556,11 @@ def t_vps():
         check(False, "мусорный ответ сервера должен отклоняться")
     except vps.VpsError:
         pass
+    # 1.38.3: у файлов /proc размер всегда 0 — «[ -s /proc/…]» всегда ложно (так IPv6 никогда бы не включался)
+    for name in dir(vps):
+        val = getattr(vps, name)
+        if isinstance(val, str) and val.startswith("#!/bin/bash"):
+            check(not re.search(r"-s\s+/proc/", val), f"{name}: проверка файла /proc по размеру (всегда пусто)")
     # 1.38.3: запасной вход по IPv6 — только публичный адрес, те же ключи, в квадратных скобках
     res4 = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|" + "A" * 43 + "|ab12|cd34ef"
     check(len(vps.make_links("203.0.113.7", res4, "Home")) == 2, "без IPv6 — две ссылки, как раньше")
