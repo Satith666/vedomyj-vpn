@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
@@ -26,10 +27,66 @@ DATA_TIMEOUT = 8.0
 FP_RETRY = ("firefox", "safari")
 CHUNK = 40
 RESERVED_PORTS = {10808, 10809}
+# 1.38.1: не больше стольких одновременных проверок к одному адресу и имени (SNI). В подписках часто 10–30
+# вариантов на одном сервере, а ТСПУ (по наблюдениям, июнь 2026) «замораживает» на 2–10 минут, когда к одному
+# имени идёт больше ~3 рукопожатий TLS сразу — тогда сама проверка делала серверы «мёртвыми».
+PER_HOST = 2
 
 
 CORE_VERSIONS: dict[str, str] = {}
 SINGBOX_EXE = ""  # путь к sing-box: TUIC и AnyTLS проверяются через временный мост (выставляет движок)
+
+
+def conn_key(srv: Server) -> str:
+    """Куда на самом деле идёт подключение: адрес сервера + имя в рукопожатии TLS (SNI), без регистра."""
+    ss = (srv.outbound or {}).get("streamSettings") or {}
+    sni = ""
+    for k in ("realitySettings", "tlsSettings"):
+        sni = sni or str((ss.get(k) or {}).get("serverName") or "")
+    if not sni and srv.sb_outbound:
+        sni = str(((srv.sb_outbound or {}).get("tls") or {}).get("server_name") or "")
+    return f"{(srv.address or '').lower()}|{sni.lower()}"
+
+
+class HostLimiter:
+    """Ограничитель «не больше PER_HOST одновременно к одному адресу/SNI» для потоков проверки."""
+
+    def __init__(self, servers: list[Server], limit: int = PER_HOST):
+        self._sem = {}
+        self._lock = threading.Lock()
+        self._fails: dict[str, int] = {}
+        self._wins: set[str] = set()
+        for s in servers:
+            self._sem.setdefault(conn_key(s), threading.BoundedSemaphore(max(1, limit)))
+
+    def run(self, srv: Server, fn, *args, **kw):
+        sem = self._sem.get(conn_key(srv))
+        if sem is None:
+            return fn(*args, **kw)
+        with sem:
+            return fn(*args, **kw)
+
+    def looks_dead(self, srv: Server) -> bool:
+        """К этому адресу уже не ответили PER_HOST раз и ни разу не ответили: дальше — одна короткая попытка,
+        чтобы 20 вариантов мёртвого сервера не проверялись по 16 секунд каждый."""
+        k = conn_key(srv)
+        with self._lock:
+            return k not in self._wins and self._fails.get(k, 0) >= PER_HOST
+
+    def note(self, srv: Server, ok: bool) -> None:
+        k = conn_key(srv)
+        with self._lock:
+            if ok:
+                self._wins.add(k)
+            else:
+                self._fails[k] = self._fails.get(k, 0) + 1
+
+    def ping(self, srv: Server, host: str, path: str, port: int, stop_event=None) -> dict:
+        def go():
+            r = _ping_with_retry(host, path, port, stop_event, quick=self.looks_dead(srv))
+            self.note(srv, bool(r.get("ok")))
+            return r
+        return self.run(srv, go)
 
 
 def _is_bridge(exe: str | None) -> bool:
@@ -216,7 +273,8 @@ def _test_group(paths: Paths, exe: str, candidates: list[Server], ping_host: str
             # 1.35.1: все серверы порции — сразу (раньше по 12): неработающий сервер ждёт ответа до 16 с, и при
             # 200+ серверах проверка шла минутами. Замеры — короткие запросы через одно ядро, нагрузка небольшая.
             pool = ThreadPoolExecutor(max_workers=max(1, len(chunk)))
-            futures = {pool.submit(_ping_with_retry, ping_host, ping_path, port, stop_event): srv
+            limiter = HostLimiter(chunk)
+            futures = {pool.submit(limiter.ping, srv, ping_host, ping_path, port, stop_event): srv
                        for srv, port in zip(chunk, ports)}
             pending = set(futures)
             try:
@@ -279,7 +337,9 @@ def _completed(futures, stop_event, tick: float = 0.25):
             yield fut
 
 
-def _ping_with_retry(host: str, path: str, port: int, stop_event=None) -> dict:
+def _ping_with_retry(host: str, path: str, port: int, stop_event=None, quick: bool = False) -> dict:
+    if quick:  # соседние варианты этого сервера уже не ответили — одна короткая попытка
+        return netutil.http_ping(host, path, proxy_port=port, rounds=5, timeout=5)
     r = netutil.http_ping(host, path, proxy_port=port, rounds=5, timeout=7)
     if not r["ok"] and not (stop_event and stop_event.is_set()):
         time.sleep(0.5)
@@ -343,8 +403,10 @@ def probe_data(paths: Paths, servers: list[Server], stop_event=None, exe: str | 
     except XrayError as exc:
         return [{"ok": False, "bytes": 0, "ms": None, "error": str(exc)} for _ in servers]
     try:
+        limiter = HostLimiter(servers)
         with ThreadPoolExecutor(max_workers=min(8, len(servers))) as pool:
-            return list(pool.map(lambda port: netutil.data_check(port, DATA_URLS, timeout=DATA_TIMEOUT,
-                                                                 stop_event=stop_event), ports))
+            return list(pool.map(lambda sp: limiter.run(sp[0], netutil.data_check, sp[1], DATA_URLS,
+                                                        timeout=DATA_TIMEOUT, stop_event=stop_event),
+                                 zip(servers, ports)))
     finally:
         proc.stop()

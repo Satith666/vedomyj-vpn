@@ -344,6 +344,8 @@ public final class Engine {
     public static String[] WL_FOREIGN = {"https://www.google.com/generate_204", "https://cp.cloudflare.com/generate_204",
             "https://www.wikipedia.org/"};
     static final int TEST_THREADS = 6;
+    /** 1.38.1: не больше стольких проверок сразу к одному адресу/SNI (ТСПУ «замораживает» при ~3+ рукопожатиях). */
+    static final int PER_HOST = 2;
     static final long TICK_MS = 5000;
 
     private final Platform p;
@@ -2649,12 +2651,41 @@ public final class Engine {
         }
     }
 
+    static Map<String, java.util.concurrent.Semaphore> hostLimits(List<Server> list) {
+        Map<String, java.util.concurrent.Semaphore> m = new java.util.HashMap<String, java.util.concurrent.Semaphore>();
+        for (Server s : list) {
+            if (!m.containsKey(s.connKey())) {
+                m.put(s.connKey(), new java.util.concurrent.Semaphore(PER_HOST));
+            }
+        }
+        return m;
+    }
+
+    long limited(Map<String, java.util.concurrent.Semaphore> perHost, Server s, boolean mask) {
+        java.util.concurrent.Semaphore sem = perHost.get(s.connKey());
+        if (sem == null) {
+            return testOne(s, mask);
+        }
+        try {
+            sem.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return -1;
+        }
+        try {
+            return testOne(s, mask);
+        } finally {
+            sem.release();
+        }
+    }
+
     void testList(List<Server> list) {
         if (list.isEmpty()) {
             return;
         }
         fillPins(list, false); // «не проверять сертификат»: ядро так не умеет — отпечатки, которых ещё нет
         final Lane lane = here();
+        final Map<String, java.util.concurrent.Semaphore> perHost = hostLimits(list);
         List<Future<?>> fs = new ArrayList<Future<?>>();
         for (final Server s : list) {
             fs.add(pool.submit(new Runnable() {
@@ -2663,7 +2694,7 @@ public final class Engine {
                     if (lane.stop) {
                         return;
                     }
-                    long d = testOne(s, false);
+                    long d = limited(perHost, s, false);
                     synchronized (lock) {
                         s.pingMs = d;
                         s.ok = d > 0;
@@ -2700,7 +2731,7 @@ public final class Engine {
                     if (lane.stop) {
                         return;
                     }
-                    long d = testOne(s, true);
+                    long d = limited(perHost, s, true);
                     if (d > 0) {
                         synchronized (lock) {
                             s.pingMs = d;

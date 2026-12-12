@@ -26,3 +26,6 @@ android/app/src/main/jniLibs/
 # отчёты проверок (1.35.1) — у каждого свои
 Отчёты/
 proto-bench.json
+bigcheck-report.txt
+bigcheck-report.json
+censor-lab.json

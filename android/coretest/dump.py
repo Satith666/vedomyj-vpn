@@ -1,7 +1,7 @@
 """Те же проверки на стороне программы для Windows (запуск: python3 dump.py <режим> < ввод)."""
-import json, sys, os
+import dataclasses, json, sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-from pult import dpi, links, proxies, routing, services, subscription, vps
+from pult import dpi, links, proxies, routing, services, subscription, tester, vps
 
 def canon(v):
     return json.dumps(v, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -16,7 +16,7 @@ if mode == "links":
         # TUIC и AnyTLS на телефоне не работают (на компьютере их ведёт мост sing-box)
         print(canon({"name": s.name, "protocol": s.protocol, "address": s.address, "port": s.port,
                      "outbound": s.outbound, "supported": s.supported and s.engine != "singbox", "insecure": s.insecure,
-                     "stub": s.stub, "kind": links.kind_of(s)}))
+                     "stub": s.stub, "kind": links.kind_of(s), "connkey": tester.conn_key(dataclasses.replace(s, sb_outbound={}))}))
 elif mode == "routing":
     for line in (data[:-1] if data.endswith("\n") else data).split("\n"):
         try:

@@ -38,7 +38,7 @@ public class Dump {
                 if (s == null) { out.println("null"); continue; }
                 Map<String, Object> m = Json.obj("name", s.name, "protocol", s.protocol, "address", s.address,
                         "port", s.port, "outbound", s.outbound, "supported", s.supported, "insecure", s.insecure,
-                        "stub", s.stub, "kind", Links.kindOf(s));
+                        "stub", s.stub, "kind", Links.kindOf(s), "connkey", s.connKey());
                 out.println(Json.canonical(m));
             } else if (mode.equals("routing")) {
                 try {

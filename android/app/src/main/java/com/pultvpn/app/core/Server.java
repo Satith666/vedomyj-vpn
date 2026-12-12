@@ -177,4 +177,22 @@ public final class Server {
         }
         return s;
     }
+
+    /** Куда на самом деле идёт подключение: адрес + имя в рукопожатии TLS (SNI), без регистра (как tester.conn_key на ПК). */
+    @SuppressWarnings("unchecked")
+    public String connKey() {
+        String sni = "";
+        Object ss = outbound == null ? null : outbound.get("streamSettings");
+        if (ss instanceof Map) {
+            for (String k : new String[]{"realitySettings", "tlsSettings"}) {
+                Object t = ((Map<String, Object>) ss).get(k);
+                if (sni.isEmpty() && t instanceof Map) {
+                    Object n = ((Map<String, Object>) t).get("serverName");
+                    sni = n == null ? "" : String.valueOf(n);
+                }
+            }
+        }
+        return (address == null ? "" : address.toLowerCase(java.util.Locale.ROOT)) + "|"
+                + sni.toLowerCase(java.util.Locale.ROOT);
+    }
 }

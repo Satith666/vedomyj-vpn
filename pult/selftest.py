@@ -561,6 +561,45 @@ def t_links_flags():
 
 # ---------- тесты: подписки ----------
 
+@case("Проверка серверов: не больше 2 подключений сразу к одному адресу и SNI, мёртвый адрес — коротко")
+def t_host_limiter():
+    import threading as th
+    mk = lambda i, host, sni: links.parse_link(
+        f"vless://11111111-1111-1111-1111-11111111111{i % 10}@{host}:{443 + i}?security=reality&pbk=K&sni={sni}"
+        f"&type=tcp#S{i}")
+    same = [mk(i, "one.example", "a.com") for i in range(8)]
+    other = [mk(i, "two.example", "b.com") for i in range(4)]
+    check(tester.conn_key(same[0]) == tester.conn_key(same[5]), "разные порты одного сервера — один адрес/SNI")
+    check(tester.conn_key(same[0]) != tester.conn_key(other[0]), "разные серверы — разные ключи")
+    lim = tester.HostLimiter(same + other)
+    now: dict = {}
+    peak: dict = {}
+    lock = th.Lock()
+
+    def work(srv):
+        k = tester.conn_key(srv)
+        with lock:
+            now[k] = now.get(k, 0) + 1
+            peak[k] = max(peak.get(k, 0), now[k])
+        time.sleep(0.05)
+        with lock:
+            now[k] -= 1
+    ts = [th.Thread(target=lim.run, args=(srv, work, srv)) for srv in same + other]
+    t0 = time.time()
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    check(peak[tester.conn_key(same[0])] <= tester.PER_HOST, f"к одному SNI сразу {peak}")
+    check(peak[tester.conn_key(other[0])] == tester.PER_HOST, "разные серверы проверяются параллельно")
+    check(time.time() - t0 < 1.0, "ограничитель не должен проверять всё по одному")
+    lim2 = tester.HostLimiter(same)
+    check(not lim2.looks_dead(same[3]), "сначала адрес не считается мёртвым")
+    for _ in range(tester.PER_HOST):
+        lim2.note(same[0], False)
+    check(lim2.looks_dead(same[3]), "после PER_HOST неудач подряд — короткая попытка")
+    lim2.note(same[1], True)
+    check(not lim2.looks_dead(same[3]), "хоть один ответ — проверяем как обычно")
+
+
 @case("Подписка: обычная, ссылки-приглашения, трафик и срок")
 def t_sub_basic():
     base = f"http://127.0.0.1:{WEB}/sub"

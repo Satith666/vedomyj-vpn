@@ -28,6 +28,9 @@ jobs:
       - name: Самопроверка
         run: python3 -m pult.selftest
 
+      - name: Большая проверка, круг 1 — версии, CRLF, секреты, фильтр отчёта
+        run: python3 build/bigcheck.py --round code --no-selftest --no-android
+
       - name: Изменения версии описаны
         run: |
           VER=$(python3 -c "import pult; print(pult.APP_VERSION)")
@@ -93,6 +96,22 @@ jobs:
         if: always()
         timeout-minutes: 10
         run: python3 build/e2e_live.py --rounds proxy
+
+      - name: Большая проверка, круг 2 — лаборатория с «цензором»
+        if: always() && matrix.os == 'ubuntu-latest'
+        timeout-minutes: 30
+        run: sudo python3 build/bigcheck.py --round lab
+
+      - name: Отчёт большой проверки
+        if: always() && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bigcheck-lab
+          path: |
+            bigcheck-report.txt
+            bigcheck-report.json
+            censor-lab.json
+          if-no-files-found: ignore
 
   android:
     name: Android
