@@ -905,9 +905,13 @@ def check_icmp(paths: xray.Paths) -> None:
             code = str(exc)[:120]
         tail = "" if code == 204 else " | " + " / ".join(
             f"{n}: " + " ; ".join(list(p.lines)[-3:])[-300:] for n, p in zip(("server", "client"), procs))
-        add("ok" if code == 204 else "warn", T("ICMP-туннель на этом компьютере: сайт открывается через «пинги»",
-                                               "ICMP tunnel on this computer: a site opens through “pings”"),
-            f"{code}, {time.time() - t0:.1f} s{tail}")
+        if code == 204:
+            add("ok", T("ICMP-туннель на этом компьютере: сайт открывается через «пинги»",
+                        "ICMP tunnel on this computer: a site opens through “pings”"), f"{code}, {time.time() - t0:.1f} s")
+        else:  # Windows не отдаёт «пинги» самому себе (127.0.0.1) в сырые сокеты — проверка только с настоящим сервером
+            add("info", T("ICMP-туннель: на одном компьютере не проверить — проверится при подключении к своему серверу",
+                          "ICMP tunnel: cannot be checked on one computer — it is checked when connecting to your server"),
+                f"{code}, {time.time() - t0:.1f} s{tail}")
     except xray.XrayError as exc:
         add("warn", T("ICMP-туннель: ядро не запустилось", "ICMP tunnel: the core did not start"), str(exc)[:300])
     finally:
