@@ -1824,7 +1824,7 @@ command -v python3 >/dev/null 2>&1 || pkg python3
 command -v python3 >/dev/null 2>&1 || fail sched_python
 systemctl stop vedomyj-sched >/dev/null 2>&1 || true
 G=nogroup; getent group nogroup >/dev/null 2>&1 || G=nobody
-mkdir -p $D/days; chmod 750 $D
+mkdir -p $D/days; chown root:$G $D; chmod 750 $D; chmod 700 $D/days  # служба (nobody) читает только config.json
 if [ "$MODE" = renew ]; then
   [ -f $D/keys ] || fail sched_renew
   . $D/keys
