@@ -208,7 +208,7 @@ def start_client(v: Variant, port: int, address: str = HOST_C) -> bool:
     srv = links.parse_link(link)
     if srv is None:
         return False
-    cfg = {"log": {"loglevel": "warning"},
+    cfg = {"log": {"loglevel": "info"},
            "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": port, "protocol": "socks",
                          "settings": {"udp": True, "ip": "127.0.0.1"}}],
            "outbounds": [dict(srv.outbound, tag="proxy")] + list(srv.extra_outbounds or [])}
@@ -219,8 +219,9 @@ def start_client(v: Variant, port: int, address: str = HOST_C) -> bool:
     if test.returncode != 0:
         print(f"[INFO] {v.name}: ядро не принимает настройки — {(test.stdout + test.stderr).strip()[-200:]}", flush=True)
         return False
-    v.proc = subprocess.Popen(["ip", "netns", "exec", CNS, pb.XRAY, "run", "-c", path], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, env=pb.ENV)
+    logf = open(os.path.join(TMP, f"censor-lab-{port}.log"), "w", encoding="utf-8")  # для разбора неудач
+    v.proc = subprocess.Popen(["ip", "netns", "exec", CNS, pb.XRAY, "run", "-c", path], stdout=logf,
+                              stderr=subprocess.STDOUT, env=pb.ENV)
     v.port = port
     return True
 
@@ -479,7 +480,15 @@ def main() -> int:
                     r = measure(alt)
                     table.setdefault(v.name, {})["ipban-v6"] = r
                     verdict(f"{title}: {v.name} — по IPv6 работает (основной вход слушает и IPv6)", r["works"],
-                            "" if r["works"] else f"пришло {r['dl_bytes']} байт")
+                            "" if r["works"] else f"пришло {r['dl_bytes']} байт, пинг {'есть' if r['ping'] else 'нет'}")
+                    if not r["works"]:
+                        try:
+                            tail = open(os.path.join(TMP, f"censor-lab-{alt_port}.log"), encoding="utf-8").read()[-600:]
+                        except OSError:
+                            tail = ""
+                        srv = sh("journalctl -u xray -n 8 --no-pager -o cat").stdout[-600:]
+                        print("[INFO] клиент Xray: " + tail.replace("\n", " | ") + "\n[INFO] сервер Xray: "
+                              + srv.replace("\n", " | "), flush=True)
                     stop_client(alt)
                     alt_port += 1
             elif prof == "burst":
