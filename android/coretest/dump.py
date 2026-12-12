@@ -76,6 +76,21 @@ elif mode == "services":
     print(canon([[[s["name"], s["domains"], bool(s.get("russian"))] for s in services.SERVICES], dpi.YOUTUBE_DOMAINS, dpi.DISCORD_DOMAINS]))
 elif mode == "vps":
     sys.stdout.write(vps.script())
+elif mode == "vpsv6":
+    r = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|ab12|cd34ef"
+    for extra in ("", "|2001:4860:4860::8888", "|2A01:4F8::1", "|fd00::1", "|::1", "|fe80::1", "|1.2.3.4", "|2001:db8::x",
+                  "|3fff::1", "|4000::1"):
+        try:
+            for link in vps.make_links("203.0.113.7", r + extra, "Мой"):
+                print(link)
+        except vps.VpsError:
+            print("ERR")
+        print("--")
+    for u in ("26.1.1|26.2.0", "26.1.1|26.2.0|2001:4860:4860::8888", "26.1.1|26.2.0|fd00::1", "x|y"):
+        try:
+            print(",".join(vps.parse_update(u)))
+        except vps.VpsError:
+            print("ERR")
 elif mode == "vproto":
     from pult import dialect, xray
     c = [0]

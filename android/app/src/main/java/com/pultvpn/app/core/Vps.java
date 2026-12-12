@@ -139,17 +139,22 @@ public final class Vps {
             + "XPATH=$(openssl rand -hex 6)\n"
             + "[ -n \"$UUID\" ] && [ -n \"$PRIV\" ] && [ -n \"$PUB\" ] || fail keys\n"
             + "say config\n"
+            + "# 1.38.3: the main entry listens on IPv4 and IPv6 at once (if the kernel has IPv6); the global IPv6 address\n"
+            + "# goes to the client as a spare entry (a ban of the IPv4 address often leaves IPv6 working)\n"
+            + "LISTEN=0.0.0.0\n"
+            + "[ -s /proc/net/if_inet6 ] && LISTEN=\"::\"\n"
+            + "IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)\n"
             + "mkdir -p /usr/local/etc/xray\n"
             + "cat > /usr/local/etc/xray/config.json <<JSON\n"
             + "{\n"
             + "  \"log\": {\"loglevel\": \"warning\"},\n"
             + "  \"inbounds\": [\n"
-            + "    {\"tag\": \"reality\", \"listen\": \"0.0.0.0\", \"port\": __PORT_TCP__, \"protocol\": \"vless\",\n"
+            + "    {\"tag\": \"reality\", \"listen\": \"$LISTEN\", \"port\": __PORT_TCP__, \"protocol\": \"vless\",\n"
             + "     \"settings\": {\"clients\": [{\"id\": \"$UUID\", \"flow\": \"xtls-rprx-vision\"}], \"decryption\": \"none\"},\n"
             + "     \"streamSettings\": {\"network\": \"tcp\", \"security\": \"reality\",\n"
             + "       \"realitySettings\": {\"dest\": \"__SNI__:443\", \"serverNames\": [\"__SNI__\"], \"privateKey\": \"$PRIV\", \"shortIds\": [\"$SID\"]}},\n"
             + "     \"sniffing\": {\"enabled\": true, \"destOverride\": [\"http\", \"tls\", \"quic\"], \"routeOnly\": true}},\n"
-            + "    {\"tag\": \"xhttp\", \"listen\": \"0.0.0.0\", \"port\": __PORT_XHTTP__, \"protocol\": \"vless\",\n"
+            + "    {\"tag\": \"xhttp\", \"listen\": \"$LISTEN\", \"port\": __PORT_XHTTP__, \"protocol\": \"vless\",\n"
             + "     \"settings\": {\"clients\": [{\"id\": \"$UUID\"}], \"decryption\": \"none\"},\n"
             + "     \"streamSettings\": {\"network\": \"xhttp\", \"xhttpSettings\": {\"path\": \"/$XPATH\"}, \"security\": \"reality\",\n"
             + "       \"realitySettings\": {\"dest\": \"__SNI__:443\", \"serverNames\": [\"__SNI__\"], \"privateKey\": \"$PRIV\", \"shortIds\": [\"$SID\"]}},\n"
@@ -159,7 +164,12 @@ public final class Vps {
             + "  \"routing\": {\"rules\": [{\"type\": \"field\", \"ip\": [\"geoip:private\"], \"outboundTag\": \"block\"}]}\n"
             + "}\n"
             + "JSON\n"
-            + "$XRAY run -test -c /usr/local/etc/xray/config.json >/dev/null 2>&1 || fail config\n"
+            + "if ! $XRAY run -test -c /usr/local/etc/xray/config.json >/dev/null 2>&1; then\n"
+            + "  [ \"$LISTEN\" = \"::\" ] || fail config\n"
+            + "  # IPv6 is there but not usable for listening - IPv4 only, as before\n"
+            + "  sed -i 's/\"listen\": \"::\"/\"listen\": \"0.0.0.0\"/' /usr/local/etc/xray/config.json; IP6=\"\"\n"
+            + "  $XRAY run -test -c /usr/local/etc/xray/config.json >/dev/null 2>&1 || fail config\n"
+            + "fi\n"
             + "say tune\n"
             + "if ! grep -q 'tcp_congestion_control=bbr' /etc/sysctl.conf 2>/dev/null; then\n"
             + "  printf 'net.core.default_qdisc=fq\\nnet.ipv4.tcp_congestion_control=bbr\\n' >> /etc/sysctl.conf\n"
@@ -178,7 +188,9 @@ public final class Vps {
             + "systemctl restart xray >/dev/null 2>&1\n"
             + "sleep 2\n"
             + "systemctl is-active --quiet xray || fail service\n"
-            + "echo \"PULT_RESULT:$UUID|$PUB|$SID|$XPATH\"\n";
+            + "# copy of the main entry (keys, friends) for \"move to a new server\" - kept encrypted on the owner's computer\n"
+            + "echo \"PULT_BACKUP:$(gzip -c /usr/local/etc/xray/config.json 2>/dev/null | base64 -w0 2>/dev/null)\"\n"
+            + "echo \"PULT_RESULT:$UUID|$PUB|$SID|$XPATH|$IP6\"\n";
 
     public static String script() {
         return SCRIPT.replace("__PORT_TCP__", String.valueOf(PORT_TCP)).replace("__PORT_XHTTP__", String.valueOf(PORT_XHTTP))
@@ -241,7 +253,11 @@ public final class Vps {
             + "systemctl is-active --quiet xray || fail service\n"
             + "PRIV=${OUT%%|*}; REST=${OUT#*|}; SID=${REST%%|*}; XPATH=${REST#*|}\n"
             + "PUB=$($XRAY x25519 -i \"$PRIV\" | grep -iE 'public|password' | grep -vi 'private' | head -n1 | sed 's/.*: *//' | tr -d ' \\r')\n"
-            + "echo \"PULT_RESULT:$TARGET|$PUB|$SID|$XPATH\"\n";
+            + "IP6=\"\"\n"
+            + "grep -q '\"listen\": \"::\"' \"$CFG\" && IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)\n"
+            + "# copy of the main entry (keys, friends) for \"move to a new server\" - kept encrypted on the owner's computer\n"
+            + "echo \"PULT_BACKUP:$(gzip -c /usr/local/etc/xray/config.json 2>/dev/null | base64 -w0 2>/dev/null)\"\n"
+            + "echo \"PULT_RESULT:$TARGET|$PUB|$SID|$XPATH|$IP6\"\n";
 
     // 1.35.1: панель своего сервера — те же скрипты, что в программе для Windows (сверяет coretest)
     static final String UPDATE_SCRIPT = "#!/bin/bash\n"
@@ -288,11 +304,34 @@ public final class Vps {
             + "  cp -f /usr/local/bin/xray.enigma-old \"$X\"; rm -f /usr/local/bin/xray.enigma-old; restart_all; fail newconfig\n"
             + "fi\n"
             + "rm -f /usr/local/bin/xray.enigma-old\n"
+            + "# 1.38.3: the main entry also on IPv6 (spare address); config with IPv6 not accepted - left as it was\n"
+            + "M=/usr/local/etc/xray/config.json\n"
+            + "IP6=\"\"\n"
+            + "if [ -s /proc/net/if_inet6 ] && [ -f \"$M\" ]; then\n"
+            + "  if ! grep -q '\"listen\": \"::\"' \"$M\"; then\n"
+            + "    cp -f \"$M\" \"$M.enigma-v4\"\n"
+            + "    python3 - \"$M\" <<'PY' 2>/dev/null || cp -f \"$M.enigma-v4\" \"$M\"\n"
+            + "import json, sys\n"
+            + "p = sys.argv[1]\n"
+            + "cfg = json.load(open(p))\n"
+            + "for ib in cfg.get(\"inbounds\", []):\n"
+            + "    if ib.get(\"tag\") in (\"reality\", \"xhttp\") and ib.get(\"listen\") == \"0.0.0.0\":\n"
+            + "        ib[\"listen\"] = \"::\"\n"
+            + "json.dump(cfg, open(p, \"w\"), indent=1)\n"
+            + "PY\n"
+            + "    XRAY_LOCATION_ASSET=/usr/local/share/xray \"$X\" run -test -c \"$M\" >/dev/null 2>&1 || cp -f \"$M.enigma-v4\" \"$M\"\n"
+            + "    rm -f \"$M.enigma-v4\"\n"
+            + "  fi\n"
+            + "  grep -q '\"listen\": \"::\"' \"$M\" && \\\n"
+            + "    IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)\n"
+            + "fi\n"
             + "say start\n"
             + "restart_all\n"
             + "sleep 2\n"
             + "systemctl is-active --quiet xray || fail service\n"
-            + "echo \"PULT_RESULT:${OLD:-?}|$(ver)\"\n";
+            + "# copy of the main entry (keys, friends) for \"move to a new server\" - kept encrypted on the owner's computer\n"
+            + "echo \"PULT_BACKUP:$(gzip -c /usr/local/etc/xray/config.json 2>/dev/null | base64 -w0 2>/dev/null)\"\n"
+            + "echo \"PULT_RESULT:${OLD:-?}|$(ver)|$IP6\"\n";
     static final String RESTART_SCRIPT = "#!/bin/bash\n"
             + "# Enigma: restarts Xray (and the extra Enigma services, if they are on).\n"
             + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
@@ -330,10 +369,51 @@ public final class Vps {
     public static String[] parseUpdate(String result) throws VpsError {
         String[] p = result.split("\\|", -1);
         String rx = "[0-9]{1,4}(\\.[0-9]{1,4}){1,3}";
-        if (p.length != 2 || !(p[0].matches(rx) || "?".equals(p[0])) || !(p[1].matches(rx) || "?".equals(p[1]))) {
+        if ((p.length != 2 && p.length != 3) || !(p[0].matches(rx) || "?".equals(p[0])) || !(p[1].matches(rx) || "?".equals(p[1]))) {
             throw new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
         }
-        return p;
+        return new String[]{p[0], p[1], p.length == 3 ? ipv6Of(p[2]) : ""}; // 1.38.3: третье — IPv6 сервера
+    }
+
+    /** IPv6 из ответа сервера — только публичный (2000::/3), как прислал сервер, строчными; иначе "" (как vps.ipv6_of). */
+    public static String ipv6Of(String text) {
+        String t = text == null ? "" : text.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!t.matches("[0-9a-f:]{2,39}") || !t.contains(":")) {
+            return "";
+        }
+        try {
+            byte[] b = java.net.InetAddress.getByName("[" + t + "]").getAddress(); // литерал: без запроса DNS
+            if (b.length != 16 || (b[0] & 0xE0) != 0x20) {
+                return "";
+            }
+        } catch (Exception e) {
+            return "";
+        }
+        return t;
+    }
+
+    public static final String V6_MARK = " · IPv6";
+
+    /** Запасные ссылки «· IPv6»: те же ключи, вместо IPv4 — IPv6 (основной вход, TCP и XHTTP), как vps.v6_links. */
+    public static List<String> v6Links(List<String> links, String host, String ip6) {
+        List<String> out = new ArrayList<String>();
+        String v6 = ipv6Of(ip6);
+        if (v6.isEmpty() || host.contains(":")) {
+            return out;
+        }
+        for (String link : links) {
+            int hash = link.indexOf('#');
+            String head = hash < 0 ? link : link.substring(0, hash);
+            String frag = hash < 0 ? "" : link.substring(hash + 1);
+            for (int port : new int[]{PORT_TCP, PORT_XHTTP}) {
+                String from = "@" + host + ":" + port + "?";
+                if (head.contains(from)) {
+                    out.add(head.replace(from, "@[" + v6 + "]:" + port + "?") + "#" + Text.quote(Text.unquote(frag) + V6_MARK));
+                    break;
+                }
+            }
+        }
+        return out;
     }
 
     public static String statusScript() {
@@ -426,7 +506,7 @@ public final class Vps {
 
     public static List<String> makeLinks(String host, String result, String name, String sni) throws VpsError {
         String[] parts = result.split("\\|", -1);
-        if (parts.length != 4) {
+        if (parts.length != 4 && parts.length != 5) { // 1.38.3: пятое поле — IPv6 сервера
             throw new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
         }
         String uuid = parts[0];
@@ -444,6 +524,7 @@ public final class Vps {
                 + Text.quote(name));
         links.add("vless://" + uuid + "@" + hp + ":" + PORT_XHTTP + "?type=xhttp&path=%2F" + path + "&" + common + "#"
                 + Text.quote(name + " · XHTTP"));
+        links.addAll(v6Links(new ArrayList<String>(links), host, parts.length == 5 ? parts[4] : ""));
         return links;
     }
 

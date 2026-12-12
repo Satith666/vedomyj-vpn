@@ -781,6 +781,9 @@ class UIServer:
                         str(a.get("user", "root")), str(a.get("name", "")))
         if action == "vps_status":
             return task("Свой сервер: проверка", e.vps_status, str(a.get("id", "")))
+        if action == "vps_move":
+            return task("Свой сервер: переезд на новый сервер", e.vps_move, str(a.get("id", "")), str(a.get("host", "")),
+                        a.get("port", 22), str(a.get("user", "root")))
         if action == "vps_update":
             return task("Свой сервер: обновляю Xray", e.vps_update, str(a.get("id", "")))
         if action == "vps_restart":

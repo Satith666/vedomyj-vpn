@@ -5022,6 +5022,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         key = h.get("key", "")
         entry = self._vps_entry(host, port, user, name)
         entry["key"] = key
+        ip6 = vps.ipv6_of(result.split("|")[4]) if result.count("|") == 4 else ""
+        if ip6:
+            entry["ip6"] = ip6
+        self._vps_store_backup(entry)
         self.save()
         added = self.add_servers("\n".join(links))
         self.log(f"Мастер своего сервера: сервер настроен и добавлен ({added} подключения). Проверяю его.")
@@ -5066,7 +5070,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Свои серверы для окна программы (без ключей друзей — их отдаёт только QR-код)."""
         return [{"id": h["id"], "name": h.get("name", ""), "host": h["host"], "port": h.get("port", 22),
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
-                 "key": bool(h.get("key")),
+                 "key": bool(h.get("key")), "ip6": bool(h.get("ip6")),
+                 "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
                  "sched": ({"left": int(h["sched"].get("until") or 0) - schedule.day_of(), "knock": bool(h["sched"].get("knock"))}
                            if isinstance(h.get("sched"), dict) and h["sched"].get("key") else None),
@@ -5184,6 +5189,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 raise Cancelled() from exc
             raise RuntimeError(f"{what}: {exc}") from exc
         finally:
+            self._vps_last_backup = vps.read_backup(out_path)  # 1.38.3: копия ключей для «Переезда»
             for path in (script_path, out_path, err_path):
                 try:
                     os.remove(path)
@@ -5242,9 +5248,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         h = self._vps_find(vps_id)
         result = self._vps_run(h, vps.panel_script("update"), "Xray на сервере не обновился", timeout=600)
         try:
-            old, new = vps.parse_update(result)
+            old, new, ip6 = vps.parse_update(result)
         except vps.VpsError as exc:
             raise RuntimeError(f"Xray на сервере не обновился: {exc}") from exc
+        self._vps_store_backup(h)
+        if ip6:
+            self._vps_add_v6(h, ip6)
         if old == new:
             self.log(f"Свой сервер «{h['name']}»: Xray уже последней версии ({new}).")
         else:
@@ -5256,6 +5265,121 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.save()
         self.notify("vps")
         return {"old": old, "new": new}
+
+    def _vps_add_v6(self, h: dict, ip6: str) -> int:
+        """1.38.3: у сервера есть IPv6 — запасные ссылки «· IPv6» к своим подключениям и ключам друзей
+        (те же ключи, другой адрес: бан адреса IPv4 часто оставляет IPv6 рабочим). → сколько добавлено себе."""
+        h["ip6"] = ip6
+        mine = [s.link for s in self.servers if f"@{h['host']}:" in s.link]
+        new = [l for l in vps.v6_links(mine, h["host"], ip6) if l not in mine]
+        added = self.add_servers("\n".join(new)) if new else 0
+        for fr in h.get("friends") or []:
+            links = list(fr.get("links") or [])
+            extra = [l for l in vps.v6_links(links, h["host"], ip6) if l not in links]
+            if extra:
+                fr["links"] = links + extra
+        self.save()
+        if added:
+            self.log(f"Свой сервер «{h.get('name')}»: добавлен запасной вход по IPv6 ({added} подключения). "
+                     "Если адрес IPv4 заблокируют, программа попробует IPv6. Друзьям — новый QR в «Поделиться».")
+        return added
+
+    # ---------- «Переезд сервера» (1.38.3) ----------
+
+    VPS_MOVE_DROP = ("awg", "awg_peers", "xdns", "icmp", "sched", "proto", "status")
+
+    def _vps_backup_path(self, h: dict) -> str:
+        return os.path.join(self.paths.data_dir, f"vps-{re.sub(r'[^0-9a-z]', '', str(h.get('id', '')))}.backup")
+
+    def _vps_store_backup(self, h: dict) -> bool:
+        """Копия ключей основного входа из последнего сеанса на сервере — в файл, зашифрованной (как пароли).
+        Это секрет (закрытый ключ Reality): в журналы, отчёты и «Поделиться» не попадает."""
+        text, self._vps_last_backup = getattr(self, "_vps_last_backup", ""), ""
+        if not text or not h.get("id") or h.get("bridge_of"):
+            return False
+        try:
+            cfg = vps.parse_backup(text)
+            data = secure.protect(json.dumps(cfg, separators=(",", ":")).encode("utf-8"))
+            path = self._vps_backup_path(h)
+            with open(path + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(path + ".tmp", path)
+            return True
+        except (vps.VpsError, OSError, secure.SecureError) as exc:
+            self.log(f"Свой сервер «{h.get('name')}»: копия ключей для переезда не сохранилась ({exc}).")
+            return False
+
+    def _vps_load_backup(self, h: dict) -> dict:
+        try:
+            with open(self._vps_backup_path(h), "rb") as f:
+                return vps.parse_backup_json(secure.unprotect(f.read()))
+        except (OSError, secure.SecureError, ValueError, vps.VpsError) as exc:
+            raise RuntimeError("Копии ключей этого сервера нет — переезд с теми же ключами невозможен. "
+                               "Её делает программа при установке, «Обновить» или ключе для друга, пока сервер "
+                               "доступен.") from exc
+
+    def vps_move(self, vps_id: str, host: str, port, user: str) -> list[str]:
+        """Перенести свой сервер на новый VPS с теми же ключами: у тебя и у друзей меняется только адрес.
+        Свой протокол, «Расписание», ICMP, DNS-туннель и AmneziaWG на новом сервере ставятся заново кнопками."""
+        h = self._vps_find(vps_id)
+        if h.get("bridge_of"):
+            raise RuntimeError("Мост переносить не нужно — поставь новый мост через основной сервер.")
+        try:
+            host, port, user = vps.check_input(host, port, user)
+        except vps.VpsError as exc:
+            raise RuntimeError(str(exc)) from exc
+        cfg = self._vps_load_backup(h)
+        preset = vps.preset_from_backup(cfg)
+        old_host = h["host"]
+        if host == old_host:
+            raise RuntimeError("Это тот же адрес — переезжать некуда. Если сервер переустановили, используй мастер.")
+        self.log(f"Переезд сервера «{h.get('name')}»: ставлю те же ключи на новый сервер.")
+        target = self._vps_known(host, port, user)
+        result = self._vps_run(target, vps.script(preset), "Новый сервер не настроился", timeout=900)
+        parts = result.split("|")
+        if not parts or parts[0] != preset["uuid"]:
+            raise RuntimeError("Новый сервер не настроился: ключи на нём не совпали с прежними.")
+        # ссылки: прежний адрес → новый; старые запасные IPv6 — убрать, новые — добавить
+        old_ip6 = h.get("ip6", "")
+        new_ip6 = vps.ipv6_of(parts[4]) if len(parts) == 5 else ""
+
+        def move_links(links: list[str]) -> list[str]:
+            out = []
+            for link in links:
+                if old_ip6 and f"@[{old_ip6}]:" in link:
+                    continue
+                if f"@{old_host}:{vps.PORT_TCP}?" in link or f"@{old_host}:{vps.PORT_XHTTP}?" in link:
+                    out.append(link.replace(f"@{old_host}:", f"@{host}:", 1))
+            return out + vps.v6_links(out, host, new_ip6)
+
+        mine_old = [s.link for s in self.servers if s.sub_id == "manual"
+                    and (f"@{old_host}:" in s.link or (old_ip6 and f"@[{old_ip6}]:" in s.link))]
+        mine_new = move_links(mine_old)
+        dropped = len(mine_old) - len([l for l in mine_old if not (old_ip6 and f"@[{old_ip6}]:" in l)
+                                       and (f":{vps.PORT_TCP}?" in l or f":{vps.PORT_XHTTP}?" in l)])
+        gone = set(mine_old)
+        self.settings["manual_links"] = [x for x in self.settings.get("manual_links", []) if x.strip() not in gone]
+        self._rebuild_servers()
+        added = self.add_servers("\n".join(mine_new)) if mine_new else 0
+        for fr in h.get("friends") or []:
+            fr["links"] = move_links(fr.get("links") or [])
+        for k in self.VPS_MOVE_DROP:
+            h.pop(k, None)
+        h.update({"host": host, "port": port, "user": user, "key": target.get("key", ""), "ip6": new_ip6})
+        if not new_ip6:
+            h.pop("ip6", None)
+        self._vps_store_backup(h)
+        self.save()
+        self.log(f"Переезд сервера «{h.get('name')}» готов: {added} подключения с прежними ключами на новом адресе."
+                 + (f" Убрано {dropped} подключений к прежнему адресу (свой протокол, «Расписание» и т.п.) — "
+                    "поставь их заново кнопками сервера." if dropped else "")
+                 + " Друзьям — новый QR в «Поделиться» (ключи у них прежние, меняется только адрес).")
+        self.notify("servers")
+        self.notify("vps")
+        mine = [s for s in self.servers if s.link in mine_new]
+        if mine:
+            self.test_all(mine)
+        return mine_new
 
     def vps_restart(self, vps_id: str) -> None:
         h = self._vps_find(vps_id)
@@ -5297,6 +5421,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             raise RuntimeError(f"Ключ для друга не создан: {exc}") from exc
         friend = {"id": result.split("|")[0], "name": name, "ts": int(time.time()), "links": links}
         friends.append(friend)
+        self._vps_store_backup(h)
         self.save()
         self.log(f"Свой сервер «{h['name']}»: создан ключ для «{name}». QR-код — в разделе «Поделиться».")
         self.notify("vps", friend="friend:" + friend["id"], name=name)
@@ -5585,6 +5710,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             raise RuntimeError("Этот ключ уже удалён.")
         self._vps_run(h, vps.friend_script("remove", friend_id), "Ключ не удалён")
         h["friends"] = [f for f in h["friends"] if f["id"] != friend_id]
+        self._vps_store_backup(h)
         self.save()
         self.log(f"Свой сервер «{h['name']}»: ключ «{friend.get('name', '')}» удалён — по нему больше не подключиться.")
         self.notify("vps")
@@ -5596,6 +5722,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if not any(x.get("host") == h["host"] for x in self.settings["vps_hosts"] if x.get("id") != vps_id):
             vps.forget_hostkey(h["host"], int(h.get("port", 22)))
         self.settings["vps_hosts"] = [h for h in self.settings["vps_hosts"] if h.get("id") != vps_id]
+        try:
+            os.remove(self._vps_backup_path(h))
+        except OSError:
+            pass
         self.save()
         self.notify("vps")
 

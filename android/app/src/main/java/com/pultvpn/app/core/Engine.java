@@ -2494,6 +2494,54 @@ public final class Engine {
     }
 
     /** Добавить серверы и сразу их проверить. */
+    /** Как _vps_add_v6 на ПК: запасные ссылки «· IPv6» к своим подключениям этого сервера и ключам друзей. */
+    @SuppressWarnings("unchecked")
+    int vpsAddV6(Map<String, Object> h, String ip6) {
+        String host = Json.str(h, "host");
+        List<String> mine = new ArrayList<String>();
+        List<String> fresh = new ArrayList<String>();
+        synchronized (lock) {
+            h.put("ip6", ip6);
+            for (Object o : Json.list(settings, "manual_links")) {
+                if (o instanceof String && ((String) o).contains("@" + host + ":")) {
+                    mine.add((String) o);
+                }
+            }
+            for (String l : Vps.v6Links(mine, host, ip6)) {
+                if (!mine.contains(l)) {
+                    fresh.add(l);
+                }
+            }
+            for (Object fo : Json.list(h, "friends")) {
+                if (fo instanceof Map) {
+                    Map<String, Object> fr = (Map<String, Object>) fo;
+                    List<String> links = new ArrayList<String>();
+                    for (Object x : Json.list(fr, "links")) {
+                        if (x instanceof String) {
+                            links.add((String) x);
+                        }
+                    }
+                    for (String l : Vps.v6Links(new ArrayList<String>(links), host, ip6)) {
+                        if (!links.contains(l)) {
+                            links.add(l);
+                        }
+                    }
+                    fr.put("links", new ArrayList<Object>(links));
+                }
+            }
+        }
+        int added = fresh.isEmpty() ? 0 : addServers(String.join("\n", fresh));
+        if (added > 0) {
+            String name = Json.str(h, "name");
+            log("Свой сервер «" + name + "»: добавлен запасной вход по IPv6 (" + added + " подключения). Если адрес IPv4 "
+                    + "заблокируют, программа попробует IPv6. Друзьям — новый QR в «Поделиться».",
+                    "Own server “" + name + "”: a spare IPv6 entry was added (" + added + " connections). If the IPv4 address "
+                    + "gets blocked, the app will try IPv6. For friends — a new QR in “Share”.");
+        }
+        saveSettings();
+        return added;
+    }
+
     public int addServers(String text) {
         int added = addServersQuiet(text);
         if (added > 0) {
@@ -6563,6 +6611,9 @@ public final class Engine {
                         log("Свой сервер «" + name + "»: Xray обновлён " + v[0] + " → " + v[1] + ". Ключи и настройки прежние.",
                                 "Own server “" + name + "”: Xray updated " + v[0] + " → " + v[1] + ". Keys and settings are the same.");
                         say(Text.t("Xray обновлён: ", "Xray updated: ") + v[1], "ok");
+                    }
+                    if (!v[2].isEmpty()) {
+                        vpsAddV6(h, v[2]); // 1.38.3: сервер слушает и IPv6 — запасные ссылки «· IPv6»
                     }
                 } else if (restart) {
                     log("Свой сервер «" + name + "»: Xray перезапущен.", "Own server “" + name + "”: Xray restarted.");

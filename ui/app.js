@@ -1810,6 +1810,8 @@ function renderVpsBox() {
       if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
       vpsAct("vps_update", b.dataset.vmore);
     } },
+    ...((vpsList.find(h => h.id === b.dataset.vmore) || {}).can_move ? [{ icon: "routes", label: t("vps_move"),
+      run: () => vpsMoveModal(b.dataset.vmore) }] : []),
     { icon: "refresh", label: t("vps_restart"), run: () => vpsAct("vps_restart", b.dataset.vmore) },
     { icon: "power", label: t("vps_reboot"), run: async () => {
       if (!await confirmModal(t("vps_reboot"), t("vps_reboot_text"), t("vps_reboot_go"))) return;
@@ -1942,6 +1944,30 @@ function vpsXdnsModal(h) {
       const d = dom();
       if (!/^[^.\s]+\.[^.\s]+/.test(d)) return showModalError(t("vps_xdns_need"));
       const r = await act("vps_xdns", { id: h.id, domain: "t." + d }, { quiet: true });
+      if (!r.ok) return showModalError(r.error);
+      closeModal();
+      toast(t("vw_started"), "info", 12000);
+    });
+  });
+}
+
+function vpsMoveModal(id) {
+  openModal(`<h2>${t("vps_move")}</h2><p class="modal-text">${t("vps_move_text")}</p>
+    <div class="form-grid" style="padding:0">
+      <label class="field"><span>${t("vps_move_host")}</span><input class="input" id="mvHost" placeholder="203.0.113.30" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>${t("vw_port")}</span><input class="input" id="mvPort" value="22" inputmode="numeric"></label>
+      <label class="field"><span>${t("vw_user")}</span><input class="input" id="mvUser" value="root" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <p class="hint" style="margin:0">${icon("lock", "inline-ico soft")}${t("vps_pass_note")}</p>
+    <div class="modal-error" id="mErr" hidden></div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-close>${t("cancel")}</button>
+      <button class="btn btn-primary" id="mOk">${t("vps_move_go")}</button></div>`, m => {
+    m.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", closeModal));
+    m.querySelector("#mOk").addEventListener("click", async () => {
+      const host = $("#mvHost").value.trim();
+      if (!host) return showModalError(t("vw_need_host"));
+      const r = await act("vps_move", { id, host, port: $("#mvPort").value.trim() || "22", user: $("#mvUser").value.trim() || "root" },
+        { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
       toast(t("vw_started"), "info", 12000);

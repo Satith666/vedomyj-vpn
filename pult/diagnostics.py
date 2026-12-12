@@ -481,6 +481,7 @@ def secrets_of(e) -> set:
         out.update((p.get("host", ""), p.get("user", ""), p.get("pass", "")))
     for h in s.get("vps_hosts") or []:
         out.add(str(h.get("host", "")))
+        out.add(str(h.get("ip6", "")))  # 1.38.3: запасной адрес IPv6 — тоже адрес сервера
         sc = h.get("sched") if isinstance(h.get("sched"), dict) else {}  # 1.38: секрет расписания и ключи
         out.update(str(sc.get(k) or "") for k in ("key", "uid", "pw", "enc"))
         out.update(str(x) for x in sc.get("links") or [])

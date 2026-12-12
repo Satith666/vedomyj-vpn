@@ -3253,6 +3253,83 @@ def t_geo_file():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Переезд сервера (1.38.3): копия ключей хранится зашифрованной, новый сервер — с теми же ключами, меняется адрес")
+def t_vps_move():
+    import base64 as _b64
+    import gzip as _gz
+    from pult import secure
+    owner, friend = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", "4f1c2a9e-1b2c-4d5e-8f90-1234567890ab"
+    priv = "Bq3x-" * 8 + "Zk9"
+    cfg = {"inbounds": [
+        {"tag": "reality", "listen": "::", "settings": {"clients": [{"id": owner, "flow": "xtls-rprx-vision"},
+                                                                   {"id": friend, "flow": "xtls-rprx-vision"}]},
+         "streamSettings": {"realitySettings": {"privateKey": priv, "shortIds": ["ab12"], "serverNames": [vps.SNI]}}},
+        {"tag": "xhttp", "settings": {"clients": [{"id": owner}, {"id": friend}]},
+         "streamSettings": {"xhttpSettings": {"path": "/cd34ef"}}}]}
+    blob = _b64.b64encode(_gz.compress(json.dumps(cfg).encode())).decode()
+    check(vps.parse_backup(blob)["inbounds"][0]["tag"] == "reality", "копия разбирается")
+    for junk in ("zzz", _b64.b64encode(b"not gzip").decode(),
+                 _b64.b64encode(_gz.compress(b'{"inbounds": []}')).decode()):
+        try:
+            vps.parse_backup(junk)
+            check(False, "мусорная копия должна отклоняться")
+        except vps.VpsError:
+            pass
+    body = vps.script(vps.preset_from_backup(cfg))
+    check(f'UUID="{owner}"' in body and f'PRIV="{priv}"' in body and body.count(friend) == 2
+          and "$XRAY uuid" not in body and "x25519)" not in body, "скрипт переезда ставит прежние ключи и друзей")
+    old_backend = secure.BACKEND
+    secure.BACKEND = (lambda b: b"ENC" + b[::-1], lambda b: b[3:][::-1] if b[:3] == b"ENC" else b"")
+    res = f"{owner}|" + "A" * 43 + "|ab12|cd34ef"
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            mine = vps.make_links("198.51.100.4", res + "|2001:4860:4860::8888", "Home")
+            other = "vless://" + owner + "@198.51.100.4:40123?type=tcp&security=none#proto"
+            e.add_servers("\n".join(mine + [other]))
+            fl = vps.make_links("198.51.100.4", f"{friend}|" + "A" * 43 + "|ab12|cd34ef", "Home · Friend")
+            h = {"id": "mv1", "host": "198.51.100.4", "port": 22, "user": "root", "name": "Home", "ip6": "2001:4860:4860::8888",
+                 "friends": [{"id": friend, "name": "Friend", "links": fl}], "proto": {"port": 40123}, "icmp": {"ts": 1}}
+            e.settings["vps_hosts"] = [h]
+            e._vps_last_backup = blob
+            check(e._vps_store_backup(h), "копия сохранена")
+            raw = open(e._vps_backup_path(h), "rb").read()
+            check(raw.startswith(b"ENC") and priv.encode() not in raw, "копия на диске зашифрована")
+            check(e.vps_view()[0]["can_move"], "в окне есть «Переехать»")
+            seen = {}
+
+            def fake_run(target, body, what, timeout=300.0):
+                seen["host"], seen["body"] = target["host"], body
+                e._vps_last_backup = blob
+                return res + "|2001:4860:4860::8844"
+            e._vps_run = fake_run
+            new = e.vps_move("mv1", "203.0.113.50", 22, "root")
+            check(seen["host"] == "203.0.113.50" and f'PRIV="{priv}"' in seen["body"], "ставится на новый адрес с прежним ключом")
+            links_now = [x.link for x in e.servers]
+            check(not any("198.51.100.4" in x or "2001:4860:4860::8888" in x for x in links_now),
+                  f"ссылок на прежний адрес не осталось: {links_now}")
+            check(len(new) == 4 and sum("@203.0.113.50:" in x for x in new) == 2
+                  and sum("[2001:4860:4860::8844]" in x for x in new) == 2, f"новые ссылки (и IPv6): {new}")
+            check(all(owner in x for x in new), "ключ владельца прежний")
+            fr = e.settings["vps_hosts"][0]["friends"][0]["links"]
+            check(all(friend in x and ("@203.0.113.50:" in x or "@[2001:4860:4860::8844]:" in x) for x in fr)
+                  and len(fr) == 4, f"у друга — новый адрес: {fr}")
+            hh = e.settings["vps_hosts"][0]
+            check(hh["host"] == "203.0.113.50" and "proto" not in hh and "icmp" not in hh
+                  and hh["ip6"] == "2001:4860:4860::8844", "прочие службы — заново, адрес сменён")
+            try:
+                e.vps_move("mv1", "203.0.113.50", 22, "root")
+                check(False, "переезд на тот же адрес отклоняется")
+            except RuntimeError:
+                pass
+            e.vps_forget("mv1")
+            check(not os.path.exists(os.path.join(tmp, "data", "vps-mv1.backup"))
+                  and not any(n.endswith(".backup") for n in os.listdir(e.paths.data_dir)), "забыть сервер — удалить копию")
+        finally:
+            secure.BACKEND = old_backend
+            e.shutdown()
+
+
 @case("Коды проблем (1.38.2): у каждой проблемы в коде есть код, коды не повторяются, FAQ.md совпадает с таблицей")
 def t_problem_codes():
     from pult import codes
@@ -5344,7 +5421,7 @@ def t_vps_panel():
     wk = vps.with_key(vps.status_script(), pub)
     check(wk.startswith("#!/bin/bash\n# Enigma: passwordless") and wk.count(pub) == 3 and "/proc/loadavg" in wk,
           "ключ дописывается в начале скрипта, после #!")
-    check(vps.parse_update("26.11.9|26.12.1") == ("26.11.9", "26.12.1") and vps.parse_update("?|26.12.1")[0] == "?",
+    check(vps.parse_update("26.11.9|26.12.1") == ("26.11.9", "26.12.1", "") and vps.parse_update("?|26.12.1")[0] == "?",
           "версии после обновления")
     for bad in ("1|2|3", "26.1;rm|1.2", ""):
         try:
@@ -5479,6 +5556,31 @@ def t_vps():
         check(False, "мусорный ответ сервера должен отклоняться")
     except vps.VpsError:
         pass
+    # 1.38.3: запасной вход по IPv6 — только публичный адрес, те же ключи, в квадратных скобках
+    res4 = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|" + "A" * 43 + "|ab12|cd34ef"
+    check(len(vps.make_links("203.0.113.7", res4, "Home")) == 2, "без IPv6 — две ссылки, как раньше")
+    l6 = vps.make_links("203.0.113.7", res4 + "|2001:4860:4860::8888", "Home")
+    check(len(l6) == 4 and "@[2001:4860:4860::8888]:443?" in l6[2] and l6[2].endswith("%20%C2%B7%20IPv6"),
+          f"ссылки IPv6: {l6[2:]}")
+    v6 = links.parse_link(l6[3])
+    check(v6 and v6.address == "2001:4860:4860::8888" and "IPv6" in v6.name, "ссылка IPv6 разбирается")
+    for junk in ("fd00::1", "::1", "fe80::1", "1.2.3.4", "2001:4860::8888; rm -rf /", "zzz"):
+        check(len(vps.make_links("203.0.113.7", res4 + "|" + junk, "x")) == 2, f"не публичный IPv6 не берётся: {junk}")
+    check(vps.parse_update("26.1.1|26.2.0") == ("26.1.1", "26.2.0", "")
+          and vps.parse_update("26.1.1|26.2.0|2001:4860:4860::8888")[2] == "2001:4860:4860::8888", "ответ обновления")
+    with tempfile.TemporaryDirectory() as tmp6:
+        e6 = make_engine(tmp6)
+        try:
+            e6.add_servers("\n".join(l6[:2]))
+            h6 = {"id": "v6test", "host": "203.0.113.7", "name": "Home", "friends": [{"id": "f", "name": "Friend",
+                                                                                     "links": l6[:2]}]}
+            e6.settings["vps_hosts"] = [h6]
+            check(e6._vps_add_v6(h6, "2001:4860:4860::8888") == 2 and len(h6["friends"][0]["links"]) == 4
+                  and h6["ip6"] == "2001:4860:4860::8888", "IPv6 добавлен себе и в ключ друга")
+            check(e6._vps_add_v6(h6, "2001:4860:4860::8888") == 0 and len(h6["friends"][0]["links"]) == 4,
+                  "повторное «Обновить» не плодит дубли")
+        finally:
+            e6.shutdown()
     # скрипты для своего сервера: состояние и ключи для друзей
     for body in (vps.status_script(), vps.friend_script("add"),
                  vps.friend_script("remove", "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab")):

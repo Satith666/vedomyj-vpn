@@ -17,7 +17,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 IS_WINDOWS = sys.platform == "win32"
 SNI = "www.microsoft.com"  # сайт, под который маскируется сервер (Reality)
@@ -86,17 +86,22 @@ SID=$(openssl rand -hex 8)
 XPATH=$(openssl rand -hex 6)
 [ -n "$UUID" ] && [ -n "$PRIV" ] && [ -n "$PUB" ] || fail keys
 say config
+# 1.38.3: the main entry listens on IPv4 and IPv6 at once (if the kernel has IPv6); the global IPv6 address
+# goes to the client as a spare entry (a ban of the IPv4 address often leaves IPv6 working)
+LISTEN=0.0.0.0
+[ -s /proc/net/if_inet6 ] && LISTEN="::"
+IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)
 mkdir -p /usr/local/etc/xray
 cat > /usr/local/etc/xray/config.json <<JSON
 {
   "log": {"loglevel": "warning"},
   "inbounds": [
-    {"tag": "reality", "listen": "0.0.0.0", "port": __PORT_TCP__, "protocol": "vless",
+    {"tag": "reality", "listen": "$LISTEN", "port": __PORT_TCP__, "protocol": "vless",
      "settings": {"clients": [{"id": "$UUID", "flow": "xtls-rprx-vision"}], "decryption": "none"},
      "streamSettings": {"network": "tcp", "security": "reality",
        "realitySettings": {"dest": "__SNI__:443", "serverNames": ["__SNI__"], "privateKey": "$PRIV", "shortIds": ["$SID"]}},
      "sniffing": {"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true}},
-    {"tag": "xhttp", "listen": "0.0.0.0", "port": __PORT_XHTTP__, "protocol": "vless",
+    {"tag": "xhttp", "listen": "$LISTEN", "port": __PORT_XHTTP__, "protocol": "vless",
      "settings": {"clients": [{"id": "$UUID"}], "decryption": "none"},
      "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "/$XPATH"}, "security": "reality",
        "realitySettings": {"dest": "__SNI__:443", "serverNames": ["__SNI__"], "privateKey": "$PRIV", "shortIds": ["$SID"]}},
@@ -106,7 +111,12 @@ cat > /usr/local/etc/xray/config.json <<JSON
   "routing": {"rules": [{"type": "field", "ip": ["geoip:private"], "outboundTag": "block"}]}
 }
 JSON
-$XRAY run -test -c /usr/local/etc/xray/config.json >/dev/null 2>&1 || fail config
+if ! $XRAY run -test -c /usr/local/etc/xray/config.json >/dev/null 2>&1; then
+  [ "$LISTEN" = "::" ] || fail config
+  # IPv6 is there but not usable for listening - IPv4 only, as before
+  sed -i 's/"listen": "::"/"listen": "0.0.0.0"/' /usr/local/etc/xray/config.json; IP6=""
+  $XRAY run -test -c /usr/local/etc/xray/config.json >/dev/null 2>&1 || fail config
+fi
 say tune
 if ! grep -q 'tcp_congestion_control=bbr' /etc/sysctl.conf 2>/dev/null; then
   printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' >> /etc/sysctl.conf
@@ -125,7 +135,9 @@ systemctl enable xray >/dev/null 2>&1 || true
 systemctl restart xray >/dev/null 2>&1
 sleep 2
 systemctl is-active --quiet xray || fail service
-echo "PULT_RESULT:$UUID|$PUB|$SID|$XPATH"
+# copy of the main entry (keys, friends) for "move to a new server" - kept encrypted on the owner's computer
+echo "PULT_BACKUP:$(gzip -c /usr/local/etc/xray/config.json 2>/dev/null | base64 -w0 2>/dev/null)"
+echo "PULT_RESULT:$UUID|$PUB|$SID|$XPATH|$IP6"
 """
 
 
@@ -187,7 +199,11 @@ sleep 2
 systemctl is-active --quiet xray || fail service
 PRIV=${OUT%%|*}; REST=${OUT#*|}; SID=${REST%%|*}; XPATH=${REST#*|}
 PUB=$($XRAY x25519 -i "$PRIV" | grep -iE 'public|password' | grep -vi 'private' | head -n1 | sed 's/.*: *//' | tr -d ' \r')
-echo "PULT_RESULT:$TARGET|$PUB|$SID|$XPATH"
+IP6=""
+grep -q '"listen": "::"' "$CFG" && IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)
+# copy of the main entry (keys, friends) for "move to a new server" - kept encrypted on the owner's computer
+echo "PULT_BACKUP:$(gzip -c /usr/local/etc/xray/config.json 2>/dev/null | base64 -w0 2>/dev/null)"
+echo "PULT_RESULT:$TARGET|$PUB|$SID|$XPATH|$IP6"
 """
 
 
@@ -263,11 +279,34 @@ if [ "$bad" = 1 ]; then
   cp -f /usr/local/bin/xray.enigma-old "$X"; rm -f /usr/local/bin/xray.enigma-old; restart_all; fail newconfig
 fi
 rm -f /usr/local/bin/xray.enigma-old
+# 1.38.3: the main entry also on IPv6 (spare address); config with IPv6 not accepted - left as it was
+M=/usr/local/etc/xray/config.json
+IP6=""
+if [ -s /proc/net/if_inet6 ] && [ -f "$M" ]; then
+  if ! grep -q '"listen": "::"' "$M"; then
+    cp -f "$M" "$M.enigma-v4"
+    python3 - "$M" <<'PY' 2>/dev/null || cp -f "$M.enigma-v4" "$M"
+import json, sys
+p = sys.argv[1]
+cfg = json.load(open(p))
+for ib in cfg.get("inbounds", []):
+    if ib.get("tag") in ("reality", "xhttp") and ib.get("listen") == "0.0.0.0":
+        ib["listen"] = "::"
+json.dump(cfg, open(p, "w"), indent=1)
+PY
+    XRAY_LOCATION_ASSET=/usr/local/share/xray "$X" run -test -c "$M" >/dev/null 2>&1 || cp -f "$M.enigma-v4" "$M"
+    rm -f "$M.enigma-v4"
+  fi
+  grep -q '"listen": "::"' "$M" && \
+    IP6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -viE '^(f[cd]|fe80)' | head -n1)
+fi
 say start
 restart_all
 sleep 2
 systemctl is-active --quiet xray || fail service
-echo "PULT_RESULT:${OLD:-?}|$(ver)"
+# copy of the main entry (keys, friends) for "move to a new server" - kept encrypted on the owner's computer
+echo "PULT_BACKUP:$(gzip -c /usr/local/etc/xray/config.json 2>/dev/null | base64 -w0 2>/dev/null)"
+echo "PULT_RESULT:${OLD:-?}|$(ver)|$IP6"
 """
 
 RESTART_SCRIPT = r"""#!/bin/bash
@@ -304,13 +343,13 @@ def panel_script(action: str) -> str:
     return scripts[action]
 
 
-def parse_update(result: str) -> tuple[str, str]:
-    """«старая|новая» версия Xray после обновления."""
+def parse_update(result: str) -> tuple[str, str, str]:
+    """«старая|новая» версия Xray после обновления и (1.38.3) IPv6-адрес сервера, если вход слушает IPv6."""
     parts = result.split("|")
     rx = r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}"
-    if len(parts) != 2 or not all(re.fullmatch(rx, p) or p == "?" for p in parts):
+    if len(parts) not in (2, 3) or not all(re.fullmatch(rx, p) or p == "?" for p in parts[:2]):
         raise VpsError("сервер прислал непонятный ответ")
-    return parts[0], parts[1]
+    return parts[0], parts[1], (ipv6_of(parts[2]) if len(parts) == 3 else "")
 
 
 # ---------- вход без пароля (1.35) ----------
@@ -486,9 +525,103 @@ class VpsError(RuntimeError):
     pass
 
 
-def script() -> str:
-    return (SCRIPT.replace("__PORT_TCP__", str(PORT_TCP)).replace("__PORT_XHTTP__", str(PORT_XHTTP))
-            .replace("__SNI__", SNI))
+_KEYGEN = """UUID=$($XRAY uuid | tr -d ' \\r\\n')
+KEYS=$($XRAY x25519)
+PRIV=$(echo "$KEYS" | grep -i 'private' | head -n1 | sed 's/.*: *//' | tr -d ' \\r')
+PUB=$(echo "$KEYS" | grep -iE 'public|password' | grep -vi 'private' | head -n1 | sed 's/.*: *//' | tr -d ' \\r')
+SID=$(openssl rand -hex 8)
+XPATH=$(openssl rand -hex 6)"""
+
+
+def script(preset: dict | None = None) -> str:
+    """Скрипт мастера. preset (1.38.3, «Переезд сервера») — ключи прежнего сервера из его копии: новый сервер
+    получает те же ключи и тех же друзей, у всех меняется только адрес. Значения проверены preset_from_backup."""
+    body = SCRIPT
+    sni = SNI
+    if preset:
+        assert body.count(_KEYGEN) == 1
+        body = body.replace(_KEYGEN, (
+            f'UUID="{preset["uuid"]}"\nPRIV="{preset["priv"]}"\n'
+            f"PUB=$($XRAY x25519 -i \"$PRIV\" | grep -iE 'public|password' | grep -vi 'private' | head -n1 "
+            f"| sed 's/.*: *//' | tr -d ' \\r')\n"
+            f'SID="{preset["sid"]}"\nXPATH="{preset["xpath"]}"'))
+        extra_r = "".join(f', {{"id": "{u}", "flow": "xtls-rprx-vision"}}' for u in preset["friends"])
+        extra_x = "".join(f', {{"id": "{u}"}}' for u in preset["friends"])
+        body = body.replace('"clients": [{"id": "$UUID", "flow": "xtls-rprx-vision"}]',
+                            f'"clients": [{{"id": "$UUID", "flow": "xtls-rprx-vision"}}{extra_r}]', 1)
+        body = body.replace('"clients": [{"id": "$UUID"}]', f'"clients": [{{"id": "$UUID"}}{extra_x}]', 1)
+        sni = preset["sni"]
+    return (body.replace("__PORT_TCP__", str(PORT_TCP)).replace("__PORT_XHTTP__", str(PORT_XHTTP))
+            .replace("__SNI__", sni))
+
+
+# ---------- «Переезд сервера» (1.38.3): копия ключей основного входа ----------
+# Пока сервер доступен, программа держит у себя (зашифрованной) копию настроек основного входа: ключи Reality,
+# свой ключ и ключи друзей. Сервер заблокировали — новый VPS ставится с теми же ключами: у тебя и у друзей
+# в ссылках меняется только адрес. Остальное (свой протокол, «Расписание», ICMP, DNS-туннель, AmneziaWG) на новом
+# сервере ставится заново, кнопками, как в первый раз.
+
+BACKUP_SCRIPT = r"""#!/bin/bash
+# Enigma: a copy of the main entry settings (keys, friends) - kept encrypted on the owner's computer for a move
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+C=/usr/local/etc/xray/config.json
+[ -f "$C" ] || fail noxray
+command -v gzip >/dev/null 2>&1 && command -v base64 >/dev/null 2>&1 || fail install
+echo "PULT_RESULT:$(gzip -c "$C" | base64 -w0)"
+"""
+
+
+def backup_script() -> str:
+    return BACKUP_SCRIPT
+
+
+def parse_backup(result: str) -> dict:
+    """Ответ BACKUP_SCRIPT → настройки основного входа (проверено, что это они и что ключи на месте)."""
+    import base64
+    import gzip
+    import json
+    try:
+        raw = gzip.decompress(base64.b64decode(result.strip(), validate=True))
+        if len(raw) > 1 << 20:
+            raise ValueError
+        cfg = json.loads(raw.decode("utf-8"))
+    except (ValueError, OSError):
+        raise VpsError("сервер прислал непонятный ответ") from None
+    preset_from_backup(cfg)  # бросит VpsError, если ключей нет
+    return cfg
+
+
+def parse_backup_json(data: bytes) -> dict:
+    """Расшифрованная копия из файла программы → настройки (с той же проверкой ключей)."""
+    import json
+    try:
+        cfg = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise VpsError("копия ключей повреждена") from None
+    preset_from_backup(cfg)
+    return cfg
+
+
+def preset_from_backup(cfg: dict) -> dict:
+    """Из копии настроек — ключи для переезда; каждое значение — по строгому шаблону (они попадут в скрипт)."""
+    try:
+        ib = {x.get("tag"): x for x in cfg["inbounds"]}
+        rl, xh = ib["reality"], ib["xhttp"]
+        rs = rl["streamSettings"]["realitySettings"]
+        clients = [c["id"] for c in rl["settings"]["clients"]]
+        preset = {"uuid": clients[0], "priv": rs["privateKey"], "sid": (rs.get("shortIds") or [""])[0],
+                  "xpath": xh["streamSettings"]["xhttpSettings"]["path"].lstrip("/"),
+                  "sni": (rs.get("serverNames") or [SNI])[0], "friends": clients[1:]}
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise VpsError("в копии нет ключей основного входа") from None
+    ok = (re.fullmatch(_RX_UUID, preset["uuid"]) and re.fullmatch(r"[A-Za-z0-9_\-]{40,50}", preset["priv"])
+          and re.fullmatch(r"[0-9a-f]{2,16}", preset["sid"]) and re.fullmatch(r"[0-9a-f]{4,32}", preset["xpath"])
+          and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", preset["sni"]) and len(preset["friends"]) <= 64
+          and all(isinstance(u, str) and re.fullmatch(_RX_UUID, u) for u in preset["friends"]))
+    if not ok:
+        raise VpsError("в копии нет ключей основного входа")
+    return preset
 
 
 # ---------- мост через российский сервер (1.23) ----------
@@ -716,21 +849,73 @@ def read_progress(out_path: str) -> tuple[str, str, str]:
     return step, error, result
 
 
+ALLOW_LOCAL_V6 = False  # только для проверок: принять и не публичный IPv6 (::1, fd…)
+
+
+def ipv6_of(text: str) -> str:
+    """IPv6-адрес из ответа сервера — только публичный (глобальные адреса 2000::/3), в том виде, как прислал сервер
+    (строчными); иначе пусто. Правило одно с телефоном (Vps.ipv6Of)."""
+    import ipaddress
+    t = (text or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f:]{2,39}", t):
+        return ""
+    try:
+        ip = ipaddress.IPv6Address(t)
+    except ValueError:
+        return ""
+    if ip in ipaddress.IPv6Network("2000::/3") or (ALLOW_LOCAL_V6 and (ip.is_loopback or ip.is_private)):
+        return t
+    return ""
+
+
+V6_MARK = " · IPv6"
+
+
+def v6_links(links: list[str], host: str, ip6: str) -> list[str]:
+    """Запасные ссылки «· IPv6»: те же ключи, вместо адреса IPv4 — IPv6 (основной вход, TCP и XHTTP)."""
+    ip6 = ipv6_of(ip6)
+    if not ip6 or ":" in host:
+        return []
+    out = []
+    for link in links:
+        head, sep, frag = link.partition("#")
+        for port in (PORT_TCP, PORT_XHTTP):
+            if f"@{host}:{port}?" in head:
+                out.append(head.replace(f"@{host}:{port}?", f"@[{ip6}]:{port}?") + "#" + quote(unquote(frag) + V6_MARK))
+                break
+    return out
+
+
+def read_backup(out_path: str) -> str:
+    """Строка PULT_BACKUP (копия настроек основного входа) из вывода скрипта или пусто."""
+    try:
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("PULT_BACKUP:"):
+                    return line[12:].strip()
+    except OSError:
+        pass
+    return ""
+
+
 def make_links(host: str, result: str, name: str, sni: str = SNI) -> list[str]:
-    """Ссылки на свой сервер. Значения из ответа сервера проверяются по строгим шаблонам."""
+    """Ссылки на свой сервер. Значения из ответа сервера проверяются по строгим шаблонам.
+    1.38.3: пятое поле — IPv6 сервера; тогда добавляются запасные ссылки «· IPv6»."""
     parts = result.split("|")
-    if len(parts) != 4:
+    if len(parts) not in (4, 5):
         raise VpsError("сервер прислал непонятный ответ")
-    uuid, pub, sid, path = parts
+    uuid, pub, sid, path = parts[:4]
+    ip6 = parts[4] if len(parts) == 5 else ""
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", uuid) or not re.fullmatch(r"[A-Za-z0-9_\-]{40,50}", pub) \
             or not re.fullmatch(r"[0-9a-f]{2,16}", sid) or not re.fullmatch(r"[0-9a-f]{4,32}", path):
         raise VpsError("сервер прислал непонятный ответ")
     hp = f"[{host}]" if ":" in host else host
     common = f"security=reality&pbk={pub}&fp=chrome&sni={sni}&sid={sid}"
-    return [
+    main = [
         f"vless://{uuid}@{hp}:{PORT_TCP}?type=tcp&{common}&flow=xtls-rprx-vision#{quote(name)}",
         f"vless://{uuid}@{hp}:{PORT_XHTTP}?type=xhttp&path=%2F{path}&{common}#{quote(name + ' · XHTTP')}",
     ]
+    return main + v6_links(main, host, ip6)
 
 
 def wait(proc: subprocess.Popen, out_path: str, on_step, should_stop, timeout: float = 900.0) -> str:

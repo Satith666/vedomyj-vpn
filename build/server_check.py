@@ -858,13 +858,40 @@ def main() -> int:
                 print("       | " + ln[9:][:200])
     if not res:
         return 1
-    main_links = vps.make_links("127.0.0.1", res, "CI")
+    # 1.38.3: копия ключей для «Переезда» — в том же выводе; установка «с прежними ключами» даёт те же ключи
+    backup = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_BACKUP:")), "")
+    try:
+        preset = vps.preset_from_backup(vps.parse_backup(backup))
+        ok(preset["uuid"] == res.split("|")[0], "Мастер прислал копию ключей для переезда")
+        again = subprocess.run(["bash", "-s"], input=vps.script(preset), capture_output=True, text=True, timeout=900)
+        res2 = next((ln[12:] for ln in again.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        ok(res2.split("|")[:4] == res.split("|")[:4], "Переезд: установка с прежними ключами — ключи и ссылки те же",
+           "" if res2 else again.stdout[-300:])
+    except vps.VpsError as exc:
+        ok(False, "Мастер прислал копию ключей для переезда", str(exc))
+    main_links = vps.make_links("127.0.0.1", res, "CI")[:2]
     procs = []
     try:
         for i, link in enumerate(main_links):
             procs.append(client(link, 20800 + i, f"клиент {i + 1}"))
             code = via_proxy(20800 + i)
             ok(code == 204, f"Подключение к своему серверу ({'TCP' if i == 0 else 'XHTTP'})", f"ответ {code}")
+        # 1.38.3: основной вход слушает и IPv6 — запасной адрес, когда адрес IPv4 заблокирован
+        if os.path.exists("/proc/net/if_inet6") and os.path.getsize("/proc/net/if_inet6") > 0:
+            listen = sh(f"ss -ltnH 'sport = :{vps.PORT_TCP}'").stdout
+            ok("[::]" in listen or "*:" in listen, "Основной вход слушает и IPv6", listen.strip()[:120])
+            vps.ALLOW_LOCAL_V6 = True
+            try:
+                v6 = vps.v6_links(main_links, "127.0.0.1", "::1")
+            finally:
+                vps.ALLOW_LOCAL_V6 = False
+            ok(len(v6) == 2, "Ссылки «· IPv6» строятся из тех же ключей", str(len(v6)))
+            for i, link in enumerate(v6):
+                procs.append(client(link, 20860 + i, f"клиент IPv6 {i + 1}"))
+                code = via_proxy(20860 + i)
+                ok(code == 204, f"Подключение к своему серверу по IPv6 ({'TCP' if i == 0 else 'XHTTP'})", f"ответ {code}")
+        else:
+            print("[INFO] IPv6 на этой машине выключен — проверка входа по IPv6 пропущена")
         # 2. мост: те же настройки, что пишет скрипт моста, — на соседних портах этой же машины
         uuid = subprocess.run([XRAY, "uuid"], capture_output=True, text=True).stdout.strip()
         keys = subprocess.run([XRAY, "x25519"], capture_output=True, text=True).stdout

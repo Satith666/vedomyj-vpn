@@ -83,6 +83,25 @@ public class Dump {
         if (mode.equals("vps")) {
             out.print(Vps.script());
         }
+        if (mode.equals("vpsv6")) { // 1.38.3: ссылки своего сервера и IPv6 — как vps.make_links
+            String vr = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|ab12|cd34ef";
+            for (String extra : new String[]{"", "|2001:4860:4860::8888", "|2A01:4F8::1", "|fd00::1", "|::1", "|fe80::1",
+                    "|1.2.3.4", "|2001:db8::x", "|3fff::1", "|4000::1"}) {
+                try {
+                    for (String l : Vps.makeLinks("203.0.113.7", vr + extra, "Мой")) out.println(l);
+                } catch (Vps.VpsError e) {
+                    out.println("ERR");
+                }
+                out.println("--");
+            }
+            for (String u : new String[]{"26.1.1|26.2.0", "26.1.1|26.2.0|2001:4860:4860::8888", "26.1.1|26.2.0|fd00::1", "x|y"}) {
+                try {
+                    out.println(String.join(",", Vps.parseUpdate(u)));
+                } catch (Vps.VpsError e) {
+                    out.println("ERR");
+                }
+            }
+        }
         if (mode.equals("sched")) {
             String key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
             Schedule.Drbg drbg = new Schedule.Drbg(Schedule.key(key), "x");
@@ -432,7 +451,7 @@ public class Dump {
                 out.print(Vps.panelScript(act));
             }
             String[] u = Vps.parseUpdate("26.11.9|26.12.1");
-            out.println(Json.canonical(Json.arr(u[0], u[1])));
+            out.println(Json.canonical(Json.arr(u[0], u[1], u[2])));
         }
         if (mode.equals("codes")) {
             for (String k : new String[]{"connect", "sub_expire:a", "subalert_traffic_b", "sub_c", "servers", "whitelist", "zzz"}) {

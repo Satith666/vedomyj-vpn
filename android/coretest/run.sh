@@ -19,6 +19,8 @@ for m in proxies siteentry; do
   python3 dump.py $m < $m.txt > "$OUT/p_$m.txt"
   if cmp -s "$OUT/j_$m.txt" "$OUT/p_$m.txt"; then echo "[OK]   Сверка с Windows: $m"; else echo "[FAIL] Сверка с Windows: $m"; diff "$OUT/p_$m.txt" "$OUT/j_$m.txt" | head -20; fail=1; fi
 done
+a=$($J Dump vpsv6 < /dev/null); b=$(python3 dump.py vpsv6 < /dev/null)
+if [ "$a" = "$b" ]; then echo "[OK]   Сверка с Windows: ссылки своего сервера и IPv6"; else echo "[FAIL] Сверка с Windows: ссылки своего сервера и IPv6"; fail=1; fi
 a=$($J Dump codes < /dev/null); b=$(python3 dump.py codes < /dev/null)
 if [ "$a" = "$b" ]; then echo "[OK]   Сверка с Windows: коды проблем"; else echo "[FAIL] Сверка с Windows: коды проблем"; fail=1; fi
 a=$($J Dump services < /dev/null); b=$(python3 dump.py services < /dev/null)

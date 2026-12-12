@@ -40,7 +40,8 @@ import proto_bench as pb  # noqa: E402
 from pult import links  # noqa: E402
 
 CNS, WNS = pb.CNS, pb.WNS
-HOST_C, ALT_C = pb.HOST_C, "10.231.0.3"   # основной адрес сервера и запасной (как IPv6 или второй IP у VPS)
+HOST_C, ALT_C = pb.HOST_C, "10.231.0.3"   # основной адрес сервера и запасной (второй IP у VPS)
+V6_C, V6_CL = "fd77::1", "fd77::2"        # 1.38.3: IPv6 сервера и клиента в лаборатории (бан IPv4 не трогает IPv6)
 WEB_IP, WEB_PORT, ECHO_PORT = pb.WEB_IP, 8080, 9999
 DL_N, UL_N, SOAK_N = 1 << 20, 256 * 1024, 64 * 1024
 TMP = tempfile.gettempdir()
@@ -194,10 +195,14 @@ class Variant:
         self.name, self.kind, self.link, self.expect_dead = name, kind, link, expect_dead
         self.port = 0
         self.proc: subprocess.Popen | None = None
+        self.main = False  # основной вход сервера (он слушает и IPv6)
 
 
 def start_client(v: Variant, port: int, address: str = HOST_C) -> bool:
-    link = v.link.replace(HOST_C, address) if address != HOST_C else v.link
+    if address != HOST_C:
+        link = v.link.replace(f"@{HOST_C}:", f"@[{address}]:" if ":" in address else f"@{address}:")
+    else:
+        link = v.link
     srv = links.parse_link(link)
     if srv is None:
         return False
@@ -302,6 +307,7 @@ def variants() -> list[Variant]:
         out.append(Variant(name, kind, link))
     for name, link in pb.main_links():
         out.append(Variant(name.replace(" (для сравнения)", ""), "tcp", link))
+        out[-1].main = True
     return out
 
 
@@ -348,6 +354,8 @@ def main() -> int:
        300)
     pb.setup_net()
     sh(f"ip addr add {ALT_C}/24 dev vbc0")
+    sh(f"ip -6 addr add {V6_C}/64 dev vbc0 nodad")
+    ns(f"ip -6 addr add {V6_CL}/64 dev vbc1 nodad")
     ns("sysctl -qw net.netfilter.nf_conntrack_acct=1")
     path = os.path.join(TMP, "censor-lab-web.py")
     with open(path, "w", encoding="utf-8") as f:
@@ -439,6 +447,18 @@ def main() -> int:
                     r = measure(alt)
                     table.setdefault(v.name, {})["ipban-alt"] = r
                     verdict(f"{title}: {v.name} — по запасному адресу работает", r["works"],
+                            "" if r["works"] else f"пришло {r['dl_bytes']} байт")
+                    stop_client(alt)
+                    alt_port += 1
+                for v in [x for x in live if x.main]:  # 1.38.3: запасной вход «· IPv6» — те же ключи
+                    alt = Variant(v.name + " (IPv6)", v.kind, v.link)
+                    if not start_client(alt, alt_port, V6_C):
+                        alt_port += 1
+                        continue
+                    time.sleep(1.5)
+                    r = measure(alt)
+                    table.setdefault(v.name, {})["ipban-v6"] = r
+                    verdict(f"{title}: {v.name} — по IPv6 работает (основной вход слушает и IPv6)", r["works"],
                             "" if r["works"] else f"пришло {r['dl_bytes']} байт")
                     stop_client(alt)
                     alt_port += 1
