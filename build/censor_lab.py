@@ -199,10 +199,12 @@ class Variant:
 
 
 def start_client(v: Variant, port: int, address: str = HOST_C) -> bool:
-    if address != HOST_C:
-        link = v.link.replace(f"@{HOST_C}:", f"@[{address}]:" if ":" in address else f"@{address}:")
-    else:
+    if address == HOST_C:
         link = v.link
+    elif ":" in address:  # IPv6 — только основной вход: адрес в скобках после @
+        link = v.link.replace(f"@{HOST_C}:", f"@[{address}]:")
+    else:  # второй IPv4: везде (у «Своего UDP» адрес есть и внутри маскировки)
+        link = v.link.replace(HOST_C, address)
     srv = links.parse_link(link)
     if srv is None:
         return False
@@ -354,8 +356,15 @@ def main() -> int:
        300)
     pb.setup_net()
     sh(f"ip addr add {ALT_C}/24 dev vbc0")
+    # на новых veth IPv6 бывает выключен по умолчанию (net.ipv6.conf.default.disable_ipv6) — включаем явно
+    sh("sysctl -qw net.ipv6.conf.vbc0.disable_ipv6=0")
+    ns("sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.vbc1.disable_ipv6=0 net.ipv6.conf.lo.disable_ipv6=0")
     sh(f"ip -6 addr add {V6_C}/64 dev vbc0 nodad")
     ns(f"ip -6 addr add {V6_CL}/64 dev vbc1 nodad")
+    time.sleep(1)
+    p6 = ns(f"ping -6 -c1 -W2 {V6_C}")
+    print(f"[INFO] IPv6 в лаборатории: {'есть связь' if p6.returncode == 0 else 'нет связи — ' + (p6.stdout + p6.stderr).strip()[-160:]}"
+          f"; на сервере: {sh('ip -6 -o addr show dev vbc0').stdout.strip()[:120] or 'адреса нет'}", flush=True)
     ns("sysctl -qw net.netfilter.nf_conntrack_acct=1")
     path = os.path.join(TMP, "censor-lab-web.py")
     with open(path, "w", encoding="utf-8") as f:
