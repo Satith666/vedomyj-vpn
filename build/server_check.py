@@ -380,6 +380,96 @@ def icmp_check() -> None:
         sh("systemctl disable --now vedomyj-icmp 2>/dev/null; ip netns del icmpc; ip link del vic0 2>/dev/null")
 
 
+def sched_check() -> None:
+    """1.38: «Расписание» и «Стук в дверь» по-настоящему: скрипт мастера ставит службы на эту машину; клиенты —
+    «другие компьютеры» (сетевые пространства). Без стука порты закрыты; после стука открыты только стучавшему;
+    повтор чужого пакета не открывает; работают ссылки сегодняшнего и завтрашнего дня; «Продлить» сохраняет порты."""
+    from pult import schedule
+    nets = {"schc": ("vsc0", "vsc1", "10.232.0"), "schd": ("vsd0", "vsd1", "10.233.0")}
+    for ns, (a_, b_, net) in nets.items():
+        sh(f"ip netns del {ns} 2>/dev/null; ip link del {a_} 2>/dev/null")
+        sh(f"ip netns add {ns}; ip link add {a_} type veth peer name {b_}; ip link set {b_} netns {ns}; "
+           f"ip addr add {net}.1/24 dev {a_}; ip link set {a_} up; ip netns exec {ns} ip addr add {net}.2/24 dev {b_}; "
+           f"ip netns exec {ns} ip link set {b_} up; ip netns exec {ns} ip link set lo up")
+    key, uid, pw = schedule.new_key(), subprocess.run([XRAY, "uuid"], capture_output=True, text=True).stdout.strip(), vps.xdns_password()
+    procs = []
+
+    def tcp_open(ns: str, host: str, port: int) -> bool:
+        return sh(f"ip netns exec {ns} timeout 4 bash -c 'echo > /dev/tcp/{host}/{port}'").returncode == 0
+
+    def run_ns(ns: str, cmd: str) -> subprocess.CompletedProcess:
+        return sh(f"cd {ROOT} && ip netns exec {ns} python3 -c \"{cmd}\"")
+
+    try:
+        t0 = time.time()
+        out = subprocess.run(["bash", "-s"], input=vps.sched_script(key, uid, pw, knock=True), capture_output=True,
+                             text=True, timeout=900)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        ok(bool(res), f"Расписание: скрипт мастера поставил службы ({time.time() - t0:.0f} с)", err or out.stderr[-300:])
+        if not res:
+            print(sh("cat /tmp/vedomyj-sched-test.log; journalctl -u vedomyj-sched -u vedomyj-knock -n 30 --no-pager").stdout[-2000:])
+            return
+        r = vps.parse_sched_result(res)
+        sched = {"key": key, "uid": uid, "pw": pw, "enc": r["enc"], "ports": r["ports"], "kp": r["kp"], "until": r["until"]}
+        perm = sh(f"stat -c '%a %U' {vps.SCHED_DIR}/keys {vps.SCHED_DIR}/config.json").stdout.split("\n")
+        ok(perm[0].strip() == "600 root" and perm[1].strip().startswith("640 root"), "Расписание: ключи и настройки закрыты от чужих", " / ".join(perm))
+        today = schedule.day_of()
+        tags = sh(f"grep -o 'sched-[0-9]*-tcp' {vps.SCHED_DIR}/config.json").stdout.split()
+        ok(sorted(tags) == [f"sched-{d}-tcp" for d in (today - 1, today, today + 1)], "Расписание: сервер держит вчера, сегодня и завтра", " ".join(tags))
+        ok(r["until"] >= today + schedule.DAYS - 1, "Расписание: дней в запасе — год", f"до дня {r['until']}, сегодня {today}")
+        timer = sh("systemctl is-enabled vedomyj-sched-day.timer").stdout.strip()
+        ok(timer == "enabled", "Расписание: каждую ночь сервер сам собирает новый день (таймер)", timer)
+        tport = r["ports"][schedule.slot(today)][0]
+        ok(not tcp_open("schc", "10.232.0.1", tport), "Стук в дверь: без стука порт расписания закрыт (сервер «пустой»)")
+        ok(tcp_open("schc", "10.232.0.1", 22) or sh("ss -Hltn | grep -q ':22 '").returncode != 0,
+           "Стук в дверь: SSH не закрывается")
+        # стук из «другого компьютера»; заодно запоминаем пакет, чтобы потом повторить его из третьего
+        pkt_file = os.path.join(tempfile.gettempdir(), "knock.bin")
+        k = run_ns("schc", f"from pult import schedule as s; import socket; p=s.knock_packet('{key}'); open('{pkt_file}','wb').write(p); "
+                           f"x=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); x.sendto(p, ('10.232.0.1', {r['kp']}))")
+        time.sleep(0.6)
+        ok(k.returncode == 0 and tcp_open("schc", "10.232.0.1", tport), "Стук в дверь: после стука порт открыт", k.stderr[-200:])
+        run_ns("schd", f"import socket; x=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); x.sendto(open('{pkt_file}','rb').read(), ('10.233.0.1', {r['kp']}))")
+        time.sleep(0.6)
+        ok(not tcp_open("schd", "10.233.0.1", tport), "Стук в дверь: повтор чужого пакета с другого адреса порт не открывает")
+        run_ns("schd", f"from pult import schedule as s; import socket; x=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); "
+                       f"x.sendto(s.knock_packet('{schedule.new_key()}'), ('10.233.0.1', {r['kp']}))")
+        time.sleep(0.6)
+        ok(not tcp_open("schd", "10.233.0.1", tport), "Стук в дверь: стук с чужим ключом не открывает")
+        # ссылки дня — как их собирает программа
+        for day, label in ((today, "сегодня"), (today + 1, "завтра")):
+            made = schedule.links_for(sched, "10.232.0.1", "CI", day)
+            for n, (kind, link) in enumerate(made):
+                port = 21820 + (day - today) * 10 + n
+                path = os.path.join(tempfile.gettempdir(), f"server-check-sched-{port}.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(xdns_client_cfg(link, port), f)
+                procs.append(subprocess.Popen(["ip", "netns", "exec", "schc", XRAY, "run", "-c", path],
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=ENV))
+                time.sleep(1.5)
+                rr = sh(f"ip netns exec schc curl -s -o /dev/null -w '%{{http_code}}' --max-time 30 -x http://127.0.0.1:{port} {URL}")
+                ok(rr.stdout.strip() == "204", f"Расписание ({label}, {kind.upper()}): сайт открывается после стука",
+                   f"ответ {rr.stdout.strip()}")
+        d1, d2 = schedule.dialect_for(key, today), schedule.dialect_for(key, today + 1)
+        ok(d1 != d2 and schedule.slot(today) != schedule.slot(today + 1), "Расписание: завтра другой вид и другие порты")
+        # «Продлить»: те же ключи и порты
+        out = subprocess.run(["bash", "-s"], input=vps.sched_script(key, uid, pw, knock=True, renew=True),
+                             capture_output=True, text=True, timeout=900)
+        res2 = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        r2 = vps.parse_sched_result(res2) if res2 else {}
+        ok(bool(r2) and r2["ports"] == r["ports"] and r2["enc"] == r["enc"], "Расписание: «Продлить» оставляет ключи и порты",
+           next((ln for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), ""))
+    finally:
+        for p in procs:
+            p.terminate()
+        sh("systemctl disable --now vedomyj-sched vedomyj-knock vedomyj-sched-day.timer 2>/dev/null")
+        left = sh("iptables -S INPUT | grep -c vknock").stdout.strip()
+        ok(left in ("", "0"), "Расписание остановлено — правила стука убраны", f"правил осталось: {left}")
+        for ns, (a_, _b, _n) in nets.items():
+            sh(f"ip netns del {ns}; ip link del {a_} 2>/dev/null")
+
+
 class UdpTap:
     """Пересылка UDP с записью первых пакетов в обе стороны (что видит провайдер у варианта UDP)."""
 
@@ -780,6 +870,7 @@ def main() -> int:
             p.terminate()
     xdns_check()
     icmp_check()
+    sched_check()
     proto_check()
     panel_check(main_links)
     awg_check()

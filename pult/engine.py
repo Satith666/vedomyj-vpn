@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, quote
 
 from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
-from . import conflicts, geofile, links
+from . import conflicts, geofile, links, schedule
 from .links import Server, is_private_host, parse_link
 from .settings import Settings
 from .xray import Paths, XrayError, XrayProcess
@@ -214,7 +214,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     # ---------- проблемы (жёлтый значок в интерфейсе) ----------
 
     # 1.35: кнопка в карточке проблемы — только эти действия (окно шлёт их как обычные действия)
-    PROBLEM_ACTIONS = {"conflicts_stop": "Остановить", "dpi_redownload": "Скачать заново", "awg_from_file": "Взять из «Загрузок»",
+    PROBLEM_ACTIONS = {"sched_renew": "Продлить", "conflicts_stop": "Остановить", "dpi_redownload": "Скачать заново", "awg_from_file": "Взять из «Загрузок»",
                        "proto_rotate": "Сменить диалект"}
 
     def problem(self, key: str, title: str, detail: str = "", where: str = "", fix: str = "",
@@ -479,6 +479,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.settings["proxy_backup"] = None
         self.settings["proxy_backup_port"] = None
         self.load_cached()
+        try:
+            self._sched_refresh()  # 1.38: ссылки расписания на сегодня
+            self._sched_problems()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Расписание: {exc}")
         self._ads_removed()
         self._routing_migrate()
         self.awg_restore()
@@ -954,6 +959,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if not servers:
             self.log("Конфиги AmneziaWG проверяются включением: выбери его и нажми большую кнопку.")
             return 0
+        if any(self._sched_host_of(x) for x in servers):
+            self._sched_knock_all(force=True)  # 1.38: порты расписания открыты только после стука
+            time.sleep(0.4)
         if certpin.fill(servers, self._pins(), refresh=True):  # сертификат сервера мог смениться — снимаем заново
             self.save()
         if singbox.bridged(servers) and not self._ensure_singbox():
@@ -1756,6 +1764,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     def _start_with(self, server: Server, exe: str, wait: list[int], engine: str | None) -> None:
         s = self.settings
+        sh = self._sched_host_of(server)
+        if sh:  # 1.38: перед подключением к расписанию — постучать (порты открываются только после стука)
+            if self._sched_knock_host(sh):
+                time.sleep(0.4)
         tun_cfg = None
         if engine:
             if not self.tun_active:
@@ -5055,6 +5067,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
                  "key": bool(h.get("key")),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
+                 "sched": ({"left": int(h["sched"].get("until") or 0) - schedule.day_of(), "knock": bool(h["sched"].get("knock"))}
+                           if isinstance(h.get("sched"), dict) and h["sched"].get("key") else None),
                  "proto": int((h.get("proto") or {}).get("port") or 0),
                  "proto_ports": {k: int((h.get("proto") or {}).get(k) or 0) for k in ("http", "udp", "hop", "https", "quic")},
                  "awg_devices": [{"id": d["id"], "name": d.get("name", ""), "ts": d.get("ts", 0)} for d in h.get("awg_peers") or []],
@@ -5371,6 +5385,134 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.notify("vps")
         self.notify("servers")
         return name
+
+    # ---------- 1.38: «Расписание» и «Стук в дверь» (pult/schedule.py) ----------
+
+    def vps_sched(self, vps_id: str, knock: bool = True, renew: bool = False) -> str:
+        """Поставить (или продлить) расписание на свой сервер. renew — те же ключ, порты и ссылки, новые дни."""
+        h = self._vps_find(vps_id)
+        old = h.get("sched") or {}
+        if renew and not old.get("key"):
+            raise RuntimeError("Расписания на этом сервере ещё нет — сначала поставь его.")
+        key = old["key"] if renew else schedule.new_key()
+        uid = old["uid"] if renew else str(__import__("uuid").uuid4())
+        pw = old["pw"] if renew else vps.xdns_password()
+        knock = bool(old.get("knock")) if renew else bool(knock)
+        script = vps.sched_script(key, uid, pw, knock=knock, renew=renew)
+        result = self._vps_run(h, script, "Расписание не установилось", timeout=900.0)
+        try:
+            r = vps.parse_sched_result(result)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Расписание не установилось: {exc}") from exc
+        if renew and (r["ports"] != old.get("ports") or r["enc"] != old.get("enc")):
+            raise RuntimeError("Расписание не продлилось: у сервера другие ключи — поставь его заново.")
+        self._sched_drop_links(h)
+        h["sched"] = {"key": key, "uid": uid, "pw": pw, "enc": r["enc"], "ports": r["ports"], "kp": r["kp"],
+                      "until": r["until"], "knock": r["knock"], "ts": int(time.time()), "day": None, "links": []}
+        self.save()
+        if r["knock"]:
+            self._sched_knock_host(h)
+        self._sched_refresh(force=True)
+        name = h.get("name", "")
+        if renew and r["knock"]:
+            self.log(f"Свой сервер «{name}»: расписание продлено — вид протокола меняется сам каждый день, порты открываются только после стука.")
+        elif renew:
+            self.log(f"Свой сервер «{name}»: расписание продлено — вид протокола меняется сам каждый день.")
+        elif r["knock"]:
+            self.log(f"Свой сервер «{name}»: расписание установлено — вид протокола меняется сам каждый день, порты открываются только после стука.")
+        else:
+            self.log(f"Свой сервер «{name}»: расписание установлено — вид протокола меняется сам каждый день.")
+        self.notify("vps")
+        return h.get("name", "")
+
+    def sched_renew(self) -> str:
+        """Кнопка «Продлить» в «!»: сервер, у которого расписание кончается раньше всех."""
+        hosts = sorted(self._sched_hosts(), key=lambda h: int(h["sched"].get("until") or 0))
+        if not hosts:
+            raise RuntimeError("Расписания нет ни на одном своём сервере.")
+        return self.vps_sched(hosts[0]["id"], renew=True)
+
+    def _sched_drop_links(self, h: dict) -> None:
+        old = set((h.get("sched") or {}).get("links") or [])
+        if old:
+            self.settings["manual_links"] = [x for x in self.settings.get("manual_links", []) if x not in old]
+
+    def _sched_hosts(self) -> list[dict]:
+        return [h for h in self.settings.get("vps_hosts") or [] if isinstance(h.get("sched"), dict) and h["sched"].get("key")]
+
+    def _sched_refresh(self, force: bool = False) -> bool:
+        """Ссылки расписания на сегодня (в полночь по серверу — 04:00 по Москве — меняются сами). Если подключение
+        шло через вчерашнюю ссылку того же сервера — оно продолжается: сервер держит и вчерашний день; при следующем
+        переподключении берётся сегодняшняя. True — ссылки поменялись."""
+        changed = False
+        for h in self._sched_hosts():
+            sc = h["sched"]
+            day = schedule.effective_day(sc)
+            if not force and sc.get("day") == day and sc.get("links") \
+                    and all(x in self.settings.get("manual_links", []) for x in sc["links"]):
+                continue
+            try:
+                made = [link for _kind, link in schedule.links_for(sc, h.get("host", ""), h.get("name") or "VPS", day)]
+            except (ValueError, KeyError, vps.VpsError) as exc:
+                self.log(f"Расписание «{h.get('name', '')}»: ссылки не собрались ({exc}).")
+                continue
+            prev = [getattr(parse_link(x), "key", "") for x in sc.get("links") or []]
+            self._sched_drop_links(h)
+            saved = self.settings.setdefault("manual_links", [])
+            saved.extend(x for x in made if x not in saved)
+            sc["links"], sc["day"] = made, day
+            changed = True
+            # выбранный сервер — тот же вариант на сегодня (иначе выбор «потерялся» бы в полночь)
+            last = self.settings.get("last_server_key") or ""
+            if last and last in prev and prev.index(last) < len(made):
+                self.settings["last_server_key"] = getattr(parse_link(made[prev.index(last)]), "key", last)
+        if changed:
+            self._rebuild_servers()
+            self.save()
+            self.notify("servers")
+        return changed
+
+    def _sched_host_of(self, server) -> dict | None:
+        if not server:
+            return None
+        for h in self._sched_hosts():
+            sc = h["sched"]
+            ports = {p for slot in sc.get("ports") or [] for p in slot}
+            if server.address == h.get("host") and int(getattr(server, "port", 0) or 0) in ports:
+                return h
+        return None
+
+    def _sched_knock_host(self, h: dict) -> bool:
+        sc = h.get("sched") or {}
+        if not sc.get("knock") or not sc.get("kp"):
+            return False
+        bind = self._phys_ip if self.tun_active else ""
+        ok = schedule.knock(h.get("host", ""), int(sc["kp"]), sc["key"], bind_ip=bind)
+        sc["knocked"] = time.time()
+        return ok
+
+    def _sched_knock_all(self, force: bool = False) -> None:
+        """Постучать ко всем своим серверам со стуком (перед проверкой и подключением; потом — раз в 2 ч)."""
+        for h in self._sched_hosts():
+            sc = h["sched"]
+            if force or time.time() - float(sc.get("knocked") or 0) > schedule.KNOCK_EVERY:
+                self._sched_knock_host(h)
+
+    def _sched_problems(self) -> None:
+        """Через ~год дни расписания кончаются — за месяц напоминаем «Продлить» (одна кнопка, ссылки те же)."""
+        late = []
+        for h in self._sched_hosts():
+            left = int(h["sched"].get("until") or 0) - schedule.day_of()
+            if left < schedule.RENEW_LEFT:
+                late.append((h, left))
+        if late:
+            h, left = late[0]
+            self.problem("sched_renew", f"Расписание сервера «{h.get('name', '')}» скоро закончится",
+                         f"Дней осталось: {max(left, 0)}. После этого вид протокола перестанет меняться (сервер "
+                         "оставит последний день).", where="Свой сервер",
+                         fix="Нажми «Продлить» — ссылки и ключи останутся теми же.", action="sched_renew")
+        else:
+            self.resolve("sched_renew")
 
     def vps_proto(self, vps_id: str) -> str:
         """Свой протокол VEDOMYJ (эксперимент): шифрование VLESS + случайный диалект (pult/dialect.py) на отдельной
@@ -5821,6 +5963,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _monitor_tick(self, tick: int) -> None:
         """Одна секунда монитора. Отдельно от цикла — чтобы самопроверка могла «прокрутить» 10 минут за секунду."""
         ui = self.ui_clients > 0
+        if tick % 60 == 30 and self._sched_hosts():  # 1.38: новый день расписания, стук раз в 2 ч, «Продлить»
+            try:
+                self._sched_refresh()
+                self._sched_knock_all()
+                self._sched_problems()
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Расписание: {exc}")
         if not self.connected:
             # запасные проверяем через минуту после подключения (не в первые секунды), потом раз в 10 минут
             self._standby_at = time.time() - 540

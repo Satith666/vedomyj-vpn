@@ -1701,3 +1701,376 @@ def make_proto_links(host: str, res: dict, uuid: str, dial: dict, password: str,
         out.append(("quic", make_proto_quic_link(host, res["quic"], dial, password, res["pin"],
                                                  name + dialect.KIND_NAMES["quic"])))
     return out
+
+
+# ---------- 1.38: «Расписание» и «Стук в дверь» (pult/schedule.py) ----------
+# Отдельная служба Xray vedomyj-sched на 9 своих портах (3 набора по TCP, HTTP, UDP); основной Xray, свой протокол,
+# SSH — не трогаются. Настройки дней присылает программа (архив ~25 КБ), сервер каждую ночь сам собирает из них
+# вчера+сегодня+завтра. Стук — маленькая служба на Python (vedomyj-knock): открывает порты расписания на 12 ч для
+# адреса, приславшего подписанный пакет (iptables «recent»).
+
+SCHED_ERRORS = {
+    "sched_xray": "на сервере старое ядро Xray, а обновить его не вышло — у сервера нет доступа к GitHub",
+    "sched_ports": "на сервере не нашлось свободных портов для расписания",
+    "sched_keys": "Xray на сервере не создал ключ шифрования расписания",
+    "sched_days": "сервер не принял настройки дней расписания",
+    "sched_config": "Xray не принял настройки расписания",
+    "sched_service": "расписание на сервере не запустилось",
+    "sched_fw": "на сервере нет iptables, и его не удалось установить — стук в дверь не включить",
+    "sched_python": "на сервере нет Python 3, и его не удалось установить — стук в дверь не включить",
+    "sched_renew": "на сервере нет прежнего расписания — его нужно поставить заново",
+}
+ERRORS.update(SCHED_ERRORS)
+STEPS.update({"sched": "Ставлю расписание на сервер", "knock": "Включаю стук в дверь"})
+SCHED_DIR = "/usr/local/etc/xray-sched"
+SCHED_PORT_FIRST, SCHED_PORT_LAST = 40000, 59999
+
+KNOCK_DAEMON = r'''#!/usr/bin/env python3
+# VEDOMYJ VPN: "knock" service. One signed UDP packet (time + random number + HMAC-SHA256) opens the schedule
+# ports for the sender's address for 12 hours (iptables "recent" list vknock). Nothing is ever sent back.
+import hashlib, hmac, os, socket, struct, sys, time
+KEYS = "/usr/local/etc/xray-sched/keys"
+conf = {}
+for line in open(KEYS):
+    if "=" in line:
+        k, v = line.strip().split("=", 1)
+        conf[k] = v
+kkey = bytes.fromhex(conf["KNOCKKEY"])
+port = int(conf["KP"])
+seen = {}
+
+def valid(pkt, now):
+    if len(pkt) != 41 or pkt[0] != 1:
+        return False
+    body, mac = pkt[:-16], pkt[-16:]
+    if not hmac.compare_digest(hmac.new(kkey, body, hashlib.sha256).digest()[:16], mac):
+        return False
+    if abs(now - struct.unpack(">Q", body[1:9])[0]) > 120:
+        return False
+    for k in [k for k, v in seen.items() if now - v > 300]:
+        del seen[k]
+    nonce = body[9:25]
+    if nonce in seen:
+        return False
+    seen[nonce] = now
+    return True
+
+def allow(ip):
+    try:
+        with open("/proc/net/xt_recent/vknock", "w") as f:
+            f.write("+" + ip + "\n")
+    except OSError as exc:
+        print("allow failed:", exc, file=sys.stderr, flush=True)
+
+socks = []
+for fam, addr in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+    try:
+        s = socket.socket(fam, socket.SOCK_DGRAM)
+        if fam == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.bind((addr, port))
+        socks.append(s)
+    except OSError:
+        pass
+if not socks:
+    sys.exit("no socket")
+import selectors
+sel = selectors.DefaultSelector()
+for s in socks:
+    sel.register(s, selectors.EVENT_READ)
+while True:
+    for key, _ in sel.select():
+        try:
+            pkt, src = key.fileobj.recvfrom(256)
+        except OSError:
+            continue
+        if valid(pkt, time.time()):
+            ip = src[0]
+            if ip.startswith("::ffff:"):
+                ip = ip[7:]
+            allow(ip)
+'''
+
+SCHED_SCRIPT = r"""#!/bin/bash
+# VEDOMYJ VPN: "schedule" (the look of the own protocol changes every day by itself) + "knock" (the schedule ports
+# are closed to everyone except addresses that sent a signed knock). SSH and other services are not touched.
+say()  { echo "PULT_STEP:$1"; }
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+X=/usr/local/bin/xray
+D=__DIR__
+MODE=__MODE__
+NEED=__MIN__
+newer() { [ -n "$1" ] && [ "$(printf '%s\n%s\n' "$NEED" "$1" | sort -V | head -n1)" = "$NEED" ]; }
+say sched
+export DEBIAN_FRONTEND=noninteractive
+HAVE=$($X version 2>/dev/null | head -n1 | awk '{print $2}')
+if ! newer "$HAVE"; then
+  command -v curl >/dev/null 2>&1 || fail sched_xray
+  XI=https://github.com/XTLS/Xray-install/raw/main/install-release.sh
+  bash -c "$(curl -fsSL --retry 3 $XI)" @ install >/tmp/pult-xray-install.log 2>&1 \
+    || bash -c "$(curl -fsSL --retry 3 $XI)" @ install --version v26.11.9 >>/tmp/pult-xray-install.log 2>&1 || fail sched_xray
+  HAVE=$($X version 2>/dev/null | head -n1 | awk '{print $2}')
+  newer "$HAVE" || fail sched_xray
+fi
+pkg() {
+  if command -v apt-get >/dev/null 2>&1; then apt-get install -y -qq "$@" >/dev/null 2>&1
+  elif command -v dnf >/dev/null 2>&1; then dnf install -y -q "$@" >/dev/null 2>&1
+  elif command -v yum >/dev/null 2>&1; then yum install -y -q "$@" >/dev/null 2>&1; fi
+}
+command -v iptables >/dev/null 2>&1 || pkg iptables
+command -v iptables >/dev/null 2>&1 || fail sched_fw
+command -v python3 >/dev/null 2>&1 || pkg python3
+command -v python3 >/dev/null 2>&1 || fail sched_python
+systemctl stop vedomyj-sched >/dev/null 2>&1 || true
+G=nogroup; getent group nogroup >/dev/null 2>&1 || G=nobody
+mkdir -p $D/days; chmod 750 $D
+if [ "$MODE" = renew ]; then
+  [ -f $D/keys ] || fail sched_renew
+  . $D/keys
+else
+  rm -f $D/days/*.json
+  VE=$($X vlessenc 2>/dev/null)
+  ENCS=$(printf '%s\n' "$VE" | grep -o '"encryption": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+  DECS=$(printf '%s\n' "$VE" | grep -o '"decryption": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+  ENC=""; DEC=""; i=0
+  for e in $ENCS; do
+    i=$((i+1))
+    if [ ${#e} -lt 300 ]; then ENC=$e; DEC=$(printf '%s\n' "$DECS" | sed -n "${i}p"); break; fi
+  done
+  NRX='^mlkem768x25519plus\.native\.[a-z0-9]+\.[A-Za-z0-9_-]{20,}$'
+  printf '%s' "$ENC" | grep -qE "$NRX" || fail sched_keys
+  printf '%s' "$DEC" | grep -qE "$NRX" || fail sched_keys
+  TTL=$(printf '%s' "$DEC" | cut -d. -f3); DECKEY=$(printf '%s' "$DEC" | cut -d. -f4)
+  used=" "
+  tcp_busy() { ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE ":$1\$"; }
+  udp_busy() { ss -Hlun 2>/dev/null | awk '{print $4}' | grep -qE ":$1\$"; }
+  pick() {
+    n=0
+    while [ $n -lt 400 ]; do
+      p=$(( __FIRST__ + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % (__LAST__ - __FIRST__ + 1) ))
+      n=$((n+1))
+      case "$used" in *" $p "*) continue ;; esac
+      tcp_busy $p && continue; udp_busy $p && continue
+      used="$used$p "; echo $p; return 0
+    done
+    return 1
+  }
+  for v in S0T S0H S0U S1T S1H S1U S2T S2H S2U KP; do
+    p=$(pick) || fail sched_ports
+    eval "$v=$p"
+  done
+  umask 077
+  cat > $D/keys <<KEYS
+TTL=$TTL
+DECKEY=$DECKEY
+ENC=$ENC
+S0T=$S0T
+S0H=$S0H
+S0U=$S0U
+S1T=$S1T
+S1H=$S1H
+S1U=$S1U
+S2T=$S2T
+S2H=$S2H
+S2U=$S2U
+KP=$KP
+KNOCKKEY=__KNOCKKEY__
+KNOCK=__KNOCK__
+KEYS
+  umask 022
+fi
+chmod 600 $D/keys
+# day pieces from the app (a few dozen KB): days/<day>.json = "inbound,inbound,inbound"
+printf '%s' '__DAYS__' | base64 -d | tar xz -C $D/days 2>/dev/null || fail sched_days
+ls $D/days/*.json >/dev/null 2>&1 || fail sched_days
+for f in $D/days/*.json; do case "$(basename $f .json)" in ''|*[!0-9]*) rm -f "$f" ;; esac; done
+cat > /usr/local/sbin/vedomyj-sched-day <<'DAY'
+#!/bin/bash
+# VEDOMYJ VPN: builds today's config of the schedule service: yesterday + today + tomorrow (the day starts at
+# 01:00 UTC). After the last prepared day the service keeps the last days (the app asks to renew in time).
+D=/usr/local/etc/xray-sched
+X=/usr/local/bin/xray
+. $D/keys
+G=nogroup; getent group nogroup >/dev/null 2>&1 || G=nobody
+T=$(( ($(date +%s) - 3600) / 86400 ))
+L=$(ls $D/days | sed 's/\.json$//' | grep -E '^[0-9]+$' | sort -n | tail -n1)
+[ -n "$L" ] || exit 1
+[ $T -gt $L ] && T=$L
+{
+  printf '{"log":{"loglevel":"warning"},"inbounds":['
+  first=1
+  for d in $((T-1)) $T $((T+1)); do
+    [ -f $D/days/$d.json ] || continue
+    [ $first = 1 ] || printf ','
+    cat $D/days/$d.json; first=0
+  done
+  printf '],"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"block","protocol":"blackhole"}],'
+  printf '"routing":{"rules":[{"type":"field","ip":["geoip:private"],"outboundTag":"block"}]}}'
+} > $D/config.new
+sed -i "s|__TTL__|$TTL|g; s|__DECKEY__|$DECKEY|g; s|\"__S0T__\"|$S0T|g; s|\"__S0H__\"|$S0H|g; s|\"__S0U__\"|$S0U|g; s|\"__S1T__\"|$S1T|g; s|\"__S1H__\"|$S1H|g; s|\"__S1U__\"|$S1U|g; s|\"__S2T__\"|$S2T|g; s|\"__S2H__\"|$S2H|g; s|\"__S2U__\"|$S2U|g" $D/config.new
+chown root:$G $D/config.new; chmod 640 $D/config.new
+XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c $D/config.new >/tmp/vedomyj-sched-test.log 2>&1 || { rm -f $D/config.new; exit 1; }
+if cmp -s $D/config.new $D/config.json; then rm -f $D/config.new
+else mv -f $D/config.new $D/config.json; systemctl is-enabled --quiet vedomyj-sched 2>/dev/null && systemctl restart vedomyj-sched; fi
+for f in $D/days/*.json; do n=$(basename $f .json); [ "$n" -lt $((T-2)) ] 2>/dev/null && rm -f "$f"; done
+echo "$T" > $D/today
+exit 0
+DAY
+chmod 755 /usr/local/sbin/vedomyj-sched-day
+cat > /usr/local/sbin/vedomyj-sched-fw <<'FW'
+#!/bin/bash
+# VEDOMYJ VPN: the schedule ports accept new connections only from addresses that knocked (12 h).
+D=/usr/local/etc/xray-sched
+. $D/keys
+[ "$KNOCK" = 1 ] || exit 0
+rules() {
+  for p in $S0T $S0H $S1T $S1H $S2T $S2H; do
+    echo "-p tcp --dport $p -m conntrack --ctstate NEW -m recent ! --rcheck --name vknock --seconds 43200 -j DROP"
+  done
+  for p in $S0U $S1U $S2U; do
+    echo "-p udp --dport $p -m conntrack --ctstate NEW -m recent ! --rcheck --name vknock --seconds 43200 -j DROP"
+  done
+}
+for t in iptables ip6tables; do
+  command -v $t >/dev/null 2>&1 || continue
+  rules | while read -r r; do
+    case "$1" in
+      add) $t -C INPUT $r 2>/dev/null || $t -I INPUT $r 2>/dev/null ;;
+      del) while $t -D INPUT $r 2>/dev/null; do :; done ;;
+    esac
+  done
+done
+exit 0
+FW
+chmod 755 /usr/local/sbin/vedomyj-sched-fw
+cat > /usr/local/sbin/vedomyj-knock <<'KNOCKPY'
+__DAEMON__
+KNOCKPY
+chmod 755 /usr/local/sbin/vedomyj-knock
+cat > /etc/systemd/system/vedomyj-sched.service <<UNIT
+[Unit]
+Description=VEDOMYJ VPN schedule (own protocol, a new look every day)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nobody
+Group=$G
+Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray
+ExecStartPre=+/usr/local/sbin/vedomyj-sched-fw add
+ExecStart=$X run -c $D/config.json
+ExecStopPost=+/usr/local/sbin/vedomyj-sched-fw del
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/vedomyj-sched-day.service <<UNIT
+[Unit]
+Description=VEDOMYJ VPN schedule: today's config
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vedomyj-sched-day
+UNIT
+cat > /etc/systemd/system/vedomyj-sched-day.timer <<UNIT
+[Unit]
+Description=VEDOMYJ VPN schedule: every day at 01:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 01:00:20 UTC
+OnBootSec=20
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+cat > /etc/systemd/system/vedomyj-knock.service <<UNIT
+[Unit]
+Description=VEDOMYJ VPN knock (opens the schedule ports for 12 h after a signed packet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env python3 /usr/local/sbin/vedomyj-knock
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+/usr/local/sbin/vedomyj-sched-day || fail sched_config
+. $D/keys
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+  for p in $S0T $S0H $S1T $S1H $S2T $S2H; do ufw allow $p/tcp >/dev/null 2>&1; done
+  for p in $S0U $S1U $S2U $KP; do ufw allow $p/udp >/dev/null 2>&1; done
+fi
+if command -v firewall-cmd >/dev/null 2>&1; then
+  for p in $S0T $S0H $S1T $S1H $S2T $S2H; do firewall-cmd --permanent --add-port=$p/tcp >/dev/null 2>&1; done
+  for p in $S0U $S1U $S2U $KP; do firewall-cmd --permanent --add-port=$p/udp >/dev/null 2>&1; done
+  firewall-cmd --reload >/dev/null 2>&1 || true
+fi
+systemctl daemon-reload
+systemctl enable vedomyj-sched vedomyj-sched-day.timer >/dev/null 2>&1 || true
+systemctl restart vedomyj-sched >/dev/null 2>&1
+systemctl restart vedomyj-sched-day.timer >/dev/null 2>&1
+if [ "$KNOCK" = 1 ]; then
+  say knock
+  systemctl enable vedomyj-knock >/dev/null 2>&1 || true
+  systemctl restart vedomyj-knock >/dev/null 2>&1
+else
+  systemctl disable --now vedomyj-knock >/dev/null 2>&1 || true
+fi
+sleep 2
+systemctl is-active --quiet vedomyj-sched || fail sched_service
+if [ "$KNOCK" = 1 ]; then systemctl is-active --quiet vedomyj-knock || fail sched_service; fi
+L=$(ls $D/days | sed 's/\.json$//' | grep -E '^[0-9]+$' | sort -n | tail -n1)
+echo "PULT_RESULT:$S0T,$S0H,$S0U,$S1T,$S1H,$S1U,$S2T,$S2H,$S2U|$KP|$HAVE|$ENC|$L|$KNOCK"
+"""
+
+
+def sched_script(key: str, uid: str, password: str, knock: bool = True, renew: bool = False,
+                 first_day: int | None = None, days: int | None = None) -> str:
+    """Скрипт расписания. Настройки дней (с first_day на days дней) — сжатым архивом внутри скрипта."""
+    import base64
+    import io
+    import tarfile
+    from . import dialect, schedule
+    schedule.check_key(key)
+    if not re.fullmatch(_RX_UUID, uid or "") or not _RX_SECRET.fullmatch(password or ""):
+        raise VpsError("неверные параметры расписания")
+    first = schedule.day_of() - 1 if first_day is None else first_day
+    pieces = schedule.server_days(key, uid, password, first, days or schedule.DAYS + 2)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=9) as tf:
+        for d, text in pieces.items():
+            b = text.encode()
+            ti = tarfile.TarInfo(f"{d}.json")
+            ti.size, ti.mtime, ti.mode = len(b), 0, 0o640
+            tf.addfile(ti, io.BytesIO(b))
+    packed = base64.b64encode(buf.getvalue()).decode()
+    return (SCHED_SCRIPT.replace("__DAEMON__", KNOCK_DAEMON.strip("\n")).replace("__DAYS__", packed)
+            .replace("__DIR__", SCHED_DIR).replace("__MODE__", "renew" if renew else "install")
+            .replace("__MIN__", ".".join(str(x) for x in dialect.PROTO_MIN))
+            .replace("__FIRST__", str(SCHED_PORT_FIRST)).replace("__LAST__", str(SCHED_PORT_LAST))
+            .replace("__KNOCKKEY__", schedule.knock_key(key).hex()).replace("__KNOCK__", "1" if knock else "0"))
+
+
+def parse_sched_result(result: str) -> dict:
+    """Ответ: «9 портов через запятую|порт стука|версия Xray|открытая часть ключа VLESS|последний день|стук 0/1»."""
+    m = re.fullmatch(r"((?:\d{2,5},){8}\d{2,5})\|(\d{2,5})\|([0-9][0-9.]{2,20})\|(" + _RX_VLESSENC.pattern
+                     + r")\|(\d{4,6})\|([01])", (result or "").strip())
+    if not m:
+        raise VpsError("сервер прислал непонятный ответ")
+    p = [int(x) for x in m.group(1).split(",")]
+    if any(not (0 < x < 65536) for x in p + [int(m.group(2))]):
+        raise VpsError("сервер прислал непонятный ответ")
+    return {"ports": [p[0:3], p[3:6], p[6:9]], "kp": int(m.group(2)), "ver": m.group(3), "enc": m.group(4),
+            "until": int(m.group(5)), "knock": m.group(6) == "1"}

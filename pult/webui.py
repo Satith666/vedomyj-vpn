@@ -556,6 +556,11 @@ class UIServer:
             return task("Скачиваю ускорение заново", e.dpi_redownload)
         if action == "awg_from_file":
             return task("Ставлю движок AmneziaWG из «Загрузок»", e.awg_from_file)
+        if action == "sched_renew":
+            return task("Свой сервер: продлить расписание", e.sched_renew)
+        if action == "vps_sched":
+            return task("Свой сервер: расписание", e.vps_sched, str(a.get("id", "")), bool(a.get("knock", True)),
+                        bool(a.get("renew", False)))
         if action == "proto_rotate":
             return task("Свой сервер: новый диалект", e.proto_rotate)
         if action == "conflicts_stop":

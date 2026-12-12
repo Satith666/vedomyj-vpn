@@ -479,7 +479,7 @@ function renderProblemsBadge() {
 }
 
 /* 1.35: кнопка в карточке проблемы — только эти действия (их же разрешает программа: Engine.PROBLEM_ACTIONS) */
-const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file", "proto_rotate"]);
+const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file", "proto_rotate", "sched_renew"]);
 
 function problemsModal() {
   const list = (S && S.problems) || [];
@@ -1754,10 +1754,12 @@ function renderVpsBox() {
         ${h.awg ? `<button class="btn btn-small" data-vawgdev="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_awg_dev_btn")}</button>`
           : `<button class="btn btn-small" data-vawg="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("shield")}${t("vps_awg_btn")}</button>`}
         ${protoOn() && !h.bridge_of ? `<button class="btn btn-small" data-vproto="${esc(h.id)}" data-again="${h.proto ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.proto ? "refresh" : "shield")}${t(h.proto ? "vps_proto_again" : "vps_proto_btn")}</button>` : ""}
+        ${!h.bridge_of ? `<button class="btn btn-small" data-vsched="${esc(h.id)}" data-have="${h.sched ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.sched ? "refresh" : "lock")}${t(h.sched ? "vps_sched_again" : "vps_sched_btn")}</button>` : ""}
         ${!h.bridge_of ? `<button class="btn btn-small" data-vicmp="${esc(h.id)}" data-again="${h.icmp ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.icmp ? "refresh" : "signal")}${t(h.icmp ? "vps_icmp_again" : "vps_icmp_btn")}</button>` : ""}
         ${xdnsOn() && !h.bridge_of ? `<button class="btn btn-small" data-vxdns="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("globe")}${t("vps_xdns_btn")}</button>` : ""}
       </div>
       ${h.proto && protoOn() ? `<p class="hint" style="margin:0">${esc(protoHave(h))}</p>` : ""}
+      ${h.sched ? `<p class="hint" style="margin:0">${esc(t(h.sched.knock ? "vps_sched_have_knock" : "vps_sched_have", { n: Math.max(h.sched.left, 0) }))}</p>` : ""}
       ${h.xdns && xdnsOn() ? `<p class="hint" style="margin:0">${esc(t("vps_xdns_have", { d: h.xdns }))}</p>` : ""}
       ${(h.awg_devices || []).length ? `<div class="vps-friends">${h.awg_devices.map(d => `<div class="vps-friend">
         <span class="list-text"><b>${esc(d.name)}</b><span>${esc(t("vps_awg_dev_made", { d: dateStr(d.ts) }))}</span></span>
@@ -1777,6 +1779,7 @@ function renderVpsBox() {
     if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
   box.querySelectorAll("[data-vawgdev]").forEach(b => b.addEventListener("click", () => vpsAwgDeviceModal(b.dataset.vawgdev)));
+  box.querySelectorAll("[data-vsched]").forEach(b => b.addEventListener("click", () => vpsSchedModal(b.dataset.vsched, !!b.dataset.have)));
   box.querySelectorAll("[data-vicmp]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t(b.dataset.again ? "vps_icmp_again" : "vps_icmp_btn"), t("vps_icmp_text"), t("vps_icmp_go"), false)) return;
     const r = await act("vps_icmp", { id: b.dataset.vicmp });
@@ -1896,6 +1899,25 @@ const protoHave = h => {   // «Свой протокол: TCP 8080, HTTP 8880, 
 };
 
 /* DNS-туннель (эксперимент): свой домен → две записи у регистратора → установка на сервер */
+function vpsSchedModal(id, have) {
+  openModal(`<h2>${t("vps_sched_title")}</h2><p class="modal-text">${t("vps_sched_text")}</p>
+    <label class="check-row"><input type="checkbox" id="schKnock" checked><span><b>${t("vps_sched_knock")}</b><small>${t("vps_sched_knock_text")}</small></span></label>
+    ${have ? `<p class="qr-warn">${icon("alert", "inline-ico")}<span>${esc(t("vps_sched_again_warn"))}</span></p>` : ""}
+    <div class="modal-actions">${have ? `<button class="btn" id="mRenew">${t("vps_sched_renew")}</button>` : ""}<button class="btn" id="mCancel">${t("cancel")}</button>
+      <button class="btn btn-primary" id="mOk">${t(have ? "vps_sched_again" : "vps_sched_go")}</button></div>`, m => {
+    m.querySelector("#mCancel").addEventListener("click", closeModal);
+    const run = async renew => {
+      const knock = m.querySelector("#schKnock").checked;
+      closeModal();
+      const r = await act("vps_sched", { id, knock, renew });
+      if (r.ok) toast(t("vw_started"), "info", 12000);
+    };
+    m.querySelector("#mOk").addEventListener("click", () => run(false));
+    const rn = m.querySelector("#mRenew");
+    if (rn) rn.addEventListener("click", () => run(true));
+  });
+}
+
 function vpsXdnsModal(h) {
   if (!h) return;
   const base = (h.xdns || "").replace(/^t\./, "");

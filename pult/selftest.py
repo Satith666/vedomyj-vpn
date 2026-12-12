@@ -6135,6 +6135,105 @@ def t_settings_save_race():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Расписание и стук в дверь (1.38): диалект дня из секрета, ссылки, смена дня, стук, продление, секреты")
+def t_schedule():
+    from pult import schedule as sch, vps as v, diagnostics
+    key = "00" * 31 + "01"
+    r1 = sch.Drbg(bytes.fromhex(key), "x")
+    seq = [r1.rnd(1000) for _ in range(5)]
+    check(seq == [58, 261, 505, 813, 472] and len(set(seq)) > 1,  # постоянный образец: так же считает телефон
+          "поток чисел из секрета непостоянен")
+    d0, d1 = sch.dialect_for(key, 20000), sch.dialect_for(key, 20001)
+    check(d0 == sch.dialect_for(key, 20000) and d0 != d1, "диалект дня не повторяется или одинаков каждый день")
+    check(sch.day_of(20000 * 86400 + 3600) == 20000 and sch.day_of(20000 * 86400 + 3599) == 19999, "граница дня — 01:00 UTC")
+    native = "mlkem768x25519plus.native.600s." + "K" * 43
+    sc = {"key": key, "uid": "11111111-2222-4333-8444-555555555555", "pw": "abcdefghijklmnop1234", "enc": native,
+          "ports": [[40001, 40002, 40003], [41001, 41002, 41003], [42001, 42002, 42003]], "kp": 45555, "until": 20100}
+    made = sch.links_for(sc, "203.0.113.5", "Мой VPS", 20000)
+    srvs = [links.parse_link(x) for _k, x in made]
+    check([k for k, _ in made] == ["tcp", "http", "udp"] and all(x and x.supported for x in srvs)
+          and [x.port for x in srvs] == sc["ports"][20000 % 3], f"ссылки дня собраны не так: {[getattr(x, 'port', 0) for x in srvs]}")
+    enc = srvs[0].outbound["settings"]["vnext"][0]["users"][0]["encryption"]
+    check(enc == f"mlkem768x25519plus.random.600s.{d0['encPad']}." + "K" * 43, "ключ VLESS дня — не в «случайном» виде с паддингом дня")
+    check(sch.effective_day(sc, (20200 * 86400) + 7200) == 20100, "после последнего дня ссылки должны остаться на нём")
+    ib = sch.server_inbounds(key, sc["uid"], sc["pw"], 20000)
+    check([x["tag"] for x in ib] == ["sched-20000-tcp", "sched-20000-http", "sched-20000-udp"]
+          and ib[0]["port"] == "__S2T__" and "__DECKEY__" in ib[0]["settings"]["decryption"] and d0["encPad"] in ib[0]["settings"]["decryption"],
+          "входы дня на сервере собраны не так")
+    # стук: подпись, время, повтор, чужой ключ
+    kk, seen = sch.knock_key(key), {}
+    pkt = sch.knock_packet(key, t=1000.0, nonce=b"n" * 16)
+    check(len(pkt) == sch.KNOCK_LEN and sch.knock_valid(kk, pkt, 1030.0, seen), "верный стук не принят")
+    check(not sch.knock_valid(kk, pkt, 1031.0, seen), "повтор того же стука принят")
+    check(not sch.knock_valid(kk, sch.knock_packet(key, t=1000.0), 1300.0, {}), "старый стук (5 мин) принят")
+    check(not sch.knock_valid(sch.knock_key("ab" * 32), sch.knock_packet(key, t=1000.0), 1000.0, {}), "стук с чужим ключом принят")
+    bad = bytearray(sch.knock_packet(key, t=1000.0))
+    bad[3] ^= 1
+    check(not sch.knock_valid(kk, bytes(bad), 1000.0, {}), "подделанный стук принят")
+    check(sch.KNOCK_LEN == 41 and "len(pkt) != 41" in v.KNOCK_DAEMON and "> 120" in v.KNOCK_DAEMON and "> 300" in v.KNOCK_DAEMON,
+          "служба стука на сервере проверяет не так, как программа")
+    # скрипт сервера
+    sc_text = v.sched_script(key, sc["uid"], sc["pw"], knock=True)
+    check("vknock" in sc_text and "KNOCKKEY=" + kk.hex() in sc_text and key not in sc_text and sc["pw"] not in sc_text.split("__DAYS__")[0],
+          "в скрипт сервера ушёл сам секрет расписания (нужен только ключ стука)")
+    check("MODE=renew" in v.sched_script(key, sc["uid"], sc["pw"], renew=True) and "MODE=install" in sc_text, "режим «Продлить» не передан")
+    for bad_args in (("zz", sc["uid"], sc["pw"]), (key, "x", sc["pw"]), (key, sc["uid"], "short")):
+        try:
+            v.sched_script(*bad_args)
+            check(False, f"скрипт расписания принял неверные параметры {bad_args[1:]}")
+        except (ValueError, v.VpsError):
+            pass
+    res = v.parse_sched_result("40001,40002,40003,41001,41002,41003,42001,42002,42003|45555|26.11.9|" + native + "|20100|1")
+    check(res["ports"] == sc["ports"] and res["kp"] == 45555 and res["knock"] and res["until"] == 20100, "ответ скрипта расписания не разобран")
+    for bad_res in ("1,2|3|26|x|1|1", "40001,40002,40003,41001,41002,41003,42001,42002,99999|45555|26.11.9|" + native + "|20100|1"):
+        try:
+            v.parse_sched_result(bad_res)
+            check(False, f"принят неверный ответ {bad_res[:20]}")
+        except v.VpsError:
+            pass
+    # программа: ссылки на сегодня, смена дня с сохранением выбора, «Продлить», секреты не в отчёт
+    tmp = tempfile.mkdtemp()
+    try:
+        e = make_engine(tmp)
+        h = {"id": "h1", "name": "VPS-1", "host": "203.0.113.5", "port": 22, "user": "root",
+             "sched": dict(sc, until=sch.day_of() + 400, knock=True, links=[], day=None)}
+        e.settings["vps_hosts"] = [h]
+        real_day = sch.day_of
+        try:
+            sch.day_of = lambda t=None: 20000
+            check(e._sched_refresh() and len(h["sched"]["links"]) == 3, "ссылки расписания не появились")
+            first = list(h["sched"]["links"])
+            e.settings["last_server_key"] = links.parse_link(first[1]).key
+            check(e._sched_host_of(links.parse_link(first[0])) is h, "сервер расписания не узнаётся")
+            check(not e._sched_refresh(), "ссылки пересобираются без смены дня")
+            sch.day_of = lambda t=None: 20001
+            check(e._sched_refresh(), "новый день — ссылки не сменились")
+            now = h["sched"]["links"]
+            mine = [x for x in e.settings["manual_links"] if x in first or x in now]
+            check(mine == now and e.settings["last_server_key"] == links.parse_link(now[1]).key,
+                  "старые ссылки не убраны или выбор сервера потерялся при смене дня")
+            h["sched"]["until"] = 20010
+            e._sched_problems()
+            check("sched_renew" in {p["key"] for p in e.problems_list()}, "нет напоминания «Продлить»")
+            check("sched_renew" in e.PROBLEM_ACTIONS, "кнопки «Продлить» нет")
+        finally:
+            sch.day_of = real_day
+        sent = []
+        real_knock = sch.knock
+        sch.knock = lambda host, port, key, bind_ip="", tries=3: sent.append((host, port)) or True
+        try:
+            e._sched_knock_all(force=True)
+        finally:
+            sch.knock = real_knock
+        check(sent == [("203.0.113.5", 45555)], f"стук не отправлен: {sent}")
+        secrets_ = diagnostics.secrets_of(e)
+        check(key in secrets_ and sc["pw"] in secrets_ and all(x in secrets_ for x in h["sched"]["links"]),
+              "секрет расписания может попасть в отчёт")
+        e.shutdown()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("ICMP-туннель (1.37): ссылка, настройки сервера, скрипт, только руками и не в общей проверке")
 def t_icmp_tunnel():
     from pult import vps as v

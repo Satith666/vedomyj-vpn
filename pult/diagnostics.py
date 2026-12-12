@@ -481,6 +481,9 @@ def secrets_of(e) -> set:
         out.update((p.get("host", ""), p.get("user", ""), p.get("pass", "")))
     for h in s.get("vps_hosts") or []:
         out.add(str(h.get("host", "")))
+        sc = h.get("sched") if isinstance(h.get("sched"), dict) else {}  # 1.38: секрет расписания и ключи
+        out.update(str(sc.get(k) or "") for k in ("key", "uid", "pw", "enc"))
+        out.update(str(x) for x in sc.get("links") or [])
         for f in h.get("friends") or []:
             out.add(str(f.get("id", "")))
             out.update(str(x) for x in f.get("links") or [])
