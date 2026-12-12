@@ -1907,12 +1907,12 @@ L=$(ls $D/days | sed 's/\.json$//' | grep -E '^[0-9]+$' | sort -n | tail -n1)
   done
   printf '],"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"block","protocol":"blackhole"}],'
   printf '"routing":{"rules":[{"type":"field","ip":["geoip:private"],"outboundTag":"block"}]}}'
-} > $D/config.new
-sed -i "s|__TTL__|$TTL|g; s|__DECKEY__|$DECKEY|g; s|\"__S0T__\"|$S0T|g; s|\"__S0H__\"|$S0H|g; s|\"__S0U__\"|$S0U|g; s|\"__S1T__\"|$S1T|g; s|\"__S1H__\"|$S1H|g; s|\"__S1U__\"|$S1U|g; s|\"__S2T__\"|$S2T|g; s|\"__S2H__\"|$S2H|g; s|\"__S2U__\"|$S2U|g" $D/config.new
-chown root:$G $D/config.new; chmod 640 $D/config.new
-XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c $D/config.new >/tmp/vedomyj-sched-test.log 2>&1 || { rm -f $D/config.new; exit 1; }
-if cmp -s $D/config.new $D/config.json; then rm -f $D/config.new
-else mv -f $D/config.new $D/config.json; systemctl is-enabled --quiet vedomyj-sched 2>/dev/null && systemctl restart vedomyj-sched; fi
+} > $D/config.next.json
+sed -i "s|__TTL__|$TTL|g; s|__DECKEY__|$DECKEY|g; s|\"__S0T__\"|$S0T|g; s|\"__S0H__\"|$S0H|g; s|\"__S0U__\"|$S0U|g; s|\"__S1T__\"|$S1T|g; s|\"__S1H__\"|$S1H|g; s|\"__S1U__\"|$S1U|g; s|\"__S2T__\"|$S2T|g; s|\"__S2H__\"|$S2H|g; s|\"__S2U__\"|$S2U|g" $D/config.next.json
+chown root:$G $D/config.next.json; chmod 640 $D/config.next.json
+XRAY_LOCATION_ASSET=/usr/local/share/xray $X run -test -c $D/config.next.json >/tmp/vedomyj-sched-test.log 2>&1 || { rm -f $D/config.next.json; exit 1; }
+if cmp -s $D/config.next.json $D/config.json; then rm -f $D/config.next.json
+else mv -f $D/config.next.json $D/config.json; systemctl is-enabled --quiet vedomyj-sched 2>/dev/null && systemctl restart vedomyj-sched; fi
 for f in $D/days/*.json; do n=$(basename $f .json); [ "$n" -lt $((T-2)) ] 2>/dev/null && rm -f "$f"; done
 echo "$T" > $D/today
 exit 0

@@ -83,6 +83,65 @@ public class Dump {
         if (mode.equals("vps")) {
             out.print(Vps.script());
         }
+        if (mode.equals("sched")) {
+            String key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            Schedule.Drbg drbg = new Schedule.Drbg(Schedule.key(key), "x");
+            int[] ns = {1, 2, 3, 7, 100, 1000, 65536, 99991, 2147483647};
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < ns.length; i++) {
+                sb.append(i == 0 ? "" : ",").append(drbg.next(ns[i]));
+            }
+            out.println(sb);
+            for (long day = 20000; day <= 20002; day++) {
+                out.println(Json.canonical(Schedule.dialectFor(key, day)));
+            }
+            Map<String, Object> sc = new java.util.LinkedHashMap<String, Object>();
+            sc.put("key", key);
+            sc.put("uid", "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab");
+            sc.put("pw", "kAbcdefghijklmnopqrstuvwx_-1");
+            sc.put("enc", "mlkem768x25519plus.native.0rtt.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf");
+            sc.put("ports", Json.parse("[[40001,40002,40003],[41001,41002,41003],[42001,42002,42003]]"));
+            sc.put("kp", 45555L);
+            sc.put("until", 20001L);
+            sc.put("knock", Boolean.TRUE);
+            for (long day = 20000; day <= 20001; day++) {
+                for (String link : Schedule.linksFor(sc, "203.0.113.5", "VPS", day)) {
+                    out.println(link);
+                }
+            }
+            out.println(Schedule.effectiveDay(sc, 20005L * 86400 + 7200) + " " + Schedule.dayOf(20000L * 86400 + 3599) + " " + Schedule.slot(-1));
+            byte[] nonce = new byte[16];
+            for (int i = 0; i < 16; i++) {
+                nonce[i] = (byte) i;
+            }
+            byte[] pkt = Schedule.knockPacket(key, 1767225600L, nonce);
+            StringBuilder hx = new StringBuilder();
+            for (byte b : pkt) {
+                hx.append(String.format("%02x", b & 0xff));
+            }
+            out.println(hx);
+            String good = "{\"key\":\"" + key + "\",\"uid\":\"3f1c2a9e-1b2c-4d5e-8f90-1234567890ab\",\"pw\":\"kAbcdefghijklmnopqrstuvwx_-1\","
+                    + "\"enc\":\"mlkem768x25519plus.native.0rtt.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf\","
+                    + "\"ports\":[[40001,40002,40003],[41001,41002,41003],[42001,42002,42003]],\"kp\":45555,\"until\":20001,\"knock\":true,"
+                    + "\"name\":\"  Мой VPS  \",\"host\":\"203.0.113.5\"}";
+            Map<String, Object> g = Json.map(Json.parse(good));
+            List<Object> list = new ArrayList<Object>();
+            list.add(g);
+            Object[][] bads = {{"key", "zz"}, {"ports", Json.parse("[[1,2,3],[4,5,6]]")}, {"kp", 70000L}, {"knock", 1L},
+                    {"host", "a b"}, {"enc", "x"}, {"until", Boolean.TRUE}};
+            for (Object[] kb : bads) {
+                Map<String, Object> m = new java.util.LinkedHashMap<String, Object>(g);
+                m.put((String) kb[0], kb[1]);
+                list.add(m);
+            }
+            list.add("x");
+            Map<String, Object> data = new java.util.LinkedHashMap<String, Object>();
+            data.put("format", Share.FORMAT);
+            data.put("settings", new java.util.LinkedHashMap<String, Object>());
+            data.put("sched", list);
+            out.println(Json.canonical(Json.list(Share.parse(data), "sched")));
+            return;
+        }
         if (mode.equals("vproto")) {
             final int[] c = {0};
             Warp.Rnd rnd = n -> {

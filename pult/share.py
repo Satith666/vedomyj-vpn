@@ -127,8 +127,37 @@ def export(settings: dict, with_subs: bool = False, with_servers: bool = False) 
     if with_subs:
         data["subscriptions"] = [{"name": m.get("name", ""), "url": m["url"]} for m in settings.get("subscriptions", [])]
     if with_servers:
-        data["servers"] = list(settings.get("manual_links", []))
+        sched = [h for h in settings.get("vps_hosts", []) if isinstance(h.get("sched"), dict) and h["sched"].get("key")]
+        own = {x for h in sched for x in h["sched"].get("links") or []}
+        data["servers"] = [x for x in settings.get("manual_links", []) if x not in own]
+        if sched:  # 1.38: расписание — секрет, из которого телефон сам собирает ссылки дня и стучит
+            data["sched"] = [{"name": h.get("name", ""), "host": h.get("host", ""),
+                              **{k: h["sched"].get(k) for k in SCHED_FIELDS}} for h in sched]
     return data
+
+
+SCHED_FIELDS = ("key", "uid", "pw", "enc", "ports", "kp", "until", "knock")
+MAX_SCHED = 8
+_RX_SCHED = {"key": r"[0-9a-f]{64}", "uid": r"[0-9a-fA-F-]{36}", "pw": r"[A-Za-z0-9_-]{16,64}",
+             "enc": r"mlkem768x25519plus\.native\.[a-z0-9]+\.[A-Za-z0-9_-]{20,300}", "host": r"[A-Za-z0-9.:\[\]-]{1,253}"}
+
+
+def _sched_entry(item) -> dict | None:
+    """Расписание из файла: только известные поля строго своего вида (иначе запись пропускается)."""
+    if not isinstance(item, dict):
+        return None
+    for k, rx in _RX_SCHED.items():
+        if not isinstance(item.get(k), str) or not re.fullmatch(rx, item[k]):
+            return None
+    ports = item.get("ports")
+    if not (isinstance(ports, list) and len(ports) == 3 and all(isinstance(r, list) and len(r) == 3 for r in ports)):
+        return None
+    flat = [p for r in ports for p in r] + [item.get("kp"), item.get("until")]
+    if not all(isinstance(p, int) and not isinstance(p, bool) for p in flat) or not all(0 < p < 65536 for p in flat[:10]) \
+            or not isinstance(item.get("knock"), bool) or not (0 < flat[10] < 10 ** 6):
+        return None
+    name = item.get("name") if isinstance(item.get("name"), str) else ""
+    return {"name": name.strip()[:80], "host": item["host"], **{k: item[k] for k in SCHED_FIELDS}}
 
 
 def parse(data) -> dict:
@@ -163,4 +192,11 @@ def parse(data) -> dict:
             servers.append(link.strip())
         else:
             skipped.append("server")
-    return {"settings": settings, "subscriptions": subs, "servers": servers, "skipped": skipped}
+    sched = []
+    for item in (data.get("sched") or [])[:MAX_SCHED] if isinstance(data.get("sched"), list) else []:
+        e = _sched_entry(item)
+        if e:
+            sched.append(e)
+        else:
+            skipped.append("sched")
+    return {"settings": settings, "subscriptions": subs, "servers": servers, "sched": sched, "skipped": skipped}

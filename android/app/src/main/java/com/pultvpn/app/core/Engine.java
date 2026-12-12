@@ -261,7 +261,7 @@ public final class Engine {
     }
 
     static final String SECURE_PREFIX = "VDMSEC1:";
-    static final String[] SECRET_KEYS = {"subscriptions", "proxies", "share_pass", "share_user", "vps_hosts", "family"};
+    static final String[] SECRET_KEYS = {"subscriptions", "proxies", "share_pass", "share_user", "vps_hosts", "family", "sched_hosts"};
     private boolean secureFailed;
     private String secureRaw = "";
 
@@ -645,6 +645,15 @@ public final class Engine {
             }
             for (Object o : vlist(settings, "vps_hosts")) {
                 secrets.add(Json.str(Json.map(o), "host"));
+            }
+            for (Object o : vlist(settings, "sched_hosts")) { // 1.38: секрет расписания, ключи, ссылки дня
+                Map<String, Object> h = Json.map(o);
+                for (String k : new String[]{"host", "key", "uid", "pw", "enc"}) {
+                    secrets.add(Json.str(h, k));
+                }
+                for (Object l : vlist(h, "links")) {
+                    secrets.add(String.valueOf(l));
+                }
             }
         }
         secrets.add(appPass);
@@ -2337,6 +2346,151 @@ public final class Engine {
         return added;
     }
 
+    // ---------- 1.38: «Расписание» и «Стук в дверь» (core/Schedule.java) ----------
+    // Секрет расписания своего сервера приходит с компьютера (файл настроек со своими серверами). Ссылки дня
+    // программа собирает сама (в 04:00 по Москве — новые), перед проверкой и подключением стучит.
+
+    private long schedKnockedAt;
+
+    @SuppressWarnings("unchecked")
+    List<Object> schedHosts() {
+        List<Object> l = Json.list(settings, "sched_hosts");
+        if (l == null) {
+            l = new ArrayList<Object>();
+            settings.put("sched_hosts", l);
+        }
+        return l;
+    }
+
+    /** Расписания из файла настроек: то же самое (по адресу сервера) заменяется. */
+    int schedImport(List<Object> entries) {
+        int n = 0;
+        synchronized (lock) {
+            List<Object> have = schedHosts();
+            for (Object o : entries) {
+                Map<String, Object> e = Json.map(o);
+                if (e == null) {
+                    continue;
+                }
+                for (int i = have.size() - 1; i >= 0; i--) {
+                    Map<String, Object> h = Json.map(have.get(i));
+                    if (h != null && Json.str(h, "host").equals(Json.str(e, "host"))) {
+                        dropLinks(Json.list(h, "links"));
+                        have.remove(i);
+                    }
+                }
+                have.add(new LinkedHashMap<String, Object>(e));
+                n++;
+            }
+        }
+        if (n > 0) {
+            schedRefresh(true);
+            saveSettings();
+        }
+        return n;
+    }
+
+    private void dropLinks(List<Object> old) {
+        if (old == null || old.isEmpty()) {
+            return;
+        }
+        manualLinks().removeAll(old);
+        for (int i = servers.size() - 1; i >= 0; i--) {
+            if (old.contains(servers.get(i).link)) {
+                servers.remove(i);
+            }
+        }
+    }
+
+    /** Ссылки расписания на сегодня. true — поменялись. Выбранный сервер переходит на тот же вариант дня. */
+    boolean schedRefresh(boolean force) {
+        boolean changedAny = false;
+        long now = System.currentTimeMillis() / 1000L;
+        synchronized (lock) {
+            for (Object o : schedHosts()) {
+                Map<String, Object> h = Json.map(o);
+                if (h == null) {
+                    continue;
+                }
+                long day = Schedule.effectiveDay(h, now);
+                List<Object> old = Json.list(h, "links");
+                Object hd = h.get("day");
+                if (!force && hd instanceof Number && ((Number) hd).longValue() == day && old != null && !old.isEmpty()
+                        && manualLinks().containsAll(old)) {
+                    continue;
+                }
+                List<String> made;
+                try {
+                    made = Schedule.linksFor(h, Json.str(h, "host"), Json.str(h, "name").isEmpty() ? "VPS" : Json.str(h, "name"), day);
+                } catch (Exception e) {
+                    log("Расписание: ссылки не собрались (" + e.getMessage() + ").", "Schedule: the links were not built (" + e.getMessage() + ").");
+                    continue;
+                }
+                List<String> oldKeys = new ArrayList<String>();
+                for (Object l : old == null ? new ArrayList<Object>() : old) {
+                    Server x = Links.parseLink(String.valueOf(l));
+                    oldKeys.add(x == null ? "" : x.key());
+                }
+                dropLinks(old);
+                List<Object> now2 = new ArrayList<Object>();
+                List<String> newKeys = new ArrayList<String>();
+                for (String l : made) {
+                    Server x = Links.parseLink(l);
+                    if (x == null) {
+                        continue;
+                    }
+                    manualLinks().add(x.link);
+                    servers.add(x);
+                    now2.add(x.link);
+                    newKeys.add(x.key());
+                }
+                h.put("links", now2);
+                h.put("day", day);
+                String sel = Json.str(settings, "selected");
+                int idx = oldKeys.indexOf(sel);
+                if (!sel.isEmpty() && idx >= 0 && idx < newKeys.size()) {
+                    settings.put("selected", newKeys.get(idx));
+                }
+                changedAny = true;
+            }
+        }
+        if (changedAny) {
+            saveSettings();
+            saveServers();
+            changed();
+        }
+        return changedAny;
+    }
+
+    /** Постучать ко всем своим серверам со стуком (сеть — здесь, вызывать не из потока окна). */
+    void schedKnockAll(boolean force) {
+        long now = System.currentTimeMillis() / 1000L;
+        if (!force && now - schedKnockedAt < Schedule.KNOCK_EVERY) {
+            return;
+        }
+        List<Map<String, Object>> todo = new ArrayList<Map<String, Object>>();
+        synchronized (lock) {
+            for (Object o : schedHosts()) {
+                Map<String, Object> h = Json.map(o);
+                if (h != null && Boolean.TRUE.equals(h.get("knock")) && h.get("kp") instanceof Number) {
+                    todo.add(h);
+                }
+            }
+        }
+        if (todo.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> h : todo) {
+            Schedule.knock(Json.str(h, "host"), ((Number) h.get("kp")).intValue(), Json.str(h, "key"));
+        }
+        schedKnockedAt = now;
+        try {
+            Thread.sleep(400);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Добавить серверы и сразу их проверить. */
     public int addServers(String text) {
         int added = addServersQuiet(text);
@@ -2653,6 +2807,8 @@ public final class Engine {
 
     /** Проверить все рабочие серверы. */
     void testServers(boolean quiet) {
+        schedRefresh(false);
+        schedKnockAll(true);
         List<Server> list = new ArrayList<Server>();
         synchronized (lock) {
             for (Server s : servers) {
@@ -2943,6 +3099,7 @@ public final class Engine {
         if (!awgOnKey.isEmpty()) { // одновременно работает только один VPN: свой AmneziaWG — выключить
             awgDisconnect();
         }
+        schedKnockAll(true); // 1.38: порты расписания открыты только после стука
         synchronized (lock) {
             status = "connecting";
         }
@@ -5399,6 +5556,14 @@ public final class Engine {
     public void monitor() {
         tick++;
         long now = System.currentTimeMillis();
+        if (tick % 12 == 6) { // раз в минуту: новый день расписания, стук раз в 2 ч
+            try {
+                schedRefresh(false);
+                schedKnockAll(false);
+            } catch (RuntimeException e) {
+                log("Расписание: " + e.getMessage(), "Schedule: " + e.getMessage());
+            }
+        }
         guardTick();
         collectTick();
         warpReviveTick();
@@ -5944,6 +6109,10 @@ public final class Engine {
             links.append(o).append('\n');
         }
         int serversAdded = links.length() > 0 ? addServersQuiet(links.toString()) : 0;
+        List<Object> sch = Json.list(parsed, "sched");
+        if (sch != null && !sch.isEmpty()) {
+            serversAdded += 3 * schedImport(sch); // 1.38: расписание своего сервера — ссылки дня собираются сами
+        }
         saveSettings();
         if (subsAdded > 0 || serversAdded > 0) {
             // одной задачей: загрузить новые подписки и проверить все серверы

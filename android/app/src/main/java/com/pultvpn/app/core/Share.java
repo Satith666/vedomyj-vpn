@@ -147,7 +147,76 @@ public final class Share {
                 }
             }
         }
-        return Json.obj("settings", settings, "subscriptions", subs, "servers", servers, "skipped", skipped);
+        List<Object> sched = new ArrayList<Object>();
+        List<Object> rawSched = Json.list(data, "sched");
+        if (rawSched != null) {
+            for (int i = 0; i < Math.min(MAX_SCHED, rawSched.size()); i++) {
+                Map<String, Object> e = schedEntry(rawSched.get(i));
+                if (e != null) {
+                    sched.add(e);
+                } else {
+                    skipped.add("sched");
+                }
+            }
+        }
+        return Json.obj("settings", settings, "subscriptions", subs, "servers", servers, "sched", sched, "skipped", skipped);
+    }
+
+    static final int MAX_SCHED = 8;
+    static final String[][] RX_SCHED = {{"key", "[0-9a-f]{64}"}, {"uid", "[0-9a-fA-F-]{36}"}, {"pw", "[A-Za-z0-9_-]{16,64}"},
+            {"enc", "mlkem768x25519plus\\.native\\.[a-z0-9]+\\.[A-Za-z0-9_-]{20,300}"}, {"host", "[A-Za-z0-9.:\\[\\]-]{1,253}"}};
+
+    static boolean isInt(Object o) {
+        return o instanceof Long || o instanceof Integer;
+    }
+
+    /** 1.38: расписание из файла (как share._sched_entry): только известные поля строго своего вида. */
+    static Map<String, Object> schedEntry(Object raw) {
+        Map<String, Object> m = Json.map(raw);
+        if (m == null) {
+            return null;
+        }
+        for (String[] kr : RX_SCHED) {
+            Object v = m.get(kr[0]);
+            if (!(v instanceof String) || !((String) v).matches(kr[1])) {
+                return null;
+            }
+        }
+        List<Object> ports = Json.list(m, "ports");
+        if (ports == null || ports.size() != 3) {
+            return null;
+        }
+        List<Object> flat = new ArrayList<Object>();
+        for (Object r : ports) {
+            if (!(r instanceof List) || ((List<?>) r).size() != 3) {
+                return null;
+            }
+            flat.addAll((List<?>) r);
+        }
+        flat.add(m.get("kp"));
+        flat.add(m.get("until"));
+        for (int i = 0; i < flat.size(); i++) {
+            Object p = flat.get(i);
+            if (!isInt(p)) {
+                return null;
+            }
+            long v = ((Number) p).longValue();
+            if (i < 10 ? !(v > 0 && v < 65536) : !(v > 0 && v < 1000000L)) {
+                return null;
+            }
+        }
+        if (!(m.get("knock") instanceof Boolean)) {
+            return null;
+        }
+        Object nm = m.get("name");
+        String name = nm instanceof String ? Text.shorten(((String) nm).trim(), 80) : "";
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("name", name);
+        out.put("host", m.get("host"));
+        for (String k : new String[]{"key", "uid", "pw", "enc", "ports", "kp", "until", "knock"}) {
+            out.put(k, m.get(k));
+        }
+        return out;
     }
 
     /** Что за текст пришёл из QR-кода или буфера обмена. */

@@ -176,6 +176,25 @@ elif mode == "vproto":
     link = vps.make_proto_link("203.0.113.10", 8080, uid, enc, old26, pw, "Germany · 1.26")
     print(link)
     print(dialect.kind(links.parse_link(link)))
+elif mode == "sched":
+    from pult import schedule, share
+    key = "0123456789abcdef" * 4
+    r = schedule.Drbg(bytes.fromhex(key), "x")
+    print(",".join(str(r.rnd(n)) for n in (1, 2, 3, 7, 100, 1000, 65536, 99991, 2147483647)))
+    for day in (20000, 20001, 20002):
+        print(canon(schedule.dialect_for(key, day)))
+    sc = {"key": key, "uid": "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", "pw": "kAbcdefghijklmnopqrstuvwx_-1",
+          "enc": "mlkem768x25519plus.native.0rtt.zYxW_vUtS-0987654321zyxwvutsrqponmlkjihgf",
+          "ports": [[40001, 40002, 40003], [41001, 41002, 41003], [42001, 42002, 42003]], "kp": 45555, "until": 20001, "knock": True}
+    for day in (20000, 20001):
+        for _k, link in schedule.links_for(sc, "203.0.113.5", "VPS", day):
+            print(link)
+    print(schedule.effective_day(sc, 20005 * 86400 + 7200), schedule.day_of(20000 * 86400 + 3599), schedule.slot(-1))
+    print(schedule.knock_packet(key, t=1767225600, nonce=bytes(range(16))).hex())
+    good = dict(sc, name="  Мой VPS  ", host="203.0.113.5")
+    bads = [dict(good, key="zz"), dict(good, ports=[[1, 2, 3], [4, 5, 6]]), dict(good, kp=70000), dict(good, knock=1),
+            dict(good, host="a b"), dict(good, enc="x"), dict(good, until=True), "x"]
+    print(canon(share.parse({"format": share.FORMAT, "settings": {}, "sched": [good] + bads})["sched"]))
 elif mode == "vpsxdns":
     from pult import xray
     uid, pw = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab", "kAbcdefghijklmnopqrstuvwx_-1"
