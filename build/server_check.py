@@ -840,6 +840,68 @@ def panel_check(main_links: list[str]) -> None:
     sh(f"rm -f {tmp} {tmp}.pub")
 
 
+def warp_exit_check(main_links: list[str]) -> None:
+    """1.38.5: «Выход через WARP» на настоящем сервере: сервер сам получает WARP, сайты через VPN видят Cloudflare
+    (trace: warp=on), «напрямую» возвращает прежний выход, остальной конфиг не меняется."""
+    cfg_path = "/usr/local/etc/xray/config.json"
+
+    def run(on: bool) -> tuple[str, str, str]:
+        out = subprocess.run(["bash", "-s"], input=vps.warp_exit_script(on), capture_output=True, text=True, timeout=300)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        return res, err, out.stdout + out.stderr
+
+    def trace(port: int) -> str:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{port}"}))
+        for _ in range(5):
+            try:
+                with opener.open("https://www.cloudflare.com/cdn-cgi/trace", timeout=15) as r:
+                    m = re.search(r"^warp=(\S+)", r.read(4096).decode("utf-8", "replace"), re.M)
+                    return m.group(1) if m else "?"
+            except OSError:
+                time.sleep(3)
+        return ""
+
+    def semantic() -> dict:
+        c = json.load(open(cfg_path))
+        c["outbounds"] = [o for o in c.get("outbounds", []) if o.get("tag") != vps.WARP_TAG]
+        c.setdefault("routing", {})["rules"] = [x for x in c["routing"].get("rules", []) if x.get("outboundTag") != vps.WARP_TAG]
+        return c
+    before = semantic()
+    res, err, text = run(True)
+    if err == "warpreg":
+        print("  (Cloudflare не выдал WARP машине GitHub — проверка выхода через WARP пропущена; это не ошибка программы)")
+        return
+    try:
+        on, _ip = vps.parse_warp_exit(res)
+    except vps.VpsError:
+        on = False
+    ok(on, "Выход через WARP включается на сервере", err or text[-400:])
+    if not on:
+        return
+    ok(sh("systemctl is-active xray").stdout.strip() == "active", "Xray работает с выходом через WARP")
+    ok(oct(os.stat("/usr/local/etc/xray/warp-exit.json").st_mode & 0o777) == "0o600", "Ключ WARP на сервере закрыт (600)")
+    p = client(main_links[0], 20860, "клиент с выходом через WARP")
+    try:
+        w = trace(20860)
+        ok(w in ("on", "plus"), "Через VPN сайты видят WARP, а не адрес сервера", f"warp={w}")
+    finally:
+        p.terminate()
+    res, err, text = run(True)
+    ok(res.startswith("on|") and sum(o.get("tag") == vps.WARP_TAG for o in json.load(open(cfg_path))["outbounds"]) == 1,
+       "Повторное включение не дублирует выход (ключ WARP прежний)", err or "")
+    res, err, text = run(False)
+    ok(res.startswith("off|"), "Выход напрямую включается", err or text[-300:])
+    ok(semantic() == before and not any(o.get("tag") == vps.WARP_TAG for o in json.load(open(cfg_path))["outbounds"]),
+       "После «напрямую» конфиг сервера прежний")
+    p = client(main_links[0], 20861, "клиент с выходом напрямую")
+    try:
+        w = trace(20861)
+        ok(w == "off", "Напрямую: сайты снова видят адрес сервера", f"warp={w}")
+    finally:
+        p.terminate()
+
+
 def main() -> int:
     if os.geteuid() != 0:
         print("Нужен root: sudo python3 build/server_check.py")
@@ -934,6 +996,7 @@ def main() -> int:
     sched_check()
     proto_check()
     panel_check(main_links)
+    warp_exit_check(main_links)
     awg_check()
     print(f"\nОшибок: {len(fails)}")
     return 1 if fails else 0
