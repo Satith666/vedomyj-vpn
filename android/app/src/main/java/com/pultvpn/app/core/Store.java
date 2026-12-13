@@ -36,6 +36,9 @@ public final class Store {
                 "hwid", "",
                 "user_agent", "",
                 "excluded_apps", new ArrayList<Object>(),
+                // 1.38.5: российские приложения мимо VPN по умолчанию; auto — добавленные программой, back — вернул сам
+                "ru_apps_direct", true, "ru_apps_auto", new ArrayList<Object>(), "ru_apps_back", new ArrayList<Object>(),
+                "ru_apps_default_done", "",
                 "share_socks_port", 10810L,
                 "share_http_port", 10811L,
                 "share_user", "pult",

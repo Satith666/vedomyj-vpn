@@ -1348,6 +1348,122 @@ public final class Engine {
         });
     }
 
+    // ---------- российские приложения мимо VPN (1.38.5) ----------
+    // Приложение, пущенное через VPN, видит свой выходной адрес — адрес сервера — и может отправить его к себе;
+    // такие адреса потом блокируют. Поэтому российские приложения по умолчанию идут мимо VPN.
+    // Только пакеты, в которых есть уверенность; человек может вернуть любое в VPN — тогда оно больше не трогается.
+    static final String[][] RU_APPS = {
+            {"ru.sberbankmobile", "Сбербанк"}, {"com.idamob.tinkoff.android", "Т-Банк"},
+            {"ru.vtb24.mobilebanking.android", "ВТБ"}, {"ru.alfabank.mobile.android", "Альфа-Банк"},
+            {"ru.gazprombank.android.mobilebank.app", "Газпромбанк"}, {"ru.nspk.mirpay", "Mir Pay"},
+            {"com.vkontakte.android", "VK"}, {"com.vk.im", "VK Мессенджер"}, {"ru.ok.android", "Одноклассники"},
+            {"ru.oneme.app", "MAX"}, {"ru.mail.mailapp", "Почта Mail"}, {"ru.vk.store", "RuStore"},
+            {"ru.rostel", "Госуслуги"}, {"com.gnivts.selfemployed", "Мой налог"},
+            {"ru.ozon.app.android", "Ozon"}, {"com.wildberries.ru", "Wildberries"}, {"com.avito.android", "Авито"},
+            {"ru.yandex.searchplugin", "Яндекс"}, {"com.yandex.browser", "Яндекс Браузер"},
+            {"ru.yandex.taxi", "Яндекс Go"}, {"ru.yandex.yandexmaps", "Яндекс Карты"},
+            {"ru.yandex.yandexnavi", "Яндекс Навигатор"}, {"ru.yandex.music", "Яндекс Музыка"},
+            {"ru.beru.android", "Яндекс Маркет"}, {"ru.foodfox.client", "Яндекс Еда"},
+            {"ru.kinopoisk", "Кинопоиск"}, {"ru.rutube.app", "Rutube"}, {"ru.dublgis.dgismobile", "2ГИС"},
+            {"ru.mts.mymts", "Мой МТС"}, {"ru.beeline.services", "Мой Билайн"}, {"ru.tele2.mytele2", "Мой Т2"}};
+
+    public static boolean isRuApp(String pkg) {
+        for (String[] x : RU_APPS) {
+            if (x[0].equals(pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Чистая логика (без Android): что станет с исключениями. enabled=false — убрать только добавленные
+     *  автоматически; enabled=true — добавить установленные российские приложения, кроме тех, что человек
+     *  вернул в VPN сам и тех, что он уже выбрал сам (их не помечаем как «автоматические»).
+     *  Возвращает {"excluded": [...], "auto": [...], "added": [...]} — новые списки, входные не меняются. */
+    public static Map<String, Object> ruAppsMerge(List<String> excluded, List<String> auto, List<String> back,
+                                           java.util.Collection<String> installed, boolean enabled) {
+        List<Object> ex = new ArrayList<Object>(excluded);
+        List<Object> au = new ArrayList<Object>();
+        List<Object> added = new ArrayList<Object>();
+        for (String a : auto) {
+            if (excluded.contains(a) && !au.contains(a)) {
+                au.add(a);
+            }
+        }
+        if (!enabled) {
+            ex.removeAll(au);
+            return Json.obj("excluded", ex, "auto", new ArrayList<Object>(), "added", added);
+        }
+        for (String[] x : RU_APPS) {
+            String pkg = x[0];
+            if (installed.contains(pkg) && !back.contains(pkg) && !ex.contains(pkg)) {
+                ex.add(pkg);
+                au.add(pkg);
+                added.add(pkg);
+            }
+        }
+        return Json.obj("excluded", ex, "auto", au, "added", added);
+    }
+
+    /** Человек сам поменял список «без VPN»: автоматически добавленное, которого там больше нет, — «вернул сам»
+     *  (больше не добавлять); снова убранное им из VPN — уже его выбор. Возвращает {"auto": [...], "back": [...]}. */
+    public static Map<String, Object> ruAppsUserEdit(List<String> newExcluded, List<String> auto, List<String> back) {
+        List<Object> au = new ArrayList<Object>();
+        List<Object> bk = new ArrayList<Object>();
+        for (String b : back) {
+            if (!newExcluded.contains(b) && !bk.contains(b)) {
+                bk.add(b);
+            }
+        }
+        for (String a : auto) {
+            if (newExcluded.contains(a)) {
+                au.add(a);
+            } else if (!bk.contains(a)) {
+                bk.add(a);
+            }
+        }
+        return Json.obj("auto", au, "back", bk);
+    }
+
+    private static List<String> strList(Object v) {
+        List<String> out = new ArrayList<String>();
+        List<Object> l = Json.list(v);
+        if (l != null) {
+            for (Object o : l) {
+                if (o instanceof String) {
+                    out.add((String) o);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Установленные приложения (с иконкой) — последний известный список; нужен выключателю. */
+    private volatile List<String> installedApps = new ArrayList<String>();
+
+    /** Запуск приложения: один раз на версию (и при первом запуске) российские приложения — мимо VPN. */
+    public void ruAppsStartup(java.util.Collection<String> installed) {
+        installedApps = new ArrayList<String>(installed);
+        Map<String, Object> r;
+        synchronized (lock) {
+            String ver = String.valueOf(p.appVersion());
+            if (ver.equals(Json.str(settings, "ru_apps_default_done"))) {
+                return;
+            }
+            settings.put("ru_apps_default_done", ver);
+            r = ruAppsMerge(strList(settings.get("excluded_apps")), strList(settings.get("ru_apps_auto")),
+                    strList(settings.get("ru_apps_back")), installed, Json.bool(settings, "ru_apps_direct", true));
+            settings.put("excluded_apps", r.get("excluded"));
+            settings.put("ru_apps_auto", r.get("auto"));
+        }
+        saveSettings();
+        int n = Json.list(r, "added").size();
+        if (n > 0) {
+            log("Российские приложения мимо VPN: " + n + " — так они не узнают адрес сервера.",
+                    "Russian apps bypass the VPN: " + n + " — so they don't learn the server address.");
+        }
+    }
+
     static final String[] NW_KEYS = {"routes", "proxy_list", "direct_list", "block_list", "excluded_apps"};
     static final long NW_UNDO_MS = 24 * 3600_000L;
     private volatile Map<String, Object> nwLast;
@@ -5982,7 +6098,7 @@ public final class Engine {
     static final String[] BOOL_KEYS = {"ru_direct", "autopilot", "dns_encrypted", "mask_auto",
             "whitelist_auto", "sub_alerts", "encrypt_data", "app_lock", "net_profiles", "app_update", "block_quic", "cert_watch", "fp_auto",
             "data_watch", "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check", "warp_fallback", "exp_xdns", "exp_proto",
-            "tg_route"};
+            "tg_route", "ru_apps_direct"};
     static final String[] RESTART_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "proxy_list",
             "direct_list", "block_list", "excluded_apps"};
 
@@ -6057,6 +6173,23 @@ public final class Engine {
                 }
                 if (!ok) {
                     continue;
+                }
+                if (k.equals("excluded_apps")) {
+                    Map<String, Object> ue = ruAppsUserEdit(strList(v), strList(settings.get("ru_apps_auto")),
+                            strList(settings.get("ru_apps_back")));
+                    settings.put("ru_apps_auto", ue.get("auto"));
+                    settings.put("ru_apps_back", ue.get("back"));
+                } else if (k.equals("ru_apps_direct") && !v.equals(Json.bool(settings, "ru_apps_direct", true))) {
+                    // выключили — убрать только добавленные автоматически; включили — добавить заново
+                    // (кроме возвращённых человеком в VPN)
+                    Map<String, Object> m = ruAppsMerge(strList(settings.get("excluded_apps")),
+                            strList(settings.get("ru_apps_auto")), strList(settings.get("ru_apps_back")),
+                            installedApps, Boolean.TRUE.equals(v));
+                    if (!m.get("excluded").equals(settings.get("excluded_apps"))) {
+                        restart = true;
+                    }
+                    settings.put("excluded_apps", m.get("excluded"));
+                    settings.put("ru_apps_auto", m.get("auto"));
                 }
                 settings.put(k, v);
                 for (String r : RESTART_KEYS) {
@@ -7127,7 +7260,7 @@ public final class Engine {
                     "mask_auto", "whitelist_auto", "proxy_list", "direct_list", "block_list", "user_agent",
                     "excluded_apps", "selected", "auto_update_hours", "hint_shown", "sub_alerts",
                     "encrypt_data", "app_lock", "net_profiles", "block_quic", "cert_watch", "fp_auto", "data_watch",
-                    "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check"}) {
+                    "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check", "ru_apps_direct"}) {
                 set.put(k, settings.get(k));
             }
             st.put("settings", set);
