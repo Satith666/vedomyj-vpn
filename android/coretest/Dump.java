@@ -453,6 +453,23 @@ public class Dump {
             String[] u = Vps.parseUpdate("26.11.9|26.12.1");
             out.println(Json.canonical(Json.arr(u[0], u[1], u[2])));
         }
+        if (mode.equals("vpswarp")) {
+            out.print(Vps.warpExitScript(true));
+            out.print(Vps.warpExitScript(false));
+            for (String wr : new String[]{"on|104.28.1.2", "off|", "on|<x>"}) {
+                try {
+                    out.println(Vps.parseWarpExit(wr));
+                } catch (Vps.VpsError e) {
+                    out.println("err");
+                }
+            }
+            try {
+                Vps.parseWarpExit("weird");
+                out.println("ok");
+            } catch (Vps.VpsError e) {
+                out.println("err");
+            }
+        }
         if (mode.equals("codes")) {
             for (String k : new String[]{"connect", "sub_expire:a", "subalert_traffic_b", "sub_c", "servers", "whitelist", "zzz"}) {
                 out.println(k + "=" + Codes.codeFor(k));

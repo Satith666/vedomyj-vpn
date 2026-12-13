@@ -6573,7 +6573,7 @@ public final class Engine {
                 out.add(Json.obj("id", Json.str(h, "id"), "name", Json.str(h, "name"), "host", Json.str(h, "host"),
                         "status", st == null ? new LinkedHashMap<String, Object>() : st, "friends", fr, "bridge_of", Json.str(h, "bridge_of"),
                         "awg", Json.map(h, "awg") != null, "awg_devices", awgDevs(h),
-                        "xdns", Json.str(Json.map(h, "xdns"), "domain"),
+                        "xdns", Json.str(Json.map(h, "xdns"), "domain"), "warp_exit", Boolean.TRUE.equals(h.get("warp_exit")),
                         "proto", Json.map(h, "proto") == null ? 0L : Json.num(Json.map(h, "proto"), "port", 0),
                         "proto_ports", Json.obj("http", Json.num(Json.map(h, "proto"), "http", 0),
                                 "udp", Json.num(Json.map(h, "proto"), "udp", 0), "hop", Json.num(Json.map(h, "proto"), "hop", 0),
@@ -6755,6 +6755,48 @@ public final class Engine {
                     log("Свой сервер «" + name + "» перезагружается — через 1–2 минуты он снова заработает.",
                             "Own server “" + name + "” is rebooting — it will work again in 1–2 minutes.");
                     say(Text.t("Сервер перезагружается.", "The server is rebooting."), "ok");
+                }
+                saveSettings();
+            }
+        });
+    }
+
+    /** 1.38.5: выход своего сервера через WARP (сайты видят адрес Cloudflare) или снова напрямую. */
+    public void vpsWarpExit(final String id, final String password, final boolean on) throws Vps.VpsError {
+        final Map<String, Object> h = vpsFind(id);
+        if (!Json.str(h, "bridge_of").isEmpty()) {
+            throw new Vps.VpsError(Text.t("У моста выход — через основной сервер; WARP включается на основном.",
+                    "A bridge exits through the main server; turn WARP on there."));
+        }
+        needPassword(password);
+        final String body = Vps.warpExitScript(on);
+        vpsTask(on ? "Свой сервер: выход через WARP" : "Свой сервер: выход напрямую",
+                on ? "Own server: exit via WARP" : "Own server: direct exit", new Runnable() {
+            @Override
+            public void run() {
+                String result = vpsRun(h, password, body, on ? "Выход через WARP не включился" : "Выход напрямую не включился",
+                        on ? "Exit via WARP was not turned on" : "Direct exit was not turned on");
+                boolean now;
+                try {
+                    now = Vps.parseWarpExit(result);
+                } catch (Vps.VpsError e) {
+                    throw new UserError(Text.t("Выход через WARP: ", "Exit via WARP: ") + e.getMessage());
+                }
+                String name = Json.str(h, "name");
+                synchronized (lock) {
+                    if (now) {
+                        h.put("warp_exit", Boolean.TRUE);
+                    } else {
+                        h.remove("warp_exit");
+                    }
+                }
+                if (now) {
+                    log("Свой сервер «" + name + "»: выход через WARP — сайты и приложения видят адрес Cloudflare, а не сервера.",
+                            "Own server “" + name + "”: exit via WARP — sites and apps see a Cloudflare address, not the server.");
+                    say(Text.t("Выход через WARP включён.", "Exit via WARP is on."), "ok");
+                } else {
+                    log("Свой сервер «" + name + "»: выход снова напрямую.", "Own server “" + name + "”: exit is direct again.");
+                    say(Text.t("Выход снова напрямую.", "Exit is direct again."), "ok");
                 }
                 saveSettings();
             }

@@ -870,6 +870,8 @@
           <button class="btn" data-act="vps-panel" data-a="restart" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${esc(t("vps_restart_s"))}</button>
           <button class="btn" data-act="vps-panel" data-a="reboot" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${esc(t("vps_reboot_s"))}</button></div>
         ${h.bridge_of ? `<p class="hint">${esc(t("vps_is_bridge"))}</p>` : `<button class="btn wide" data-act="vps-bridge" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("server")}${esc(t("vps_bridge_short"))}</button>`}
+        ${h.bridge_of ? "" : `<button class="btn wide" data-act="vps-warp" data-id="${esc(h.id)}" data-on="${h.warp_exit ? 1 : ""}" ${busy ? "disabled" : ""}>${icon("globe")}${esc(t(h.warp_exit ? "vps_warp_off" : "vps_warp_on"))}</button>`}
+        ${h.warp_exit ? `<p class="hint">${esc(t("vps_warp_badge_hint"))}</p>` : ""}
         ${h.awg ? `<button class="btn wide" data-act="vps-awgdev" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("plus")}${esc(t("vps_awg_dev_btn"))}</button>`
           : `<button class="btn wide" data-act="vps-awg" data-id="${esc(h.id)}" ${busy ? "disabled" : ""}>${icon("shield")}${esc(t("vps_awg_btn"))}</button>`}
         ${S.settings.exp_proto && !h.bridge_of ? `<button class="btn wide" data-act="vps-proto" data-id="${esc(h.id)}" data-again="${h.proto ? 1 : ""}" ${busy ? "disabled" : ""}>${icon(h.proto ? "refresh" : "shield")}${esc(t(h.proto ? "vps_proto_again" : "vps_proto_btn"))}</button>` : ""}
@@ -1862,6 +1864,11 @@
     "vps-panel"(el) {
       const id = el.dataset.id, a = el.dataset.a;
       vpsPassSheet(t("vps_" + a), t("vps_" + a + "_text"), "", (pw) => act("vps_panel", { id, password: pw, action: a }));
+    },
+    "vps-warp"(el) {
+      const id = el.dataset.id, on = !!el.dataset.on;
+      vpsPassSheet(t(on ? "vps_warp_off" : "vps_warp_on"), t(on ? "vps_warp_off_text" : "vps_warp_text"), "",
+        (pw) => act("vps_warp_exit", { id, password: pw, on: !on }));
     },
     "vps-friend"(el) {
       const id = el.dataset.id;

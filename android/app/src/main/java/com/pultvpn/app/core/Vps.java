@@ -34,6 +34,8 @@ public final class Vps {
             case "peer": return Text.t("Добавляю устройство на сервер", "Adding a device to the server");
             case "xdns": return Text.t("Ставлю DNS-туннель на сервер", "Installing the DNS tunnel on the server");
             case "proto": return Text.t("Ставлю свой протокол на сервер", "Installing the own protocol on the server");
+            case "warp": return Text.t("Подключаю сервер к WARP и проверяю его", "Connecting the server to WARP and testing it");
+            case "warpapply": return Text.t("Меняю выход сервера и перезапускаю Xray", "Changing the server exit and restarting Xray");
             default: return key;
         }
     }
@@ -91,6 +93,11 @@ public final class Vps {
             case "proto_config": return Text.t("Xray не принял настройки своего протокола", "Xray did not accept the own protocol settings");
             case "proto_service": return Text.t("свой протокол на сервере не запустился", "the own protocol did not start on the server");
             case "service": return Text.t("Xray на сервере не запустился", "Xray did not start on the server");
+            case "warpreg": return Text.t("Cloudflare не выдал WARP этому серверу (сеть сервера не пускает к Cloudflare или лимит) — попробуй позже",
+                    "Cloudflare did not give WARP to this server (the server network blocks Cloudflare or a limit) — try later");
+            case "warptest": return Text.t("WARP с сервера не заработал (Cloudflare не ответил «warp=on») — конфиг сервера не менялся",
+                    "WARP did not work from the server (Cloudflare did not answer «warp=on») — the server config is unchanged");
+            case "warpapply": return Text.t("новый конфиг Xray не запустился — вернул прежний", "the new Xray config did not start — the previous one is back");
             case "noxray": return Text.t("на сервере нет Xray, установленного программой — сначала настрой сервер мастером",
                     "the server has no Xray installed by the program — set up the server with the wizard first");
             case "python": return Text.t("на сервере нет python3, и его не удалось установить",
@@ -351,6 +358,160 @@ public final class Vps {
             + "echo \"PULT_RESULT:ok\"\n"
             + "nohup setsid sh -c 'sleep 3; systemctl reboot || reboot' >/dev/null 2>&1 </dev/null &\n"
             + "exit 0\n";
+
+    /** 1.38.5: «Выход через WARP» — сайты видят адрес Cloudflare, а не сервера. Копия pult/vps.py WARP_EXIT_SCRIPT. */
+    static final String WARP_TAG = "warp-exit";
+    static final String WARP_EXIT_SCRIPT = ""
+            + "#!/bin/bash\n"
+            + "# Enigma: outbound via Cloudflare WARP on the server (sites see a Cloudflare address, not this server)\n"
+            + "say()  { echo \"PULT_STEP:$1\"; }\n"
+            + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
+            + "[ \"$(id -u)\" = \"0\" ] || fail root\n"
+            + "CFG=/usr/local/etc/xray/config.json\n"
+            + "ACC=/usr/local/etc/xray/warp-exit.json\n"
+            + "XRAY=/usr/local/bin/xray\n"
+            + "[ -f \"$CFG\" ] && [ -x \"$XRAY\" ] || fail noxray\n"
+            + "command -v python3 >/dev/null 2>&1 || apt-get install -y -qq python3 >/dev/null 2>&1 || dnf install -y -q python3 >/dev/null 2>&1\n"
+            + "command -v python3 >/dev/null 2>&1 || fail python\n"
+            + "ACTION=\"__ACTION__\"\n"
+            + "say warp\n"
+            + "OUT=$(python3 - \"$ACTION\" \"$CFG\" \"$ACC\" \"$XRAY\" <<'PY'\n"
+            + "import datetime, json, os, re, socket, ssl, subprocess, sys, time, urllib.request\n"
+            + "action, cfg_path, acc_path, xray = sys.argv[1:5]\n"
+            + "TAG = \"__TAG__\"\n"
+            + "\n"
+            + "def drop(cfg):\n"
+            + "    cfg[\"outbounds\"] = [o for o in cfg.get(\"outbounds\", []) if o.get(\"tag\") != TAG]\n"
+            + "    r = cfg.setdefault(\"routing\", {})\n"
+            + "    r[\"rules\"] = [x for x in r.get(\"rules\", []) if x.get(\"outboundTag\") != TAG]\n"
+            + "\n"
+            + "def outbound(acc):\n"
+            + "    return {\"tag\": TAG, \"protocol\": \"wireguard\",\n"
+            + "            \"settings\": {\"secretKey\": acc[\"private_key\"],\n"
+            + "                         \"address\": [a for a in (acc[\"v4\"] + \"/32\", acc[\"v6\"] + \"/128\" if acc.get(\"v6\") else \"\") if a],\n"
+            + "                         \"peers\": [{\"publicKey\": acc[\"peer\"], \"endpoint\": \"__ENDPOINT__\", \"keepAlive\": 25}],\n"
+            + "                         \"mtu\": 1280, \"noKernelTun\": True}}\n"
+            + "\n"
+            + "def register():\n"
+            + "    out = subprocess.run([xray, \"wg\"], capture_output=True, text=True, timeout=20).stdout\n"
+            + "    priv = re.search(r\"Private\\s*Key:\\s*(\\S+)\", out, re.I)\n"
+            + "    pub = re.search(r\"(?:Public\\s*Key|Password)[^:]*:\\s*(\\S+)\", out, re.I)\n"
+            + "    if not priv or not pub:\n"
+            + "        return None\n"
+            + "    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec=\"milliseconds\").replace(\"+00:00\", \"Z\")\n"
+            + "    body = json.dumps({\"key\": pub.group(1), \"install_id\": \"\", \"fcm_token\": \"\", \"tos\": now, \"model\": \"PC\",\n"
+            + "                       \"serial_number\": \"\", \"os_version\": \"16.0.0\", \"key_type\": \"curve25519\",\n"
+            + "                       \"tunnel_type\": \"wireguard\", \"locale\": \"en_US\"}).encode()\n"
+            + "    hdr = {\"Content-Type\": \"application/json; charset=UTF-8\", \"User-Agent\": \"__UA__\",\n"
+            + "           \"CF-Client-Version\": \"__CV__\", \"Accept-Encoding\": \"identity\"}\n"
+            + "    ctx = ssl.create_default_context()\n"
+            + "    ctx.maximum_version = ssl.TLSVersion.TLSv1_2\n"
+            + "    for host in (\"api.cloudflareclient.com\", \"api.devices.cloudflare.com\"):\n"
+            + "        url = \"https://%s/__API__/reg\" % host\n"
+            + "        try:\n"
+            + "            req = urllib.request.Request(url, data=body, headers=hdr, method=\"POST\")\n"
+            + "            r = json.loads(urllib.request.urlopen(req, timeout=15, context=ctx).read(1 << 16).decode())\n"
+            + "            r = r.get(\"result\", r)\n"
+            + "            c = r.get(\"config\") or {}\n"
+            + "            a = (c.get(\"interface\") or {}).get(\"addresses\") or {}\n"
+            + "            acc = {\"private_key\": priv.group(1), \"peer\": ((c.get(\"peers\") or [{}])[0] or {}).get(\"public_key\", \"\"),\n"
+            + "                   \"v4\": a.get(\"v4\", \"\"), \"v6\": a.get(\"v6\", \"\")}\n"
+            + "            if not (r.get(\"id\") and r.get(\"token\") and acc[\"peer\"] and acc[\"v4\"]):\n"
+            + "                continue\n"
+            + "            if not (r.get(\"warp_enabled\") or (r.get(\"account\") or {}).get(\"warp_enabled\")):\n"
+            + "                h2 = dict(hdr, Authorization=\"Bearer \" + r[\"token\"])\n"
+            + "                req = urllib.request.Request(url + \"/\" + r[\"id\"], data=b'{\"warp_enabled\": true}', headers=h2,\n"
+            + "                                             method=\"PATCH\")\n"
+            + "                urllib.request.urlopen(req, timeout=15, context=ctx).read()\n"
+            + "            return acc\n"
+            + "        except Exception:\n"
+            + "            continue\n"
+            + "    return None\n"
+            + "\n"
+            + "def test(acc):\n"
+            + "    s = socket.socket(); s.bind((\"127.0.0.1\", 0)); port = s.getsockname()[1]; s.close()\n"
+            + "    path = \"/tmp/pult-warp-test.json\"\n"
+            + "    json.dump({\"log\": {\"loglevel\": \"none\"},\n"
+            + "               \"inbounds\": [{\"listen\": \"127.0.0.1\", \"port\": port, \"protocol\": \"socks\", \"settings\": {\"udp\": False}}],\n"
+            + "               \"outbounds\": [outbound(acc)]}, open(path, \"w\"))\n"
+            + "    p = subprocess.Popen([xray, \"run\", \"-c\", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            + "    ip = \"\"\n"
+            + "    try:\n"
+            + "        for _ in range(6):\n"
+            + "            time.sleep(3)\n"
+            + "            r = subprocess.run([\"curl\", \"-s\", \"--max-time\", \"8\", \"--socks5-hostname\", \"127.0.0.1:%d\" % port,\n"
+            + "                                \"https://1.1.1.1/cdn-cgi/trace\"], capture_output=True, text=True)\n"
+            + "            if re.search(r\"^warp=(on|plus)\\s*$\", r.stdout, re.M):\n"
+            + "                m = re.search(r\"^ip=(\\S+)\", r.stdout, re.M)\n"
+            + "                ip = m.group(1) if m else \"?\"\n"
+            + "                break\n"
+            + "    finally:\n"
+            + "        p.terminate()\n"
+            + "        try:\n"
+            + "            p.wait(5)\n"
+            + "        except Exception:\n"
+            + "            p.kill()\n"
+            + "        os.remove(path)\n"
+            + "    return ip\n"
+            + "\n"
+            + "cfg = json.load(open(cfg_path))\n"
+            + "drop(cfg)\n"
+            + "ip = \"\"\n"
+            + "if action == \"on\":\n"
+            + "    acc = None\n"
+            + "    if os.path.isfile(acc_path):\n"
+            + "        try:\n"
+            + "            acc = json.load(open(acc_path))\n"
+            + "        except Exception:\n"
+            + "            acc = None\n"
+            + "    if not acc or not test(acc):\n"
+            + "        acc = register()\n"
+            + "        if not acc:\n"
+            + "            print(\"ERR:warpreg\"); sys.exit(0)\n"
+            + "        fd = os.open(acc_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\n"
+            + "        with os.fdopen(fd, \"w\") as f:\n"
+            + "            json.dump(acc, f)\n"
+            + "    ip = test(acc)\n"
+            + "    if not ip:\n"
+            + "        print(\"ERR:warptest\"); sys.exit(0)\n"
+            + "    cfg.setdefault(\"outbounds\", []).append(outbound(acc))\n"
+            + "    cfg[\"routing\"][\"rules\"].append({\"type\": \"field\", \"network\": \"tcp,udp\", \"outboundTag\": TAG})\n"
+            + "json.dump(cfg, open(cfg_path + \".new\", \"w\"), indent=1)\n"
+            + "print(\"OK:\" + ip)\n"
+            + "PY\n"
+            + ")\n"
+            + "case \"$OUT\" in\n"
+            + "  ERR:*) rm -f \"$CFG.new\"; fail \"${OUT#ERR:}\" ;;\n"
+            + "  OK:*) ;;\n"
+            + "  *) rm -f \"$CFG.new\"; fail python ;;\n"
+            + "esac\n"
+            + "say warpapply\n"
+            + "cp \"$CFG\" \"$CFG.bak-warp\"\n"
+            + "if ! $XRAY run -test -c \"$CFG.new\" >/dev/null 2>&1; then rm -f \"$CFG.new\"; fail warpapply; fi\n"
+            + "mv \"$CFG.new\" \"$CFG\"\n"
+            + "systemctl restart xray >/dev/null 2>&1\n"
+            + "sleep 2\n"
+            + "if ! systemctl is-active --quiet xray; then\n"
+            + "  cp \"$CFG.bak-warp\" \"$CFG\"; systemctl restart xray >/dev/null 2>&1; fail warpapply\n"
+            + "fi\n"
+            + "echo \"PULT_BACKUP:$(gzip -c \"$CFG\" 2>/dev/null | base64 -w0 2>/dev/null)\"\n"
+            + "echo \"PULT_RESULT:$ACTION|${OUT#OK:}\"\n";
+
+    public static String warpExitScript(boolean on) {
+        return WARP_EXIT_SCRIPT.replace("__ACTION__", on ? "on" : "off").replace("__TAG__", WARP_TAG)
+                .replace("__ENDPOINT__", "162.159.192.1:2408").replace("__API__", Warp.API_VERSION)
+                .replace("__CV__", Warp.CLIENT_VERSION).replace("__UA__", Warp.USER_AGENT);
+    }
+
+    /** «on|адрес» / «off|» → включён ли выход через WARP. */
+    public static boolean parseWarpExit(String result) throws VpsError {
+        String r = result == null ? "" : result.trim();
+        String act = r.contains("|") ? r.substring(0, r.indexOf('|')) : r;
+        if (!act.equals("on") && !act.equals("off")) {
+            throw new VpsError(Text.t("сервер ответил непонятно", "the server answered something unclear"));
+        }
+        return act.equals("on");
+    }
 
     public static String panelScript(String action) throws VpsError {
         if ("update".equals(action)) {

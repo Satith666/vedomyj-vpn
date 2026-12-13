@@ -334,6 +334,14 @@ elif mode == "vpspanel":
     for a in ("update", "restart", "reboot"):
         sys.stdout.write(vps.panel_script(a))
     print(canon(list(vps.parse_update("26.11.9|26.12.1"))))
+elif mode == "vpswarp":
+    sys.stdout.write(vps.warp_exit_script(True))
+    sys.stdout.write(vps.warp_exit_script(False))
+    for r in ("on|104.28.1.2", "off|", "on|<x>", "weird"):
+        try:
+            print("true" if vps.parse_warp_exit(r)[0] else "false")
+        except vps.VpsError:
+            print("err")
 elif mode == "vpslinks":
     print(canon(vps.make_links("203.0.113.10", "11111111-2222-3333-4444-555555555555|AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde|0123abcd|a1b2c3d4e5f6", "Мой сервер")))
 elif mode == "warp":
