@@ -243,27 +243,28 @@ def probe(proxy_port: int | None) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {str(exc)[:120]}"
 
 
-def dns_diag(e) -> None:
-    """Сайт не открывается в TUN из-за DNS: что видит Windows (DNS адаптеров, ответ внутри туннеля и напрямую)."""
-    host = urllib.parse.urlparse(PROBE).hostname or "www.gstatic.com"
-    ps = ("Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object {$_.ServerAddresses} | "
-          "ForEach-Object { $_.InterfaceAlias + ' (' + $_.InterfaceIndex + '): ' + ($_.ServerAddresses -join ',') }; "
-          "Get-NetIPInterface -AddressFamily IPv4 | Where-Object {$_.ConnectionState -eq 'Connected'} | "
-          "Sort-Object InterfaceMetric | ForEach-Object { 'метрика ' + $_.InterfaceMetric + ': ' + $_.InterfaceAlias }; "
-          f"foreach ($s in @('', '172.19.0.2', '1.1.1.1', '168.63.129.16')) {{ try {{ "
-          f"$r = if ($s) {{ Resolve-DnsName {host} -Server $s -Type A -DnsOnly -QuickTimeout -ErrorAction Stop }} "
-          f"else {{ Resolve-DnsName {host} -Type A -DnsOnly -QuickTimeout -ErrorAction Stop }}; "
-          f"'DNS ' + ($(if ($s) {{$s}} else {{'системный'}})) + ': ' + (($r | Where-Object {{$_.IPAddress}} | "
-          f"Select-Object -First 2 -ExpandProperty IPAddress) -join ',') }} catch {{ 'DNS ' + "
-          f"($(if ($s) {{$s}} else {{'системный'}})) + ': ОШИБКА ' + $_.Exception.Message.Substring(0, "
-          f"[Math]::Min(90, $_.Exception.Message.Length)) }} }}")
+def dns_lines(host: str) -> list[str]:
+    """Что отвечает DNS Windows: системный и 1.1.1.1, по UDP и по TCP (по 3 с на каждый)."""
+    ps = (f"foreach ($s in @('', '1.1.1.1', '172.19.0.2')) {{ foreach ($t in @($false, $true)) {{ "
+          f"$n = $(if ($s) {{$s}} else {{'системный'}}) + $(if ($t) {{' TCP'}} else {{' UDP'}}); "
+          f"$a = @{{Name='{host}'; Type='A'; DnsOnly=$true; QuickTimeout=$true; ErrorAction='Stop'; TcpOnly=$t}}; "
+          f"if ($s) {{ $a.Server = $s }}; "
+          f"try {{ $r = Resolve-DnsName @a; 'DNS ' + $n + ': ' + (($r | Where-Object {{$_.IPAddress}} | "
+          f"Select-Object -First 1 -ExpandProperty IPAddress)) }} catch {{ 'DNS ' + $n + ': нет ответа' }} }} }}; "
+          "Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object {$_.ServerAddresses} | "
+          "ForEach-Object { 'адаптер ' + $_.InterfaceAlias + ': ' + ($_.ServerAddresses -join ',') }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             timeout=60, encoding="utf-8", errors="replace").stdout
+                             timeout=90, encoding="utf-8", errors="replace").stdout
     except (OSError, subprocess.TimeoutExpired) as exc:
         out = f"PowerShell не ответил: {exc}"
-    for ln in out.splitlines()[:30]:
-        say("    dns> " + ln.strip()[:200])
+    return [ln.strip()[:200] for ln in out.splitlines() if ln.strip()][:20]
+
+
+def dns_diag(e) -> None:
+    """Сайт не открывается в TUN из-за DNS: что отвечает DNS внутри туннеля (UDP и TCP), лог ядра про DNS."""
+    for ln in dns_lines(urllib.parse.urlparse(PROBE).hostname or "www.gstatic.com"):
+        say("    dns> " + ln)
     if e.tun_active == "singbox":
         say("    TUN> " + (e.tun_proc.error() or "sing-box без текста ошибки")[:600])
     for ln in [x for x in e.logs if re.search(r"dns|DNS", x)][-8:]:
@@ -344,6 +345,9 @@ def run_round(name: str, folder: str, links: list[str], seconds: int, failover: 
                     say("    TUN> " + (e.tun_proc.error() or "без текста ошибки"))
             time.sleep(3)
         say(f"Запросы к сайту: удачных {good}, неудачных {bad}; падений: {len(deaths)}")
+        if tun_engine and e.tun_active != tun_engine:
+            say(f"ОШИБКА: TUN {tun_engine} не удержался до конца круга (сейчас: {e.tun_active or 'прокси'})")
+            ok_round = False
         probs = [f"{p['key']}: {p['title']} — {p['detail'][:200]}" for p in e.problems_list()]
         for p in probs:
             say("  проблема> " + p)
@@ -416,6 +420,9 @@ def main() -> None:
     srv = Servers(latest, work)
     srv.start()
     say(f"Серверы: REALITY + Vision и простой VLESS на {HOST}, ядро {core_version(latest)}")
+    if IS_WINDOWS:  # для сравнения с TUN: как DNS отвечает без VPN
+        for ln in dns_lines(urllib.parse.urlparse(PROBE).hostname or "www.gstatic.com"):
+            say("  без VPN dns> " + ln)
     results: dict[str, bool] = {}
     try:
         for name in rounds:
