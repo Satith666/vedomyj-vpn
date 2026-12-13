@@ -481,11 +481,14 @@ case "$OUT" in
 esac
 say warpapply
 cp "$CFG" "$CFG.bak-warp"
-if ! $XRAY run -test -c "$CFG.new" >/dev/null 2>&1; then rm -f "$CFG.new"; fail warpapply; fi
+if ! $XRAY run -test -c "$CFG.new" >/dev/null 2>&1; then
+  $XRAY run -test -c "$CFG.new" 2>&1 | grep -iv "key" | tail -3 >&2; rm -f "$CFG.new"; fail warpapply
+fi
 mv "$CFG.new" "$CFG"
 systemctl restart xray >/dev/null 2>&1
 sleep 2
 if ! systemctl is-active --quiet xray; then
+  journalctl -u xray -n 6 --no-pager 2>/dev/null | grep -iv "key" | tail -4 >&2
   cp "$CFG.bak-warp" "$CFG"; systemctl restart xray >/dev/null 2>&1; fail warpapply
 fi
 echo "PULT_BACKUP:$(gzip -c "$CFG" 2>/dev/null | base64 -w0 2>/dev/null)"

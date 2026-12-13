@@ -3343,7 +3343,7 @@ def t_vps_warp_exit():
         py = body.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
         compile(py, "warp-exit", "exec")
         check(_sp.run(["bash", "-n"], input=body, text=True, capture_output=True).returncode == 0
-              if shutil.which("bash") else True, "скрипт — правильный bash")
+              if shutil.which("bash") and os.name != "nt" else True, "скрипт — правильный bash")
     body = vps.warp_exit_script(True)
     check("warp=(on|plus)" in body and "$CFG.bak-warp" in body and "run -test" in body and "0o600" in body,
           "WARP проверяется отдельным Xray до смены конфига; новый конфиг проверяется; при сбое — прежний; ключ 600")

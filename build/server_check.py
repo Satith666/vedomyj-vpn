@@ -876,7 +876,7 @@ def warp_exit_check(main_links: list[str]) -> None:
         on, _ip = vps.parse_warp_exit(res)
     except vps.VpsError:
         on = False
-    ok(on, "Выход через WARP включается на сервере", err or text[-400:])
+    ok(on, "Выход через WARP включается на сервере", (err + " | " if err else "") + text[-500:].replace("\n", " / "))
     if not on:
         return
     ok(sh("systemctl is-active xray").stdout.strip() == "active", "Xray работает с выходом через WARP")
@@ -910,14 +910,17 @@ def main() -> int:
     print(f"Система: {rel}, ядро {os.uname().release}")
     # На части образов GitHub порт 443 уже занят службой образа — на настоящем VPS мастер честно говорит «порт
     # занят», а здесь это не то, что проверяем: показываем, кто занял, и освобождаем (только на GitHub).
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    def free_443() -> None:
         busy = sh(f"ss -ltnpH 'sport = :{vps.PORT_TCP}'").stdout.strip()
         if busy:
-            print(f"[INFO] Порт {vps.PORT_TCP} на машине GitHub занят до начала проверки: {busy[:200]} — освобождаю")
+            print(f"[INFO] Порт {vps.PORT_TCP} на машине GitHub занят: {busy[:200]} — освобождаю")
             for pid in sorted(set(re.findall(r"pid=(\d+)", busy))):
                 unit = sh(f"ps -o unit= -p {pid}").stdout.strip()
                 sh(f"systemctl stop '{unit}'" if unit.endswith(".service") else f"kill {pid}")
             time.sleep(1)
+    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
+    if on_github:
+        free_443()
         # 1.38.3: на машинах GitHub IPv6 выключен настройкой (/proc/net/if_inet6 есть, но пуст) — включаем, чтобы
         # проверить вход по IPv6 (на настоящем VPS мастер берёт IPv6, только если он у сервера есть)
         if not _has_ipv6():
@@ -927,9 +930,15 @@ def main() -> int:
             print("[INFO] IPv6 на машине GitHub был выключен — включён для проверки: "
                   + ("есть" if _has_ipv6() else "не включился"))
     # 1. скрипт мастера — как на настоящем сервере
-    out = subprocess.run(["bash", "-s"], input=vps.script(), capture_output=True, text=True, timeout=900)
-    res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
-    err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+    for attempt in range(2):
+        out = subprocess.run(["bash", "-s"], input=vps.script(), capture_output=True, text=True, timeout=900)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        # 1.38.5: на образе ubuntu-24.04 порт 443 иногда занимает служба, проснувшаяся во время установки пакетов
+        if err != "port" or not on_github or attempt:
+            break
+        print("[INFO] Мастер сказал «порт 443 занят» — кто занял: " + sh("ss -ltnpH 'sport = :443'").stdout.strip()[:200])
+        free_443()
     ok(bool(res), "Скрипт мастера поставил Xray и прислал ключи", err or out.stderr[-300:])
     if not res:
         for ln in out.stdout.splitlines():
