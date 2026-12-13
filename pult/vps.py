@@ -451,6 +451,9 @@ def test(acc):
     return ip
 
 cfg = json.load(open(cfg_path))
+if action == "on" and os.path.isfile(acc_path) and any(o.get("tag") == TAG for o in cfg.get("outbounds", [])):
+    print("SAME:")
+    sys.exit(0)
 drop(cfg)
 ip = ""
 if action == "on":
@@ -477,6 +480,7 @@ print("OK:" + ip)
 PY
 )
 case "$OUT" in
+  SAME:*) echo "PULT_RESULT:on|"; exit 0 ;;
   ERR:*) rm -f "$NEWCFG"; fail "${OUT#ERR:}" ;;
   OK:*) ;;
   *) rm -f "$NEWCFG"; fail python ;;

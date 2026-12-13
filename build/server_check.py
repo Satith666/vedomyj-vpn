@@ -852,7 +852,7 @@ def friend_check(host: str) -> None:
     try:
         fl = vps.make_links(host, res, "Check · Friend")
     except vps.VpsError:
-        ok(False, "Ключ для друга создаётся на сервере", err)
+        ok(False, "Ключ для друга создаётся на сервере", err[-200:])
         return
     ok(True, "Ключ для друга создаётся на сервере")
     fid = res.split("|", 1)[0]
@@ -863,7 +863,7 @@ def friend_check(host: str) -> None:
     finally:
         p.terminate()
     res, err = run(vps.friend_script("remove", fid))
-    ok(bool(res), "Ключ друга отзывается", err)
+    ok(bool(res), "Ключ друга отзывается", "" if res else err[-200:])
     p = client(fl[0], 20871, "клиент друга после отзыва")
     try:
         code = via_proxy(20871, tries=1, timeout=8)
@@ -908,7 +908,9 @@ def warp_exit_check(main_links: list[str]) -> None:
         on, _ip = vps.parse_warp_exit(res)
     except vps.VpsError:
         on = False
-    ok(on, "Выход через WARP включается на сервере", (err + " | " if err else "") + text[-500:].replace("\n", " / "))
+    ok(on, "Выход через WARP включается на сервере",
+       "" if on else (err + " | " if err else "") + "\n".join(ln for ln in text.splitlines()
+                                                             if not ln.startswith("PULT_BACKUP:"))[-500:].replace("\n", " / "))
     if not on:
         return
     ok(sh("systemctl is-active xray").stdout.strip() == "active", "Xray работает с выходом через WARP")
@@ -921,9 +923,9 @@ def warp_exit_check(main_links: list[str]) -> None:
         p.terminate()
     res, err, text = run(True)
     ok(res.startswith("on|") and sum(o.get("tag") == vps.WARP_TAG for o in json.load(open(cfg_path))["outbounds"]) == 1,
-       "Повторное включение не дублирует выход (ключ WARP прежний)", err or "")
+       "Повторное включение ничего не ломает и не дублирует выход", err)
     res, err, text = run(False)
-    ok(res.startswith("off|"), "Выход напрямую включается", err or text[-300:])
+    ok(res.startswith("off|"), "Выход напрямую включается", "" if res.startswith("off|") else err or "без ответа")
     ok(semantic() == before and not any(o.get("tag") == vps.WARP_TAG for o in json.load(open(cfg_path))["outbounds"]),
        "После «напрямую» конфиг сервера прежний")
     p = client(main_links[0], 20861, "клиент с выходом напрямую")
