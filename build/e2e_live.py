@@ -117,6 +117,17 @@ def x25519(folder: str) -> tuple[str, str]:
     return priv.group(1), pub.group(1)
 
 
+def tls_cert(folder: str) -> dict | None:
+    """Самоподписанный сертификат от самого ядра (xray tls cert): {"certificate": [...], "key": [...]}."""
+    try:
+        out = subprocess.run([os.path.join(folder, EXE), "tls", "cert", "--domain=www.microsoft.com"],
+                             capture_output=True, text=True, timeout=20).stdout
+        c = json.loads(out[out.index("{"):])
+        return c if c.get("certificate") and c.get("key") else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 def _open(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=0.5):
@@ -134,10 +145,14 @@ class Servers:
         self.uid = str(uuidmod.uuid4())
         self.sid = os.urandom(4).hex()
         self.priv, self.pub = x25519(folder)
-        self.p1, self.p2 = netutil.find_free_ports(2, start=24600)
+        self.p1, self.p2, self.p3 = netutil.find_free_ports(3, start=24600)
+        # маска REALITY — свой TLS-сервер на 127.0.0.1, а не www.microsoft.com: сервер стоит на той же машине,
+        # и его поход к маске ушёл бы в TUN клиента и закольцевался (у настоящего сервера такого нет)
+        self.cert = tls_cert(folder)
 
     def config(self, reality_key: str) -> dict:
-        reality = {"show": False, reality_key: "www.microsoft.com:443", "serverNames": ["www.microsoft.com"],
+        target = f"127.0.0.1:{self.p3}" if self.cert else "www.microsoft.com:443"
+        reality = {"show": False, reality_key: target, "serverNames": ["www.microsoft.com"],
                    "privateKey": self.priv, "shortIds": [self.sid]}
         return {"log": {"loglevel": "warning"},
                 "inbounds": [
@@ -146,7 +161,13 @@ class Servers:
                      "streamSettings": {"network": "tcp", "security": "reality", "realitySettings": reality}},
                     {"listen": HOST, "port": self.p2, "protocol": "vless",
                      "settings": {"clients": [{"id": self.uid}], "decryption": "none"},
-                     "streamSettings": {"network": "tcp", "security": "none"}}],
+                     "streamSettings": {"network": "tcp", "security": "none"}}]
+                + ([{"listen": "127.0.0.1", "port": self.p3, "protocol": "vless", "tag": "mask",
+                     "settings": {"clients": [{"id": str(uuidmod.uuid4())}], "decryption": "none"},
+                     "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {
+                         "alpn": ["h2", "http/1.1"], "minVersion": "1.2",
+                         "certificates": [{"certificate": self.cert["certificate"], "key": self.cert["key"]}]}}}]
+                   if self.cert else []),
                 # сервер на той же машине, что и клиент: защита от утечек в TUN (WFP у Xray, strict_route у
                 # sing-box) закрывает порт 53 мимо туннеля всем процессам, кроме самой программы, — и нашему
                 # серверу тоже. Поэтому сервер узнаёт адреса через DoH (порт 443), а запросы DNS клиента,
@@ -425,7 +446,8 @@ def main() -> None:
     latest = core_dir("latest")
     srv = Servers(latest, work)
     srv.start()
-    say(f"Серверы: REALITY + Vision и простой VLESS на {HOST}, ядро {core_version(latest)}")
+    say(f"Серверы: REALITY + Vision и простой VLESS на {HOST}, ядро {core_version(latest)}; маска REALITY — "
+        + ("свой TLS на 127.0.0.1" if srv.cert else "www.microsoft.com (xray tls cert не сработал)"))
     if IS_WINDOWS:  # для сравнения с TUN: как DNS отвечает без VPN
         for ln in dns_lines(urllib.parse.urlparse(PROBE).hostname or "www.gstatic.com"):
             say("  без VPN dns> " + ln)
