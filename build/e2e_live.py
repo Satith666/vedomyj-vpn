@@ -147,9 +147,15 @@ class Servers:
                     {"listen": HOST, "port": self.p2, "protocol": "vless",
                      "settings": {"clients": [{"id": self.uid}], "decryption": "none"},
                      "streamSettings": {"network": "tcp", "security": "none"}}],
-                "dns": {"servers": ["1.1.1.1", "8.8.8.8"]},
+                # сервер на той же машине, что и клиент: защита от утечек в TUN (WFP у Xray, strict_route у
+                # sing-box) закрывает порт 53 мимо туннеля всем процессам, кроме самой программы, — и нашему
+                # серверу тоже. Поэтому сервер узнаёт адреса через DoH (порт 443), а запросы DNS клиента,
+                # пришедшие на порт 53, отвечает сам (выход dns), а не пересылает в сеть.
+                "dns": {"servers": ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]},
+                "routing": {"rules": [{"type": "field", "port": 53, "outboundTag": "dns-out"}]},
                 "outbounds": [dict({"protocol": "freedom", "tag": "out", "settings": {"domainStrategy": "UseIPv4"}},
-                                   **({"sendThrough": HOST} if not HOST.startswith("127.") else {}))]}
+                                   **({"sendThrough": HOST} if not HOST.startswith("127.") else {})),
+                              {"protocol": "dns", "tag": "dns-out"}]}
 
     def start(self) -> None:
         path = os.path.join(self.work, "server.json")
