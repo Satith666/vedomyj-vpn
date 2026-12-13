@@ -2347,6 +2347,9 @@ def t_apps():
         # sing-box: «напрямую» и «блок» — его собственными правилами
         sb = tun.singbox_config(10808, False, False, False, *e._tun_apps())
         sb_rules = sb["route"]["rules"]
+        stk = lambda v: tun.singbox_config(10808, False, False, False, version=v)["inbounds"][0].get("stack")  # noqa: E731
+        check(stk("1.14.9") == "gvisor" and stk("") == "gvisor" and stk("1.15.0") is None and stk("v1.16.2") is None,
+              "sing-box до 1.15 — стек gvisor (системному стеку нужен брандмауэр), с 1.15 — свой стек без параметра")
         check({"process_name": ["game.exe"], "action": "route", "outbound": "direct"} in sb_rules
               and {"process_name": ["qbittorrent.exe"], "action": "reject"} in sb_rules, "sing-box: приложения мимо VPN и без сети")
         # торренты через VPN
@@ -4241,7 +4244,9 @@ def t_tun():
         with open(e.tun_paths.singbox_config, encoding="utf-8") as f:
             sb = json.load(f)
         t = sb["inbounds"][0]
-        check(t["type"] == "tun" and t["auto_route"] and t["strict_route"] and "stack" not in t, f"адаптер sing-box: {t}")
+        check(t["type"] == "tun" and t["auto_route"] and t["strict_route"]
+              and t.get("stack") == ("gvisor" if tun.version_tuple(e.tun_paths.version("singbox")) < tun.SINGBOX_OWN_STACK
+                                     else None), f"адаптер sing-box: {t}")
         check(sb["outbounds"][0]["server_port"] == e.ports["socks"], "sing-box должен вести всё в Xray")
         check(any("xray.exe" in r.get("process_name", []) for r in sb["route"]["rules"]),
               "трафик самого Xray должен идти мимо адаптера, иначе петля")

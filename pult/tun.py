@@ -188,13 +188,22 @@ def xray_dns(encrypted: bool, ipv6: bool, use_geo: bool) -> dict:
     return {"tag": "dns-internal", "queryStrategy": "UseIP" if ipv6 else "UseIPv4", "servers": [ru] + remote}
 
 
+SINGBOX_OWN_STACK = (1, 15, 0)  # с этой версии у sing-box свой стек TCP/IP, параметр stack устарел
+
+
 def singbox_config(socks_port: int, leak: bool, encrypted: bool, ipv6: bool, direct_apps: tuple = (),
-                   block_apps: tuple = ()) -> dict:
+                   block_apps: tuple = (), version: str = "") -> dict:
     """sing-box: адаптер TUN → всё в Xray через SOCKS. Формат — для sing-box 1.12 и новее.
-    direct_apps / block_apps — имена процессов (без .exe): эти приложения мимо VPN или без сети."""
+    direct_apps / block_apps — имена процессов (без .exe): эти приложения мимо VPN или без сети.
+    version — версия sing-box: до 1.15 стек gvisor явно (см. ниже)."""
     tun = {"type": "tun", "tag": "tun-in", "interface_name": ADAPTER,
            "address": [V4_ADDR] + ([V6_ADDR] if ipv6 else []),
            "mtu": 9000, "auto_route": True, "strict_route": bool(leak)}
+    if version_tuple(version) < SINGBOX_OWN_STACK:
+        # 1.38.4: до 1.15 стек по умолчанию «mixed» — TCP идёт через системный стек Windows, а ему нужен
+        # входящий доступ в брандмауэре; без разрешения DNS по UDP работает, а сайты (TCP) зависают.
+        # gvisor весь в процессе sing-box — брандмауэр не нужен (как у Xray TUN)
+        tun["stack"] = "gvisor"
     dns_type = "https" if encrypted else "tcp"
     return {
         "log": {"level": "warn", "timestamp": False},
@@ -368,7 +377,8 @@ class TunProcess:
         self.stop()
         if engine == "singbox":
             with open(self.paths.singbox_config, "w", encoding="utf-8") as f:
-                json.dump(singbox_config(socks_port, leak, encrypted, ipv6, direct_apps, block_apps), f,
+                json.dump(singbox_config(socks_port, leak, encrypted, ipv6, direct_apps, block_apps,
+                                         version=self.paths.version("singbox")), f,
                           ensure_ascii=False, indent=1)
             r = self.helper.start(self.NAME, "singbox", ["run", "-c", self.paths.singbox_config])
         elif engine == "tun2proxy":
