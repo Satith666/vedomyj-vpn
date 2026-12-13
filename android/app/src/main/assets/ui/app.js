@@ -1052,7 +1052,7 @@
           ${navRow('data-nav="share"', "wifi", t("tile_share"), S.share.on ? t("tile_share_on") : t("tile_share_off"))}
           ${navRow('data-nav="vps"', "server", t("tile_vps"), t("tile_vps_sub"))}</section>
         <section class="card"><div class="card-head"><h2>${esc(t("s_automation"))}</h2></div>
-          ${sw("ru_direct", "s_ru", "s_ru_text")}${sw("block_quic", "s_quic", "s_quic_text")}
+          ${sw("ru_direct", "s_ru", "s_ru_text")}${sw("ru_apps_direct", "s_ru_apps", "s_ru_apps_text")}${sw("block_quic", "s_quic", "s_quic_text")}
           ${sw("autopilot", "s_auto", "s_auto_text")}
           ${sw("mask_auto", "s_mask", "s_mask_text")}${sw("whitelist_auto", "s_wl", "s_wl_text")}
           ${sw("dns_encrypted", "s_dns", "s_dns_text")}

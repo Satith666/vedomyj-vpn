@@ -98,6 +98,7 @@ window.I18N = {
     // настройки
     lang: "Язык", theme: "Тема", th_auto: "Авто", th_dark: "Тёмная", th_light: "Светлая",
     s_ru: "Российские сайты напрямую", s_ru_text: "Многие не открываются с зарубежных адресов",
+    s_ru_apps: "Российские приложения мимо VPN", s_ru_apps_text: "Банки, VK, Госуслуги и др. не узнают адрес сервера",
     s_quic: "Видео без подвисаний", s_quic_text: "Браузер и YouTube идут через VPN по обычному TCP: протокол QUIC внутри VPN лагает",
     s_auto: "Автопереход", s_auto_text: "Сервер завис — сразу переключиться на другой",
     s_mask: "Маскировка", s_mask_text: "Дробить начало соединения, если провайдер режет сервер",
@@ -435,6 +436,7 @@ window.I18N = {
     vps_more_text: "Installs Xray (official installer) with VLESS + Reality on port 443 and a backup XHTTP entry on 8443, and enables BBR. To the ISP the server looks like a regular website. Your own server can be blocked too — keep a subscription as a backup.",
     lang: "Language", theme: "Theme", th_auto: "Auto", th_dark: "Dark", th_light: "Light",
     s_ru: "Russian sites direct", s_ru_text: "Many don't open from foreign addresses",
+    s_ru_apps: "Russian apps bypass VPN", s_ru_apps_text: "Banks, VK, Gosuslugi etc. won't learn the server address",
     s_quic: "Smooth video", s_quic_text: "Browsers and YouTube go through the VPN over plain TCP: QUIC inside a VPN lags",
     s_auto: "Auto-switch", s_auto_text: "Server froze — switch to another at once",
     s_mask: "Masking", s_mask_text: "Split the start of the connection if the ISP blocks the server",

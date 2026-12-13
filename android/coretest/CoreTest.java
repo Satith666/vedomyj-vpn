@@ -1117,6 +1117,60 @@ public class CoreTest {
             check(fake.lastConfig.contains("dns-query"), "шифрование DNS применилось перезапуском");
         });
 
+        test("1.38.5 Российские приложения мимо VPN: по умолчанию, «вернул сам», выключатель", () -> {
+            // чистая логика
+            List<String> inst = Arrays.asList("ru.sberbankmobile", "com.vkontakte.android", "org.telegram.messenger", "ru.rostel");
+            Map<String, Object> m = Engine.ruAppsMerge(Arrays.asList("com.example.game", "ru.rostel"),
+                    new ArrayList<String>(), Arrays.asList("com.vkontakte.android"), inst, true);
+            check(Json.list(m, "excluded").equals(Json.arr("com.example.game", "ru.rostel", "ru.sberbankmobile")),
+                    "добавлен только установленный, не возвращённый и не выбранный сам: " + m);
+            check(Json.list(m, "auto").equals(Json.arr("ru.sberbankmobile")), "своё (Госуслуги) не помечено как автоматическое: " + m);
+            Map<String, Object> off = Engine.ruAppsMerge(Arrays.asList("com.example.game", "ru.rostel", "ru.sberbankmobile"),
+                    Arrays.asList("ru.sberbankmobile"), new ArrayList<String>(), inst, false);
+            check(Json.list(off, "excluded").equals(Json.arr("com.example.game", "ru.rostel")) && Json.list(off, "auto").isEmpty(),
+                    "выключатель убирает только автоматические: " + off);
+            Map<String, Object> ue = Engine.ruAppsUserEdit(Arrays.asList("com.example.game"),
+                    Arrays.asList("ru.sberbankmobile"), new ArrayList<String>());
+            check(Json.list(ue, "back").equals(Json.arr("ru.sberbankmobile")) && Json.list(ue, "auto").isEmpty(), "вернул сам: " + ue);
+            check(Engine.isRuApp("ru.oneme.app") && !Engine.isRuApp("org.telegram.messenger"), "список российских приложений");
+            // в движке: один раз на версию; «вернул сам» не добавляется снова; выключатель
+            Map<String, Object> in = new HashMap<String, Object>();
+            in.put("excluded_apps", Json.arr());
+            e.setSettings(in);
+            waitIdle(e);
+            e.settings.put("ru_apps_default_done", "");
+            e.settings.put("ru_apps_back", new ArrayList<Object>());
+            e.settings.put("ru_apps_auto", new ArrayList<Object>());
+            e.ruAppsStartup(inst);
+            check(Json.list(e.settings, "excluded_apps").equals(Json.arr("ru.sberbankmobile", "com.vkontakte.android", "ru.rostel")),
+                    "первый запуск: российские мимо VPN, Telegram — через VPN: " + e.settings.get("excluded_apps"));
+            in.clear();
+            in.put("excluded_apps", Json.arr("ru.sberbankmobile", "ru.rostel")); // VK человек вернул в VPN
+            e.setSettings(in);
+            waitIdle(e);
+            check(Json.list(e.settings, "ru_apps_back").contains("com.vkontakte.android"), "VK помечен «вернул сам»");
+            e.settings.put("ru_apps_default_done", "");
+            e.ruAppsStartup(inst);
+            check(!Json.list(e.settings, "excluded_apps").contains("com.vkontakte.android"), "после обновления VK не добавлен снова");
+            e.ruAppsStartup(Arrays.asList("ru.ozon.app.android"));
+            check(!Json.list(e.settings, "excluded_apps").contains("ru.ozon.app.android"), "в той же версии второй раз не добавляет");
+            e.ruAppsStartup(inst); // список установленных — снова прежний (в той же версии только запоминается)
+            in.clear();
+            in.put("ru_apps_direct", false);
+            e.setSettings(in);
+            waitIdle(e);
+            check(Json.list(e.settings, "excluded_apps").isEmpty(), "выключили — автоматические убраны: " + e.settings.get("excluded_apps"));
+            in.put("ru_apps_direct", true);
+            e.setSettings(in);
+            waitIdle(e);
+            check(Json.list(e.settings, "excluded_apps").equals(Json.arr("ru.sberbankmobile", "ru.rostel")),
+                    "включили — снова, кроме возвращённого VK: " + e.settings.get("excluded_apps"));
+            in.clear();
+            in.put("excluded_apps", Json.arr());
+            e.setSettings(in);
+            waitIdle(e);
+        });
+
         test("Раздача: прокси только на адресе точки доступа, смена адреса подхватывается", () -> {
             fake.hotspot = "192.168.43.1";
             e.setShare(true, "system", "", "");
