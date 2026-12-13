@@ -292,8 +292,11 @@ def dns_diag(e) -> None:
     """Сайт не открывается в TUN из-за DNS: что отвечает DNS внутри туннеля (UDP и TCP), лог ядра про DNS."""
     for ln in dns_lines(urllib.parse.urlparse(PROBE).hostname or "www.gstatic.com"):
         say("    dns> " + ln)
-    if e.tun_active == "singbox":
-        say("    TUN> " + (e.tun_proc.error() or "sing-box без текста ошибки")[:600])
+    if e.tun_active in ("singbox", "tun2proxy"):
+        st = e.tun_proc.helper.status(e.tun_proc.NAME)
+        log = [ln.strip() for ln in str(st.get("log") or st.get("error") or "").splitlines() if ln.strip()]
+        for ln in log[-25:] or ["без вывода"]:
+            say("    TUN> " + ln[:260])
     for ln in [x for x in e.logs if re.search(r"dns|DNS", x)][-8:]:
         say("    лог> " + ln[:240])
 
@@ -351,7 +354,7 @@ def run_round(name: str, folder: str, links: list[str], seconds: int, failover: 
         while time.monotonic() < t_end:
             port = None if e.tun_active else e.settings["http_port"]
             ok, detail = probe(port)
-            if not ok and e.tun_active and not dns_told and "getaddrinfo" in detail:
+            if not ok and e.tun_active and not dns_told:
                 dns_told = True
                 dns_diag(e)
             good += ok
