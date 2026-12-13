@@ -840,6 +840,38 @@ def panel_check(main_links: list[str]) -> None:
     sh(f"rm -f {tmp} {tmp}.pub")
 
 
+def friend_check(host: str) -> None:
+    """1.38.5: ключ для друга на настоящем сервере — создаётся, по нему подключается, отзывается и перестаёт работать.
+    (Раньше не проверялся вживую, и временный конфиг «config.json.new» Xray 26 не принимал: формат — по расширению.)"""
+    def run(body: str) -> tuple[str, str]:
+        out = subprocess.run(["bash", "-s"], input=body, capture_output=True, text=True, timeout=180)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        return res, err or (out.stdout + out.stderr)[-300:]
+    res, err = run(vps.friend_script("add"))
+    try:
+        fl = vps.make_links(host, res, "Check · Friend")
+    except vps.VpsError:
+        ok(False, "Ключ для друга создаётся на сервере", err)
+        return
+    ok(True, "Ключ для друга создаётся на сервере")
+    fid = res.split("|", 1)[0]
+    p = client(fl[0], 20870, "клиент друга")
+    try:
+        code = via_proxy(20870)
+        ok(code == 204, "Друг подключается по своему ключу", f"ответ {code}")
+    finally:
+        p.terminate()
+    res, err = run(vps.friend_script("remove", fid))
+    ok(bool(res), "Ключ друга отзывается", err)
+    p = client(fl[0], 20871, "клиент друга после отзыва")
+    try:
+        code = via_proxy(20871, tries=1, timeout=8)
+        ok(code != 204, "Отозванный ключ больше не работает", f"ответ {code}")
+    finally:
+        p.terminate()
+
+
 def warp_exit_check(main_links: list[str]) -> None:
     """1.38.5: «Выход через WARP» на настоящем сервере: сервер сам получает WARP, сайты через VPN видят Cloudflare
     (trace: warp=on), «напрямую» возвращает прежний выход, остальной конфиг не меняется."""
@@ -1005,6 +1037,7 @@ def main() -> int:
     sched_check()
     proto_check()
     panel_check(main_links)
+    friend_check("127.0.0.1")
     warp_exit_check(main_links)
     awg_check()
     print(f"\nОшибок: {len(fails)}")

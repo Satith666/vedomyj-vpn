@@ -5694,15 +5694,15 @@ def t_vps():
         fid = "3f1c2a9e-1b2c-4d5e-8f90-1234567890ab"
         r = sp.run([sys.executable, "-I", "-c", py, cfg_path, "add", fid], capture_output=True, text=True)
         check(r.returncode == 0 and r.stdout.strip() == "privKEY|abcd|f00d", f"скрипт для друга: {r.stdout} {r.stderr}")
-        new = json.load(open(cfg_path + ".new"))
+        new = json.load(open(cfg_path[:-5] + ".new.json"))
         ids = [[c["id"] for c in ib["settings"]["clients"]] for ib in new["inbounds"]]
         check(all(fid in i and "11111111-2222-3333-4444-555555555555" in i for i in ids),
               "ключ друга нужен в обоих входах, свой ключ остаётся")
         check(any(c.get("flow") == "xtls-rprx-vision" for c in new["inbounds"][0]["settings"]["clients"]
                   if c["id"] == fid), "у ключа друга в Reality нужен flow")
-        os.replace(cfg_path + ".new", cfg_path)
+        os.replace(cfg_path[:-5] + ".new.json", cfg_path)
         r = sp.run([sys.executable, "-I", "-c", py, cfg_path, "remove", fid], capture_output=True, text=True)
-        new = json.load(open(cfg_path + ".new"))
+        new = json.load(open(cfg_path[:-5] + ".new.json"))
         check(r.returncode == 0 and all(fid not in [c["id"] for c in ib["settings"]["clients"]] for ib in new["inbounds"]),
               "ключ друга должен удаляться")
     finally:

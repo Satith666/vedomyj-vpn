@@ -188,12 +188,13 @@ for ib in cfg.get("inbounds", []):
     priv = priv or rs.get("privateKey", "")
     sid = sid or (rs.get("shortIds") or [""])[0]
     xpath = xpath or ib.get("streamSettings", {}).get("xhttpSettings", {}).get("path", "").lstrip("/")
-json.dump(cfg, open(path + ".new", "w"), indent=1)
+json.dump(cfg, open(path[:-5] + ".new.json", "w"), indent=1)
 print(priv + "|" + sid + "|" + xpath)
 PY
 ) || fail config
-$XRAY run -test -c "$CFG.new" >/dev/null 2>&1 || { rm -f "$CFG.new"; fail config; }
-mv "$CFG.new" "$CFG"
+NEWCFG=/usr/local/etc/xray/config.new.json
+$XRAY run -test -c "$NEWCFG" >/dev/null 2>&1 || { rm -f "$NEWCFG"; fail config; }
+mv "$NEWCFG" "$CFG"
 systemctl restart xray >/dev/null 2>&1
 sleep 2
 systemctl is-active --quiet xray || fail service
@@ -363,6 +364,7 @@ fail() { echo "PULT_ERROR:$1"; exit 1; }
 [ "$(id -u)" = "0" ] || fail root
 CFG=/usr/local/etc/xray/config.json
 ACC=/usr/local/etc/xray/warp-exit.json
+NEWCFG=/usr/local/etc/xray/config.new.json
 XRAY=/usr/local/bin/xray
 [ -f "$CFG" ] && [ -x "$XRAY" ] || fail noxray
 command -v python3 >/dev/null 2>&1 || apt-get install -y -qq python3 >/dev/null 2>&1 || dnf install -y -q python3 >/dev/null 2>&1
@@ -470,21 +472,21 @@ if action == "on":
         print("ERR:warptest"); sys.exit(0)
     cfg.setdefault("outbounds", []).append(outbound(acc))
     cfg["routing"]["rules"].append({"type": "field", "network": "tcp,udp", "outboundTag": TAG})
-json.dump(cfg, open(cfg_path + ".new", "w"), indent=1)
+json.dump(cfg, open(cfg_path[:-5] + ".new.json", "w"), indent=1)
 print("OK:" + ip)
 PY
 )
 case "$OUT" in
-  ERR:*) rm -f "$CFG.new"; fail "${OUT#ERR:}" ;;
+  ERR:*) rm -f "$NEWCFG"; fail "${OUT#ERR:}" ;;
   OK:*) ;;
-  *) rm -f "$CFG.new"; fail python ;;
+  *) rm -f "$NEWCFG"; fail python ;;
 esac
 say warpapply
 cp "$CFG" "$CFG.bak-warp"
-if ! $XRAY run -test -c "$CFG.new" >/dev/null 2>&1; then
-  $XRAY run -test -c "$CFG.new" 2>&1 | grep -iv "key" | tail -3 >&2; rm -f "$CFG.new"; fail warpapply
+if ! $XRAY run -test -c "$NEWCFG" >/dev/null 2>&1; then
+  $XRAY run -test -c "$NEWCFG" 2>&1 | grep -iv "key" | tail -3 >&2; rm -f "$NEWCFG"; fail warpapply
 fi
-mv "$CFG.new" "$CFG"
+mv "$NEWCFG" "$CFG"
 systemctl restart xray >/dev/null 2>&1
 sleep 2
 if ! systemctl is-active --quiet xray; then
