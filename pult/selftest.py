@@ -3333,6 +3333,74 @@ def t_vps_move():
             e.shutdown()
 
 
+@case("1.38.5 Свой сервер: выход через WARP — сайты видят Cloudflare; сервер проверяет WARP до смены конфига, откат")
+def t_vps_warp_exit():
+    import subprocess as _sp
+    for on in (True, False):
+        body = vps.warp_exit_script(on)
+        check(not re.search("[А-яЁё]", body) and not re.search(r"__[A-Z]+__", body), "скрипт без кириллицы и заготовок")
+        check(f'ACTION="{"on" if on else "off"}"' in body and vps.WARP_TAG in body, "действие и метка выхода")
+        py = body.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        compile(py, "warp-exit", "exec")
+        check(_sp.run(["bash", "-n"], input=body, text=True, capture_output=True).returncode == 0
+              if shutil.which("bash") else True, "скрипт — правильный bash")
+    body = vps.warp_exit_script(True)
+    check("warp=(on|plus)" in body and "$CFG.bak-warp" in body and "run -test" in body and "0o600" in body,
+          "WARP проверяется отдельным Xray до смены конфига; новый конфиг проверяется; при сбое — прежний; ключ 600")
+    check(vps.parse_warp_exit("on|104.28.1.2") == (True, "104.28.1.2") and vps.parse_warp_exit("off|") == (False, "")
+          and vps.parse_warp_exit("on|<x>") == (True, ""), "ответ сервера разбирается")
+    try:
+        vps.parse_warp_exit("weird")
+        check(False, "непонятный ответ должен отклоняться")
+    except vps.VpsError:
+        pass
+    check(all(k in vps.ERRORS for k in ("warpreg", "warptest", "warpapply")) and "warp" in vps.STEPS, "понятные ошибки и шаги")
+    # логика правки конфига на сервере: выход добавляется последним правилом, повтор не дублирует, off убирает
+    py = body.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    ns: dict = {}
+    exec(py.split("def register():", 1)[0].replace("action, cfg_path, acc_path, xray = sys.argv[1:5]", ""), ns)
+    cfg = {"outbounds": [{"tag": "direct", "protocol": "freedom"}],
+           "routing": {"rules": [{"type": "field", "ip": ["geoip:private"], "outboundTag": "block"}]}}
+    acc = {"private_key": "k", "peer": "p", "v4": "172.16.0.2", "v6": "2606:4700::1"}
+    for _ in range(2):
+        ns["drop"](cfg)
+        cfg["outbounds"].append(ns["outbound"](acc))
+        cfg["routing"]["rules"].append({"type": "field", "network": "tcp,udp", "outboundTag": vps.WARP_TAG})
+    tags = [o["tag"] for o in cfg["outbounds"]]
+    check(tags == ["direct", vps.WARP_TAG] and cfg["routing"]["rules"][0]["outboundTag"] == "block"
+          and cfg["routing"]["rules"][-1]["outboundTag"] == vps.WARP_TAG and len(cfg["routing"]["rules"]) == 2,
+          f"выход WARP один, частные адреса по-прежнему закрыты: {cfg}")
+    ob = cfg["outbounds"][1]["settings"]
+    check(ob["address"] == ["172.16.0.2/32", "2606:4700::1/128"] and ob["noKernelTun"], "адреса WARP и стек без TUN")
+    ns["drop"](cfg)
+    check([o["tag"] for o in cfg["outbounds"]] == ["direct"] and len(cfg["routing"]["rules"]) == 1, "«напрямую» убирает выход")
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            h = {"id": "w1", "host": "198.51.100.4", "port": 22, "user": "root", "name": "Home"}
+            br = {"id": "w2", "host": "198.51.100.9", "port": 22, "user": "root", "name": "Bridge", "bridge_of": "w1"}
+            e.settings["vps_hosts"] = [h, br]
+            seen = []
+
+            def fake_run(target, body, what, timeout=300.0):
+                seen.append(body)
+                return "on|104.28.1.2" if 'ACTION="on"' in body else "off|"
+            e._vps_run = fake_run
+            e.vps_warp_exit("w1", True)
+            check(e.vps_view()[0]["warp_exit"] and 'ACTION="on"' in seen[-1], "включён — видно в окне")
+            check(not any("104.28.1.2" in ln for ln in e.logs), "адрес выхода не попадает в журнал")
+            e.vps_warp_exit("w1", False)
+            check(not e.vps_view()[0]["warp_exit"], "выключен")
+            try:
+                e.vps_warp_exit("w2", True)
+                check(False, "у моста WARP не включается")
+            except RuntimeError:
+                pass
+            check("warp_exit" in e.VPS_MOVE_DROP, "после переезда WARP включается заново")
+        finally:
+            e.shutdown()
+
+
 @case("Коды проблем (1.38.2): у каждой проблемы в коде есть код, коды не повторяются, FAQ.md совпадает с таблицей")
 def t_problem_codes():
     from pult import codes

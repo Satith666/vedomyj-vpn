@@ -5070,7 +5070,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Свои серверы для окна программы (без ключей друзей — их отдаёт только QR-код)."""
         return [{"id": h["id"], "name": h.get("name", ""), "host": h["host"], "port": h.get("port", 22),
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
-                 "key": bool(h.get("key")), "ip6": bool(h.get("ip6")),
+                 "key": bool(h.get("key")), "ip6": bool(h.get("ip6")), "warp_exit": bool(h.get("warp_exit")),
                  "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
                  "sched": ({"left": int(h["sched"].get("until") or 0) - schedule.day_of(), "knock": bool(h["sched"].get("knock"))}
@@ -5286,7 +5286,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     # ---------- «Переезд сервера» (1.38.3) ----------
 
-    VPS_MOVE_DROP = ("awg", "awg_peers", "xdns", "icmp", "sched", "proto", "status")
+    VPS_MOVE_DROP = ("awg", "awg_peers", "xdns", "icmp", "sched", "proto", "status", "warp_exit")
 
     def _vps_backup_path(self, h: dict) -> str:
         return os.path.join(self.paths.data_dir, f"vps-{re.sub(r'[^0-9a-z]', '', str(h.get('id', '')))}.backup")
@@ -5380,6 +5380,29 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if mine:
             self.test_all(mine)
         return mine_new
+
+    def vps_warp_exit(self, vps_id: str, on: bool) -> None:
+        """1.38.5: выход сервера в интернет через WARP (сайты и приложения видят адрес Cloudflare, а не сервера)
+        или снова напрямую. Сервер сам проверяет WARP до смены конфига; не завелось — всё как было."""
+        h = self._vps_find(vps_id)
+        if h.get("bridge_of"):
+            raise RuntimeError("У моста выход — через основной сервер; WARP включается на основном.")
+        result = self._vps_run(h, vps.warp_exit_script(on), "Выход через WARP не включился" if on
+                               else "Выход напрямую не включился", timeout=300)
+        try:
+            now_on, _ip = vps.parse_warp_exit(result)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Выход через WARP: {exc}") from exc
+        self._vps_store_backup(h)
+        if now_on:
+            h["warp_exit"] = True
+            self.log(f"Свой сервер «{h['name']}»: выход через WARP — сайты и приложения видят адрес Cloudflare, "
+                     "а не сервера. Если какой-то сайт стал просить капчу, выход можно вернуть «напрямую».")
+        else:
+            h.pop("warp_exit", None)
+            self.log(f"Свой сервер «{h['name']}»: выход снова напрямую.")
+        self.save()
+        self.notify("vps")
 
     def vps_restart(self, vps_id: str) -> None:
         h = self._vps_find(vps_id)

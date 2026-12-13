@@ -1745,7 +1745,7 @@ function renderVpsBox() {
       </div>`).join("");
     return `<div class="vps-item">
       <div class="vps-head"><span class="list-ico">${icon(down ? "alert" : "vpn")}</span>
-        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}</span>
+        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}${h.warp_exit ? `<small>${icon("globe", "inline-ico soft")}${esc(t("vps_warp_badge"))}</small>` : ""}</span>
         <button class="icon-btn plain" data-vmore="${esc(h.id)}" aria-label="${esc(t("vps_actions"))}">${icon("more")}</button></div>
       <div class="toolbar">
         <button class="btn btn-small" data-vstat="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("refresh")}${t("vps_check")}</button>
@@ -1812,6 +1812,15 @@ function renderVpsBox() {
     } },
     ...((vpsList.find(h => h.id === b.dataset.vmore) || {}).can_move ? [{ icon: "routes", label: t("vps_move"),
       run: () => vpsMoveModal(b.dataset.vmore) }] : []),
+    ...((vpsList.find(h => h.id === b.dataset.vmore) || {}).bridge_of ? [] : [(() => {
+      const on = !!(vpsList.find(h => h.id === b.dataset.vmore) || {}).warp_exit;
+      return { icon: "globe", label: t(on ? "vps_warp_off" : "vps_warp_on"), run: async () => {
+        if (!await confirmModal(t(on ? "vps_warp_off" : "vps_warp_on"), t(on ? "vps_warp_off_text" : "vps_warp_text"),
+          t(on ? "vps_warp_off_go" : "vps_warp_go"), false)) return;
+        const r = await act("vps_warp_exit", { id: b.dataset.vmore, on: !on });
+        if (r.ok) toast(t("vw_started"), "info", 9000);
+      } };
+    })()]),
     { icon: "refresh", label: t("vps_restart"), run: () => vpsAct("vps_restart", b.dataset.vmore) },
     { icon: "power", label: t("vps_reboot"), run: async () => {
       if (!await confirmModal(t("vps_reboot"), t("vps_reboot_text"), t("vps_reboot_go"))) return;

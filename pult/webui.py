@@ -786,6 +786,10 @@ class UIServer:
                         a.get("port", 22), str(a.get("user", "root")))
         if action == "vps_update":
             return task("Свой сервер: обновляю Xray", e.vps_update, str(a.get("id", "")))
+        if action == "vps_warp_exit":
+            on = bool(a.get("on"))
+            return task("Свой сервер: выход через WARP" if on else "Свой сервер: выход напрямую", e.vps_warp_exit,
+                        str(a.get("id", "")), on)
         if action == "vps_restart":
             return task("Свой сервер: перезапускаю Xray", e.vps_restart, str(a.get("id", "")))
         if action == "vps_reboot":

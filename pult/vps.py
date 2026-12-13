@@ -343,6 +343,176 @@ def panel_script(action: str) -> str:
     return scripts[action]
 
 
+# 1.38.5: «Выход через WARP» — сайты и приложения видят не адрес сервера, а адрес Cloudflare. Российское
+# приложение, пущенное через VPN, сообщит своим серверам чужой адрес (бан его не трогает вход), сканер по нему
+# сервер не найдёт. Сервер сам регистрирует бесплатный WARP (закрытый ключ не покидает сервер), сначала
+# проверяет его отдельным процессом Xray (trace Cloudflare: warp=on) и только потом меняет свой конфиг;
+# не завелось — конфиг прежний. «off» убирает выход WARP (ключ WARP остаётся на сервере для следующего раза).
+WARP_TAG = "warp-exit"
+WARP_ERRORS = {
+    "warpreg": "Cloudflare не выдал WARP этому серверу (сеть сервера не пускает к Cloudflare или лимит) — попробуй позже.",
+    "warptest": "WARP с сервера не заработал (Cloudflare не ответил «warp=on») — конфиг сервера не менялся.",
+    "warpapply": "Новый конфиг Xray не запустился — вернул прежний.",
+}
+WARP_STEPS = {"warp": "Подключаю сервер к WARP и проверяю его", "warpapply": "Меняю выход сервера и перезапускаю Xray"}
+
+WARP_EXIT_SCRIPT = r"""#!/bin/bash
+# Enigma: outbound via Cloudflare WARP on the server (sites see a Cloudflare address, not this server)
+say()  { echo "PULT_STEP:$1"; }
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+CFG=/usr/local/etc/xray/config.json
+ACC=/usr/local/etc/xray/warp-exit.json
+XRAY=/usr/local/bin/xray
+[ -f "$CFG" ] && [ -x "$XRAY" ] || fail noxray
+command -v python3 >/dev/null 2>&1 || apt-get install -y -qq python3 >/dev/null 2>&1 || dnf install -y -q python3 >/dev/null 2>&1
+command -v python3 >/dev/null 2>&1 || fail python
+ACTION="__ACTION__"
+say warp
+OUT=$(python3 - "$ACTION" "$CFG" "$ACC" "$XRAY" <<'PY'
+import datetime, json, os, re, socket, ssl, subprocess, sys, time, urllib.request
+action, cfg_path, acc_path, xray = sys.argv[1:5]
+TAG = "__TAG__"
+
+def drop(cfg):
+    cfg["outbounds"] = [o for o in cfg.get("outbounds", []) if o.get("tag") != TAG]
+    r = cfg.setdefault("routing", {})
+    r["rules"] = [x for x in r.get("rules", []) if x.get("outboundTag") != TAG]
+
+def outbound(acc):
+    return {"tag": TAG, "protocol": "wireguard",
+            "settings": {"secretKey": acc["private_key"],
+                         "address": [a for a in (acc["v4"] + "/32", acc["v6"] + "/128" if acc.get("v6") else "") if a],
+                         "peers": [{"publicKey": acc["peer"], "endpoint": "__ENDPOINT__", "keepAlive": 25}],
+                         "mtu": 1280, "noKernelTun": True}}
+
+def register():
+    out = subprocess.run([xray, "wg"], capture_output=True, text=True, timeout=20).stdout
+    priv = re.search(r"Private\s*Key:\s*(\S+)", out, re.I)
+    pub = re.search(r"(?:Public\s*Key|Password)[^:]*:\s*(\S+)", out, re.I)
+    if not priv or not pub:
+        return None
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    body = json.dumps({"key": pub.group(1), "install_id": "", "fcm_token": "", "tos": now, "model": "PC",
+                       "serial_number": "", "os_version": "16.0.0", "key_type": "curve25519",
+                       "tunnel_type": "wireguard", "locale": "en_US"}).encode()
+    hdr = {"Content-Type": "application/json; charset=UTF-8", "User-Agent": "__UA__",
+           "CF-Client-Version": "__CV__", "Accept-Encoding": "identity"}
+    ctx = ssl.create_default_context()
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    for host in ("api.cloudflareclient.com", "api.devices.cloudflare.com"):
+        url = "https://%s/__API__/reg" % host
+        try:
+            req = urllib.request.Request(url, data=body, headers=hdr, method="POST")
+            r = json.loads(urllib.request.urlopen(req, timeout=15, context=ctx).read(1 << 16).decode())
+            r = r.get("result", r)
+            c = r.get("config") or {}
+            a = (c.get("interface") or {}).get("addresses") or {}
+            acc = {"private_key": priv.group(1), "peer": ((c.get("peers") or [{}])[0] or {}).get("public_key", ""),
+                   "v4": a.get("v4", ""), "v6": a.get("v6", "")}
+            if not (r.get("id") and r.get("token") and acc["peer"] and acc["v4"]):
+                continue
+            if not (r.get("warp_enabled") or (r.get("account") or {}).get("warp_enabled")):
+                h2 = dict(hdr, Authorization="Bearer " + r["token"])
+                req = urllib.request.Request(url + "/" + r["id"], data=b'{"warp_enabled": true}', headers=h2,
+                                             method="PATCH")
+                urllib.request.urlopen(req, timeout=15, context=ctx).read()
+            return acc
+        except Exception:
+            continue
+    return None
+
+def test(acc):
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    path = "/tmp/pult-warp-test.json"
+    json.dump({"log": {"loglevel": "none"},
+               "inbounds": [{"listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": {"udp": False}}],
+               "outbounds": [outbound(acc)]}, open(path, "w"))
+    p = subprocess.Popen([xray, "run", "-c", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ip = ""
+    try:
+        for _ in range(6):
+            time.sleep(3)
+            r = subprocess.run(["curl", "-s", "--max-time", "8", "--socks5-hostname", "127.0.0.1:%d" % port,
+                                "https://1.1.1.1/cdn-cgi/trace"], capture_output=True, text=True)
+            if re.search(r"^warp=(on|plus)\s*$", r.stdout, re.M):
+                m = re.search(r"^ip=(\S+)", r.stdout, re.M)
+                ip = m.group(1) if m else "?"
+                break
+    finally:
+        p.terminate()
+        try:
+            p.wait(5)
+        except Exception:
+            p.kill()
+        os.remove(path)
+    return ip
+
+cfg = json.load(open(cfg_path))
+drop(cfg)
+ip = ""
+if action == "on":
+    acc = None
+    if os.path.isfile(acc_path):
+        try:
+            acc = json.load(open(acc_path))
+        except Exception:
+            acc = None
+    if not acc or not test(acc):
+        acc = register()
+        if not acc:
+            print("ERR:warpreg"); sys.exit(0)
+        fd = os.open(acc_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(acc, f)
+    ip = test(acc)
+    if not ip:
+        print("ERR:warptest"); sys.exit(0)
+    cfg.setdefault("outbounds", []).append(outbound(acc))
+    cfg["routing"]["rules"].append({"type": "field", "network": "tcp,udp", "outboundTag": TAG})
+json.dump(cfg, open(cfg_path + ".new", "w"), indent=1)
+print("OK:" + ip)
+PY
+)
+case "$OUT" in
+  ERR:*) rm -f "$CFG.new"; fail "${OUT#ERR:}" ;;
+  OK:*) ;;
+  *) rm -f "$CFG.new"; fail python ;;
+esac
+say warpapply
+cp "$CFG" "$CFG.bak-warp"
+if ! $XRAY run -test -c "$CFG.new" >/dev/null 2>&1; then rm -f "$CFG.new"; fail warpapply; fi
+mv "$CFG.new" "$CFG"
+systemctl restart xray >/dev/null 2>&1
+sleep 2
+if ! systemctl is-active --quiet xray; then
+  cp "$CFG.bak-warp" "$CFG"; systemctl restart xray >/dev/null 2>&1; fail warpapply
+fi
+echo "PULT_BACKUP:$(gzip -c "$CFG" 2>/dev/null | base64 -w0 2>/dev/null)"
+echo "PULT_RESULT:$ACTION|${OUT#OK:}"
+"""
+
+
+ERRORS.update(WARP_ERRORS)
+STEPS.update(WARP_STEPS)
+
+
+def warp_exit_script(on: bool) -> str:
+    """Скрипт «Выход через WARP» (on) или «Выход напрямую» (off) для своего сервера."""
+    from . import warp
+    return (WARP_EXIT_SCRIPT.replace("__ACTION__", "on" if on else "off").replace("__TAG__", WARP_TAG)
+            .replace("__ENDPOINT__", "162.159.192.1:2408").replace("__API__", warp.API_VERSION)
+            .replace("__CV__", warp.CLIENT_VERSION).replace("__UA__", warp.USER_AGENT))
+
+
+def parse_warp_exit(result: str) -> tuple[bool, str]:
+    """«on|<адрес Cloudflare>» или «off|» → (включён, адрес выхода)."""
+    act, _, ip = (result or "").strip().partition("|")
+    if act not in ("on", "off"):
+        raise VpsError("сервер ответил непонятно")
+    return act == "on", (ip if act == "on" and re.fullmatch(r"[0-9a-fA-F.:]{3,45}", ip or "") else "")
+
+
 def parse_update(result: str) -> tuple[str, str, str]:
     """«старая|новая» версия Xray после обновления и (1.38.3) IPv6-адрес сервера, если вход слушает IPv6."""
     parts = result.split("|")
