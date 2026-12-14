@@ -523,6 +523,169 @@ def parse_warp_exit(result: str) -> tuple[bool, str]:
     return act == "on", (ip if act == "on" and re.fullmatch(r"[0-9a-fA-F.:]{3,45}", ip or "") else "")
 
 
+# 1.39.3: «Подписка» своего сервера — короткая ссылка https://<адрес>:<порт>/<метка>, которая сама обновляется у
+# тебя и у друзей: программа после каждой перемены (новый способ, переезд, ключ друга, расписание) кладёт на сервер
+# свежий список, а приложение (Enigma, Happ, v2rayNG, Hiddify…) забирает его само. HTTPS с сертификатом
+# Let's Encrypt на IP-адрес (короткоживущий, Caddy обновляет его сам) — провайдер не видит ключи внутри.
+# Каждому — своя метка: у друга нет твоих ключей, удалил друга — его ссылка перестала отвечать.
+SUB_PORT = 2096
+SUB_ERRORS = {
+    "subget": "Не скачался веб-сервер Caddy на сервер (GitHub недоступен с сервера) — попробуй позже.",
+    "subsum": "Скачанный Caddy не совпал с контрольной суммой — не ставлю.",
+    "subport": "Порт подписки на сервере занят другой программой.",
+    "subrun": "Сервер подписки не запустился.",
+}
+SUB_STEPS = {"sub": "Ставлю подписку на сервер", "subfiles": "Обновляю списки подписки на сервере",
+             "subcert": "Получаю сертификат для адреса сервера"}
+
+SUB_SCRIPT = r"""#!/bin/bash
+# Enigma: short self-updating subscription links served by Caddy (HTTPS, Let's Encrypt IP certificate)
+say()  { echo "PULT_STEP:$1"; }
+fail() { echo "PULT_ERROR:$1"; exit 1; }
+[ "$(id -u)" = "0" ] || fail root
+PORT=__PORT__
+HOST="__HOST__"
+TLS="__TLS__"
+D=/usr/local/etc/enigma-sub
+W=/var/lib/enigma-sub/www
+C=/usr/local/bin/enigma-caddy
+mkdir -p "$D" "$W" /var/lib/enigma-sub/data
+if [ ! -x "$C" ] || [ "__INSTALL__" = "1" ]; then
+  say sub
+  command -v curl >/dev/null 2>&1 || { apt-get install -y -qq curl >/dev/null 2>&1 || dnf install -y -q curl >/dev/null 2>&1; }
+  case "$(uname -m)" in x86_64) A=amd64 ;; aarch64|arm64) A=arm64 ;; *) fail subget ;; esac
+  V=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/caddyserver/caddy/releases/latest 2>/dev/null | sed 's|.*/tag/v||')
+  printf '%s' "$V" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || V=2.11.9
+  B=https://github.com/caddyserver/caddy/releases/download/v$V
+  T=$(mktemp -d)
+  curl -fsSL --retry 3 -o "$T/c.tgz" "$B/caddy_${V}_linux_${A}.tar.gz" || fail subget
+  curl -fsSL --retry 3 -o "$T/sums" "$B/caddy_${V}_checksums.txt" || fail subget
+  WANT=$(grep " caddy_${V}_linux_${A}.tar.gz$" "$T/sums" | awk '{print $1}')
+  HAVE=$(sha512sum "$T/c.tgz" | awk '{print $1}')
+  [ -n "$WANT" ] && [ "$WANT" = "$HAVE" ] || fail subsum
+  tar -xzf "$T/c.tgz" -C "$T" caddy || fail subget
+  install -m 755 "$T/caddy" "$C"
+  rm -rf "$T"
+fi
+cat > "$D/Caddyfile" <<CADDY
+{
+	admin off
+	storage file_system /var/lib/enigma-sub/data
+}
+https://$HOST:$PORT {
+	tls __TLSBLOCK__
+	root * $W
+	header Content-Type "text/plain; charset=utf-8"
+	header profile-update-interval "1"
+	header Cache-Control "no-store"
+	@has file
+	handle @has {
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
+CADDY
+say subfiles
+NEWW=$(mktemp -d)
+while read -r TOK BODY; do
+  printf '%s' "$TOK" | grep -qE '^[A-Za-z0-9]{10,40}$' || continue
+  printf '%s' "$BODY" | grep -qE '^[A-Za-z0-9+/=]*$' || continue
+  printf '%s' "$BODY" > "$NEWW/$TOK"
+done <<'FILES'
+__FILES__
+FILES
+chmod 644 "$NEWW"/* 2>/dev/null
+rm -rf "$W.old"; mv "$W" "$W.old" 2>/dev/null; mv "$NEWW" "$W"; chmod 755 "$W"; rm -rf "$W.old"
+if [ ! -f /etc/systemd/system/enigma-sub.service ] || [ "__INSTALL__" = "1" ]; then
+  if ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE ":$PORT\$" && ! systemctl is-active --quiet enigma-sub; then fail subport; fi
+  cat > /etc/systemd/system/enigma-sub.service <<UNIT
+[Unit]
+Description=Enigma subscription (Caddy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=$C run --config $D/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Environment=XDG_DATA_HOME=/var/lib/enigma-sub/data XDG_CONFIG_HOME=/var/lib/enigma-sub/data
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+    ufw allow $PORT/tcp >/dev/null 2>&1; ufw allow 80/tcp >/dev/null 2>&1
+  fi
+  if command -v firewall-cmd >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port=$PORT/tcp >/dev/null 2>&1; firewall-cmd --permanent --add-port=80/tcp >/dev/null 2>&1
+    firewall-cmd --reload >/dev/null 2>&1
+  fi
+  systemctl daemon-reload
+  systemctl enable enigma-sub >/dev/null 2>&1
+fi
+"$C" validate --config "$D/Caddyfile" --adapter caddyfile >/tmp/enigma-sub-validate.log 2>&1 || fail subrun
+systemctl restart enigma-sub
+sleep 2
+systemctl is-active --quiet enigma-sub || fail subrun
+say subcert
+CERT=no
+for i in $(seq 1 30); do
+  if curl -fsS __CURLK__ -o /dev/null --max-time 5 "https://$HOST:$PORT/__PROBE__"; then CERT=yes; break; fi
+  sleep 3
+done
+echo "PULT_RESULT:$PORT|$CERT"
+"""
+
+
+def sub_token() -> str:
+    """Метка ссылки подписки: 16 букв и цифр (~95 бит)."""
+    import secrets
+    abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    return "".join(secrets.choice(abc) for _ in range(16))
+
+
+def sub_body(link_list: list[str]) -> str:
+    """Содержимое подписки — список ссылок в base64 (формат, который понимают все приложения)."""
+    return base64.b64encode("\n".join(link_list).encode("utf-8")).decode()
+
+
+def sub_script(host: str, files: dict, port: int = SUB_PORT, install: bool = False, tls: str = "acme") -> str:
+    """files: {метка: [ссылки]}. tls — "acme" (Let's Encrypt, адрес IP) или "internal" (для проверки)."""
+    if not re.fullmatch(r"[0-9a-fA-F.:]{3,45}", host or ""):
+        raise VpsError("подписке нужен адрес сервера (IP)")
+    lines, probe = [], ""
+    for tok, lst in files.items():
+        if not re.fullmatch(r"[A-Za-z0-9]{10,40}", tok):
+            raise VpsError("неверная метка подписки")
+        lines.append(f"{tok} {sub_body(lst)}")
+        probe = probe or tok
+    hp = f"[{host}]" if ":" in host else host
+    block = "internal" if tls == "internal" else "{\n\t\tissuer acme {\n\t\t\tprofile shortlived\n\t\t}\n\t}"
+    return (SUB_SCRIPT.replace("__PORT__", str(int(port))).replace("__HOST__", hp).replace("__TLSBLOCK__", block)
+            .replace("__TLS__", tls).replace("__INSTALL__", "1" if install else "0")
+            .replace("__CURLK__", "-k" if tls == "internal" else "").replace("__PROBE__", probe or "x")
+            .replace("__FILES__", "\n".join(lines)))
+
+
+def parse_sub_result(result: str) -> tuple[int, bool]:
+    port, _, cert = (result or "").strip().partition("|")
+    if not re.fullmatch(r"[0-9]{2,5}", port) or cert not in ("yes", "no"):
+        raise VpsError("сервер ответил непонятно")
+    return int(port), cert == "yes"
+
+
+def sub_url(host: str, port: int, token: str) -> str:
+    hp = f"[{host}]" if ":" in host else host
+    return f"https://{hp}:{port}/{token}"
+
+
+ERRORS.update(SUB_ERRORS)
+STEPS.update(SUB_STEPS)
+
+
 def parse_update(result: str) -> tuple[str, str, str]:
     """«старая|новая» версия Xray после обновления и (1.38.3) IPv6-адрес сервера, если вход слушает IPv6."""
     parts = result.split("|")

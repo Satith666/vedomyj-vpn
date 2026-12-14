@@ -807,6 +807,10 @@ class UIServer:
             on = bool(a.get("on"))
             return task("Свой сервер: выход через WARP" if on else "Свой сервер: выход напрямую", e.vps_warp_exit,
                         str(a.get("id", "")), on)
+        if action == "vps_sub":
+            return task("Свой сервер: подписка", e.vps_sub, str(a.get("id", "")))
+        if action == "vps_sub_push":
+            return task("Свой сервер: обновляю подписку", e.vps_sub_push, str(a.get("id", "")))
         if action == "vps_relink":
             return task("Свой сервер: возвращаю подключения", e.vps_relink, str(a.get("id", "")))
         if action == "vps_restart":

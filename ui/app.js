@@ -1746,12 +1746,18 @@ function vpsMethods(h, busyNow) {
       note: h.xdns ? t("vps_xdns_have", { d: h.xdns }) : "" },
     { k: "icmp", on: !!h.icmp, btn: `<button class="btn btn-small" data-vicmp="${id}" data-again="${h.icmp ? 1 : ""}" ${dis}>${t(h.icmp ? "vm_reinstall" : "vm_install")}</button>` },
     { k: "bridge", on: hasBridge, btn: `<button class="btn btn-small" data-vbridge="${id}" ${dis}>${t(hasBridge ? "vm_more" : "vm_install")}</button>` },
+    { k: "sub", on: !!h.sub, btn: h.sub ? `<button class="btn btn-small" data-vsubpush="${id}" ${dis}>${t("vm_update")}</button>`
+        : `<button class="btn btn-small" data-vsub="${id}" ${dis}>${t("vm_install")}</button>`,
+      note: h.sub ? (h.sub.cert ? (h.sub.stale ? t("vm_sub_stale") : "") : t("vm_sub_nocert")) : "",
+      extra: h.sub ? `<div class="vm-sub"><code>${esc(h.sub.url)}</code>
+        <button class="btn btn-small" data-vsubcopy="${esc(h.sub.url)}">${icon("copy")}${t("copy")}</button>
+        <button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button></div>` : "" },
     { k: "warp", on: !!h.warp_exit, btn: `<button class="btn btn-small" data-vwarp="${id}" data-on="${h.warp_exit ? 1 : ""}" ${dis}>${t(h.warp_exit ? "vm_off" : "vm_on")}</button>` },
   ];
   return `<div class="vps-sec-title">${esc(t("vm_title"))}</div><div class="vps-methods">${rows.map(r => `<div class="vps-method">
       <span class="vm-dot ${r.on ? "on" : ""}" title="${esc(t(r.on ? "vm_have" : "vm_no"))}"></span>
       <span class="list-text"><b>${esc(t("vm_" + r.k))} <em class="${r.on ? "good" : "soft"}">${esc(t(r.on ? "vm_have" : "vm_no"))}</em></b>
-        <span>${esc(t("vm_" + r.k + "_d"))}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}</span>
+        <span>${esc(t("vm_" + r.k + "_d"))}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}${r.extra || ""}</span>
       ${r.btn}</div>`).join("")}</div>`;
 }
 
@@ -1816,6 +1822,17 @@ function renderVpsBox() {
       });
     });
   }));
+  box.querySelectorAll("[data-vsub]").forEach(b => b.addEventListener("click", async () => {
+    if (!await confirmModal(t("vm_sub"), t("vm_sub_text"), t("vm_install"), false)) return;
+    const r = await act("vps_sub", { id: b.dataset.vsub });
+    if (r.ok) toast(t("vw_started"), "info", 12000);
+  }));
+  box.querySelectorAll("[data-vsubpush]").forEach(b => b.addEventListener("click", async () => {
+    const r = await act("vps_sub_push", { id: b.dataset.vsubpush });
+    if (r.ok) toast(t("vw_started"), "info", 9000);
+  }));
+  box.querySelectorAll("[data-vsubcopy]").forEach(b => b.addEventListener("click", () => copy(b.dataset.vsubcopy, t("link_copied"))));
+  box.querySelectorAll("[data-vsubqr]").forEach(b => b.addEventListener("click", () => qrModal("vpssub:" + b.dataset.vsubqr, t("vm_sub"), "friend")));
   box.querySelectorAll("[data-vupd]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
     const r = await act("vps_update", { id: b.dataset.vupd });

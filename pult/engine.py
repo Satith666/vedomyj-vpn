@@ -5091,6 +5091,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
                  "key": bool(h.get("key")), "ip6": bool(h.get("ip6")), "warp_exit": bool(h.get("warp_exit")),
                  "links_missing": self._vps_main_missing(h),
+                 "sub": {"on": True, "cert": bool(h["sub"].get("cert")), "stale": bool(h["sub"].get("stale")),
+                         "url": vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"])}
+                 if (h.get("sub") or {}).get("me") else None,
                  "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
                  "sched": ({"left": int(h["sched"].get("until") or 0) - schedule.day_of(), "knock": bool(h["sched"].get("knock"))}
@@ -5300,13 +5303,14 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 fr["links"] = links + extra
         self.save()
         if added:
+            self._vps_sub_after(h)
             self.log(f"Свой сервер «{h.get('name')}»: добавлен запасной вход по IPv6 ({added} подключения). "
                      "Если адрес IPv4 заблокируют, программа попробует IPv6. Друзьям — новый QR в «Поделиться».")
         return added
 
     # ---------- «Переезд сервера» (1.38.3) ----------
 
-    VPS_MOVE_DROP = ("awg", "awg_peers", "xdns", "icmp", "sched", "proto", "status", "warp_exit")
+    VPS_MOVE_DROP = ("awg", "awg_peers", "xdns", "icmp", "sched", "proto", "status", "warp_exit", "sub")
 
     def _vps_backup_path(self, h: dict) -> str:
         return os.path.join(self.paths.data_dir, f"vps-{re.sub(r'[^0-9a-z]', '', str(h.get('id', '')))}.backup")
@@ -5431,6 +5435,87 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         mark = (f"@{h['host']}:{vps.PORT_TCP}?", f"@{h['host']}:{vps.PORT_XHTTP}?")
         return not any(m in x for x in self.settings.get("manual_links", []) for m in mark)
 
+    # ---------- 1.39.3: подписка своего сервера — короткая ссылка, обновляется сама ----------
+
+    def _vps_sub_files(self, h: dict) -> dict:
+        """{метка: [ссылки]}: у тебя — все свои подключения к этому серверу (кроме AmneziaWG и расписания: их
+        приложения из подписки не берут / они меняются каждый день), у друга — его ключ."""
+        sub = h.get("sub") or {}
+        hosts = [f"@{h['host']}:"] + ([f"@[{h['ip6']}]:"] if h.get("ip6") else [])
+        sched = set((h.get("sched") or {}).get("links") or [])
+        mine = [x for x in self.settings.get("manual_links", []) if "://" in x and not x.startswith("awg://")
+                and x not in sched and any(m in x for m in hosts)]
+        files = {sub["me"]: mine} if sub.get("me") else {}
+        for fr in h.get("friends") or []:
+            if fr.get("sub"):
+                files[fr["sub"]] = list(fr.get("links") or [])
+        return files
+
+    def vps_sub(self, vps_id: str) -> str:
+        """Поставить (или переставить) подписку на свой сервер. → твоя короткая ссылка."""
+        h = self._vps_find(vps_id)
+        if h.get("bridge_of"):
+            raise RuntimeError("У моста своей подписки нет — она у основного сервера.")
+        sub = h.setdefault("sub", {})
+        sub.setdefault("me", vps.sub_token())
+        sub.setdefault("port", vps.SUB_PORT)
+        for fr in h.get("friends") or []:
+            fr.setdefault("sub", vps.sub_token())
+        try:
+            body = vps.sub_script(h["host"], self._vps_sub_files(h), sub["port"], install=True)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Подписка не установилась: {exc}") from exc
+        result = self._vps_run(h, body, "Подписка не установилась", timeout=600.0)
+        try:
+            _port, cert = vps.parse_sub_result(result)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Подписка не установилась: {exc}") from exc
+        sub.update({"cert": cert, "ts": int(time.time())})
+        self.save()
+        url = vps.sub_url(h["host"], sub["port"], sub["me"])
+        if cert:
+            self.log(f"Свой сервер «{h.get('name', '')}»: подписка готова. Короткая ссылка — в карточке сервера; "
+                     "друзьям — их ссылки в «Друзья и устройства». Программа сама обновляет списки на сервере.")
+        else:
+            self.log(f"Свой сервер «{h.get('name', '')}»: подписка поставлена, но сертификат для адреса сервера ещё не "
+                     "получен (у сервера закрыт порт 80 или Let's Encrypt не ответил). Сервер попробует ещё сам; "
+                     "проверь через несколько минут кнопкой «Обновить».")
+        self.notify("vps")
+        return url
+
+    def _vps_sub_after(self, h: dict) -> None:
+        """После любой перемены — свежие списки на сервер. Без входа по ключу — не трогаем (окно пароля без спроса
+        не открываем): «Обновить» у подписки отправит руками."""
+        if not h.get("sub") or not h.get("key") or h.get("bridge_of"):
+            if h.get("sub"):
+                h["sub"]["stale"] = True
+            return
+        try:
+            body = vps.sub_script(h["host"], self._vps_sub_files(h), h["sub"].get("port", vps.SUB_PORT))
+            self._vps_run(h, body, "Подписка не обновилась", timeout=180.0)
+            h["sub"].pop("stale", None)
+        except Exception as exc:  # подписка — удобство: её сбой не ломает само действие
+            h["sub"]["stale"] = True
+            self.log(f"Свой сервер «{h.get('name', '')}»: подписка не обновилась ({exc}). Нажми «Обновить» у подписки.")
+        self.save()
+
+    def vps_sub_push(self, vps_id: str) -> None:
+        """Кнопка «Обновить» у подписки: отправить свежие списки (с окном пароля, если входа по ключу нет)."""
+        h = self._vps_find(vps_id)
+        if not h.get("sub"):
+            raise RuntimeError("Подписки на этом сервере ещё нет.")
+        body = vps.sub_script(h["host"], self._vps_sub_files(h), h["sub"].get("port", vps.SUB_PORT))
+        result = self._vps_run(h, body, "Подписка не обновилась", timeout=180.0)
+        try:
+            _port, cert = vps.parse_sub_result(result)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Подписка не обновилась: {exc}") from exc
+        h["sub"].update({"cert": cert})
+        h["sub"].pop("stale", None)
+        self.save()
+        self.log(f"Свой сервер «{h.get('name', '')}»: подписка обновлена" + ("." if cert else " — но сертификата пока нет."))
+        self.notify("vps")
+
     def vps_relink(self, vps_id: str) -> int:
         """1.39.2: «Вернуть подключения» — основные подключения своего сервера пропали из списка (удалили руками,
         переустановка программы, старая версия). Ключи берутся с самого сервера, на сервере ничего не меняется."""
@@ -5448,6 +5533,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         have = set(x.strip() for x in self.settings.get("manual_links", []))
         new = [l for l in made if l not in have]
         added = self.add_servers("\n".join(new)) if new else 0
+        self._vps_sub_after(h)
         self.log(f"Свой сервер «{h.get('name', '')}»: основные подключения возвращены ({added})." if added else
                  f"Свой сервер «{h.get('name', '')}»: основные подключения уже на месте.")
         self.notify("vps")
@@ -5492,9 +5578,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except vps.VpsError as exc:
             raise RuntimeError(f"Ключ для друга не создан: {exc}") from exc
         friend = {"id": result.split("|")[0], "name": name, "ts": int(time.time()), "links": links}
+        if h.get("sub"):
+            friend["sub"] = vps.sub_token()
         friends.append(friend)
         self._vps_store_backup(h)
         self.save()
+        self._vps_sub_after(h)
         self.log(f"Свой сервер «{h['name']}»: создан ключ для «{name}». QR-код — в разделе «Поделиться».")
         self.notify("vps", friend="friend:" + friend["id"], name=name)
         return {"id": friend["id"], "name": name}
@@ -5565,6 +5654,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         h["xdns"] = {"domain": domain, "port": port, "ts": int(time.time())}
         self.save()
         self.add_servers(vps.make_xdns_link(domain, uid, pw, enc, name))
+        self._vps_sub_after(h)
         self.log(f"Свой сервер «{h.get('name', '')}»: DNS-туннель установлен, он добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")
@@ -5589,6 +5679,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         h["icmp"] = {"ts": int(time.time())}
         self.save()
         self.add_servers(vps.make_icmp_link(h.get("host", ""), uid, pw, enc, name))
+        self._vps_sub_after(h)
         self.log(f"Свой сервер «{h.get('name', '')}»: ICMP-туннель установлен, он добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")
@@ -5748,6 +5839,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.save()
         self.add_servers("\n".join(link for _k, link in made))
         kinds = ", ".join(k.upper() for k, _l in made)
+        self._vps_sub_after(h)
         self.log(f"Свой сервер «{h.get('name', '')}»: свой протокол установлен ({kinds}), он добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")
@@ -5794,6 +5886,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         h["friends"] = [f for f in h["friends"] if f["id"] != friend_id]
         self._vps_store_backup(h)
         self.save()
+        self._vps_sub_after(h)  # его ссылка-подписка перестаёт отвечать
         self.log(f"Свой сервер «{h['name']}»: ключ «{friend.get('name', '')}» удалён — по нему больше не подключиться.")
         self.notify("vps")
 
@@ -5904,8 +5997,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 return srv.link
         elif item_id.startswith("friend:"):
             friend = self._vps_friend(item_id[7:])
+            host = next((h for h in self.settings.get("vps_hosts") or [] if friend in (h.get("friends") or [])), None)
+            if friend and friend.get("sub") and host and (host.get("sub") or {}).get("me"):
+                # 1.39.3: короткая ссылка-подписка — обновляется у друга сама
+                return vps.sub_url(host["host"], host["sub"].get("port", vps.SUB_PORT), friend["sub"])
             if friend and friend.get("links"):
                 return friend["links"][0]
+        elif item_id.startswith("vpssub:"):
+            h = self._vps_find(item_id[7:])
+            if (h.get("sub") or {}).get("me"):
+                return vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"])
         elif item_id == "warp":
             return self.warp_share_text()
         elif item_id.startswith("awgdev:"):

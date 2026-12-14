@@ -3513,6 +3513,51 @@ def t_vps_relink():
             e.shutdown()
 
 
+@case("Подписка своего сервера (1.39.3): короткая ссылка, у друга только его ключ, списки обновляются сами")
+def t_vps_sub():
+    import base64 as b64
+    import re as _re
+    from pult import secure
+    sc = vps.sub_script("203.0.113.9", {"AbCdEfGh23456789": ["vless://a@203.0.113.9:443#x"]}, install=True)
+    check(not _re.search("[А-яЁё]", sc), "в скрипте сервера нет кириллицы")
+    check("profile shortlived" in sc and "sha512sum" in sc and "admin off" in sc, "сертификат на IP, проверка суммы Caddy, без админки")
+    check("tls internal" in vps.sub_script("203.0.113.9", {"AbCdEfGh23456789": []}, tls="internal"), "режим проверки")
+    for bad in ("../etc", "a b", "short"):
+        try:
+            vps.sub_script("203.0.113.9", {bad: []})
+            check(False, f"метка «{bad}» не должна пройти")
+        except vps.VpsError:
+            pass
+    check(vps.parse_sub_result("2096|yes") == (2096, True), "ответ сервера")
+    check(vps.sub_url("2001:db8::1", 2096, "T") == "https://[2001:db8::1]:2096/T", "IPv6 в скобках")
+    old_backend = secure.BACKEND
+    secure.BACKEND = (lambda b: b, lambda b: b)
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            h = {"id": "s1", "host": "198.51.100.8", "port": 22, "user": "root", "name": "My", "status": "ok", "key": "k",
+                 "friends": [{"id": "f1", "name": "Друг", "links": ["vless://f1@198.51.100.8:443#Друг"]}]}
+            e.settings["vps_hosts"] = [h]
+            e.settings["manual_links"] = ["vless://me@198.51.100.8:443#My", "awg://x@198.51.100.8:1#My", "vless://z@192.0.2.1:443#Other"]
+            sent = []
+            e._vps_run = lambda target, body, what, timeout=300.0: (sent.append(body), "2096|yes")[1]
+            url = e.vps_sub("s1")
+            check(_re.fullmatch(r"https://198\.51\.100\.8:2096/[A-Za-z0-9]{16}", url), "короткая ссылка")
+            files = e._vps_sub_files(h)
+            mine = b64.b64decode(next(l.split(" ", 1)[1] for l in sent[-1].splitlines() if l.startswith(h["sub"]["me"] + " "))).decode()
+            check("vless://me@" in mine and "awg://" not in mine and "192.0.2.1" not in mine, "у тебя — свои подключения этого сервера")
+            ftok = h["friends"][0]["sub"]
+            check(files[ftok] == h["friends"][0]["links"] and "vless://me@" not in "".join(files[ftok]), "у друга — только его ключ")
+            check(e.share_text("friend:f1").endswith("/" + ftok), "QR для друга — его короткая ссылка")
+            e.vps_friend_remove("s1", "f1")
+            check(ftok not in sent[-1], "удалил друга — его ссылки больше нет на сервере")
+            check(e.vps_view()[0]["sub"]["url"] == url, "окно показывает ссылку")
+            check(not any(url in ln for ln in e.logs), "ссылка не попадает в журнал")
+        finally:
+            secure.BACKEND = old_backend
+            e.shutdown()
+
+
 @case("Коды проблем (1.38.2): у каждой проблемы в коде есть код, коды не повторяются, FAQ.md совпадает с таблицей")
 def t_problem_codes():
     from pult import codes

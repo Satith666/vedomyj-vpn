@@ -878,6 +878,42 @@ def friend_check(host: str) -> None:
         p.terminate()
 
 
+def sub_check(main_links: list[str]) -> None:
+    """1.39.3: подписка своего сервера — Caddy ставится (с проверкой суммы), отдаёт список по метке, на чужую метку — 404,
+    после обновления списка ссылка отдаёт новое. Сертификат здесь «internal» (у CI нет публичного адреса для Let's Encrypt)."""
+    import base64 as b64
+    import ssl
+    import urllib.error
+    import urllib.request
+    def run(body: str) -> tuple[str, str]:
+        out = subprocess.run(["bash", "-s"], input=body, capture_output=True, text=True, timeout=400)
+        res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
+        err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
+        return res, err or (out.stdout + out.stderr)[-300:]
+    def get(tok: str) -> tuple[int, str]:
+        ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+        try:
+            with urllib.request.urlopen(vps.sub_url("127.0.0.1", vps.SUB_PORT, tok), context=ctx, timeout=10) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, ""
+        except Exception as exc:  # noqa: BLE001
+            return 0, str(exc)[:120]
+    me, fr = vps.sub_token(), vps.sub_token()
+    res, err = run(vps.sub_script("127.0.0.1", {me: main_links, fr: main_links[:1]}, install=True, tls="internal"))
+    ok(bool(res) and res.endswith("|yes"), "Подписка ставится на сервер и отвечает по HTTPS", res or err[-200:])
+    code, body = get(me)
+    got = b64.b64decode(body).decode() if code == 200 else ""
+    ok(code == 200 and got.splitlines() == main_links, "Ссылка подписки отдаёт все свои подключения", f"ответ {code}")
+    code, _ = get(vps.sub_token())
+    ok(code == 404, "Чужая метка — 404", f"ответ {code}")
+    res, err = run(vps.sub_script("127.0.0.1", {me: main_links[:1]}, tls="internal"))
+    code_me, body = get(me)
+    code_fr, _ = get(fr)
+    ok(code_me == 200 and b64.b64decode(body).decode() == main_links[0] and code_fr == 404,
+       "Обновление списка доходит само, удалённая метка перестаёт отвечать", f"{code_me}/{code_fr} {err[-120:] if not res else ''}")
+
+
 def warp_exit_check(main_links: list[str]) -> None:
     """1.38.5: «Выход через WARP» на настоящем сервере: сервер сам получает WARP, сайты через VPN видят Cloudflare
     (trace: warp=on), «напрямую» возвращает прежний выход, остальной конфиг не меняется."""
@@ -1046,6 +1082,7 @@ def main() -> int:
     proto_check()
     panel_check(main_links)
     friend_check("127.0.0.1")
+    sub_check(main_links)
     warp_exit_check(main_links)
     awg_check()
     print(f"\nОшибок: {len(fails)}")
