@@ -621,8 +621,10 @@ def build_run_config(server: Server, settings: dict, ports: dict, access_log: st
                                         "strategy": {"type": "random"}}]
         ping = f"https://{settings.get('ping_host') or 'www.gstatic.com'}{settings.get('ping_path') or '/generate_204'}"
         cfg["burstObservatory"] = {"subjectSelector": ["proxy", "bk1"],
-                                   "pingConfig": {"destination": ping, "interval": "15s", "sampling": 2,
-                                                  "timeout": "6s", "connectivity": ""}}
+                                   # 1.39.1: проверка раз в 8 с (было 15): бан адреса посреди работы — запасной
+                                   # через ~20–30 с, а не через минуту (живая проверка «бан адреса» в e2e_live)
+                                   "pingConfig": {"destination": ping, "interval": "8s", "sampling": 2,
+                                                  "timeout": "5s", "connectivity": ""}}
     return cfg
 
 
