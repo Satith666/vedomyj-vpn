@@ -25,6 +25,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # 1.39.1: зависимости Gradle — из кеша: Maven Central всё чаще отвечает 429 «слишком много запросов»
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/**/gradle-wrapper.properties
 
       # ключ подписи APK — только из секретов GitHub (репозиторий может быть публичным).
       # Без секретов собирается APK с временным ключом: поставить его поверх старой версии не выйдет.
@@ -116,7 +121,14 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleRelease
+          # Maven Central отвечает 429 — подождать и повторить (не больше трёх раз)
+          set -o pipefail
+          for i in 1 2 3; do
+            ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee gradle.log && exit 0
+            grep -q "status code 429" gradle.log || exit 1
+            echo "Maven Central: 429 — жду и повторяю ($i)"; sleep $((60 * i))
+          done
+          exit 1
 
       - name: Понятные имена файлов
         run: |
