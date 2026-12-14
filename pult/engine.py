@@ -32,6 +32,9 @@ class Cancelled(RuntimeError):
     """Человек нажал «Стоп»."""
 
 
+FULL_CHECK_BAT = "Полная проверка.bat"  # имя файла, не фраза окна
+
+
 class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin, family.FamilyMixin,
              protect.ProtectMixin, collect.CollectMixin, notworking.NotWorkingMixin,
              dnsrestore.DnsRestoreMixin, warpauto.WarpAutoMixin):
@@ -5087,6 +5090,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         return [{"id": h["id"], "name": h.get("name", ""), "host": h["host"], "port": h.get("port", 22),
                  "user": h.get("user", "root"), "status": h.get("status") or {}, "bridge_of": h.get("bridge_of", ""),
                  "key": bool(h.get("key")), "ip6": bool(h.get("ip6")), "warp_exit": bool(h.get("warp_exit")),
+                 "links_missing": self._vps_main_missing(h),
                  "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
                  "sched": ({"left": int(h["sched"].get("until") or 0) - schedule.day_of(), "knock": bool(h["sched"].get("knock"))}
@@ -5419,6 +5423,35 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log(f"Свой сервер «{h['name']}»: выход снова напрямую.")
         self.save()
         self.notify("vps")
+
+    def _vps_main_missing(self, h: dict) -> bool:
+        """Основного входа своего сервера (REALITY / XHTTP) нет среди своих серверов."""
+        if h.get("bridge_of") or not h.get("host") or h.get("status") == "new":
+            return False
+        mark = (f"@{h['host']}:{vps.PORT_TCP}?", f"@{h['host']}:{vps.PORT_XHTTP}?")
+        return not any(m in x for x in self.settings.get("manual_links", []) for m in mark)
+
+    def vps_relink(self, vps_id: str) -> int:
+        """1.39.2: «Вернуть подключения» — основные подключения своего сервера пропали из списка (удалили руками,
+        переустановка программы, старая версия). Ключи берутся с самого сервера, на сервере ничего не меняется."""
+        h = self._vps_find(vps_id)
+        if h.get("bridge_of"):
+            raise RuntimeError("У моста подключения добавляются при его установке.")
+        text = self._vps_run(h, vps.backup_script(), "Подключения не вернулись", timeout=180.0)
+        try:
+            cfg = vps.parse_backup(text)
+            made = vps.links_from_backup(h["host"], cfg, h.get("name") or "VPS", h.get("ip6", ""))
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Подключения не вернулись: {exc}") from exc
+        self._vps_last_backup = text  # заодно — свежая копия ключей для «Переезда»
+        self._vps_store_backup(h)
+        have = set(x.strip() for x in self.settings.get("manual_links", []))
+        new = [l for l in made if l not in have]
+        added = self.add_servers("\n".join(new)) if new else 0
+        self.log(f"Свой сервер «{h.get('name', '')}»: основные подключения возвращены ({added})." if added else
+                 f"Свой сервер «{h.get('name', '')}»: основные подключения уже на месте.")
+        self.notify("vps")
+        return added
 
     def vps_restart(self, vps_id: str) -> None:
         h = self._vps_find(vps_id)
@@ -6709,6 +6742,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "Отладка: всё в порядке на всех звеньях.")
         self.notify("debug")
         return res
+
+    def full_check_open(self) -> str:
+        """1.39.2: «Полная проверка» из окна — тот же «Полная проверка.bat» в своём окне (5–10 минут): код программы,
+        установка, функции Windows, блокировки в этой сети, серверы под нагрузкой. Отчёт — в папке «Отчёты»."""
+        bat = os.path.join(self.paths.app_dir, FULL_CHECK_BAT)
+        if os.name != "nt" or not os.path.isfile(bat):
+            raise RuntimeError("Полная проверка есть только в версии для Windows.")
+        subprocess.Popen(["cmd", "/c", "start", "", bat], cwd=self.paths.app_dir, creationflags=0x08000000)
+        self.log("Полная проверка запущена в отдельном окне. Отчёт будет в папке «Отчёты».")
+        return "Полная проверка запущена в отдельном окне."
 
     def debug_report(self) -> str:
         res = getattr(self, "last_debug", None)

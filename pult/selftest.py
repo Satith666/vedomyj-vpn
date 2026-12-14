@@ -3475,6 +3475,44 @@ def t_debug_chain():
             e.shutdown()
 
 
+@case("1.39.2 «Вернуть подключения»: основные подключения своего сервера заново по его ключам")
+def t_vps_relink():
+    import base64 as b64
+    from pult import secure
+    import gzip as gz
+    from pult import warp
+    priv_raw, _ = warp.keypair()
+    priv = b64.urlsafe_b64encode(b64.b64decode(priv_raw)).decode().rstrip("=")
+    uid = "a3482e88-686a-4ad3-9b7a-5d6a2c4f7a01"
+    cfg = {"inbounds": [
+        {"tag": "reality", "settings": {"clients": [{"id": uid}]},
+         "streamSettings": {"realitySettings": {"privateKey": priv, "shortIds": ["ab12"], "serverNames": ["www.microsoft.com"]}}},
+        {"tag": "xhttp", "streamSettings": {"xhttpSettings": {"path": "/cd34ef56"}}}]}
+    blob = b64.b64encode(gz.compress(json.dumps(cfg).encode())).decode()
+    pub = vps.reality_public(priv)
+    check(pub == b64.urlsafe_b64encode(b64.b64decode(warp.public_of(priv_raw))).decode().rstrip("="), "открытый ключ из закрытого")
+    old_backend = secure.BACKEND
+    secure.BACKEND = (lambda b: b, lambda b: b)
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            h = {"id": "r1", "host": "198.51.100.7", "port": 22, "user": "root", "name": "My", "status": "ok"}
+            e.settings["vps_hosts"] = [h]
+            e.settings["manual_links"] = []
+            e._vps_run = lambda target, body, what, timeout=300.0: blob
+            check(e.vps_view()[0]["links_missing"], "окно видит, что основных подключений нет")
+            n = e.vps_relink("r1")
+            mine = [s for s in e.servers if s.sub_id == "manual"]
+            check(n == 2 and any(f"pbk={pub}" in s.link and ":443?" in s.link for s in mine)
+                  and any("type=xhttp" in s.link and "cd34ef56" in s.link for s in mine), f"Reality и XHTTP вернулись: {n}")
+            check(not e.vps_view()[0]["links_missing"], "больше не пропали")
+            check(e.vps_relink("r1") == 0, "повтор ничего не дублирует")
+            check(not any(priv in ln for ln in e.logs), "закрытый ключ не попадает в журнал")
+        finally:
+            secure.BACKEND = old_backend
+            e.shutdown()
+
+
 @case("Коды проблем (1.38.2): у каждой проблемы в коде есть код, коды не повторяются, FAQ.md совпадает с таблицей")
 def t_problem_codes():
     from pult import codes
@@ -6963,7 +7001,7 @@ def t_i18n_static():
     skip_strings = set(links.STUB_WORDS) | {s["name"] for s in services.SERVICES} | {
         "Enigma", "работает", "не отвечает", "не поддерживается", "сообщение провайдера", "ошибка настроек",
         "ошибка ядра", "медленно/обрыв", "проверяю…", "замер скорости…", "перестал отвечать", "<ссылка на подписку>",
-        "Провайдер:", "Загрузки", "Отчёты", "уже существует", "подпись", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
+        "Провайдер:", "Загрузки", "Отчёты", "Полная проверка.bat", "уже существует", "подпись", engmod.Engine.WL_NAME.pattern, *__import__("pult.netprofile", fromlist=["x"]).PATTERNS,
         *subscription.BLOCK_PAGE_MARKS, "страницу блокировки", *xray.VIRUS_WORDS,
         __import__("pult.collect", fromlist=["x"])._IMPORTANT.pattern}
     i18n.set_lang("en")

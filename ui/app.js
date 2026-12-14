@@ -289,6 +289,7 @@ function placePopover(pop, anchor, matchWidth) {
 function popAnchorSel(el) {
   const d = el.dataset;
   if (d.dd) return `[data-dd="${CSS.escape(d.dd)}"]`;
+  if (d.vmore) return `[data-vmore="${CSS.escape(d.vmore)}"]`;  // меню «…» своего сервера: окно перерисовывается
   if (d.menu) return `[data-menu="${CSS.escape(d.menu)}"]` + (d.key ? `[data-key="${CSS.escape(d.key)}"]`
     : d.id ? `[data-id="${CSS.escape(d.id)}"]` : "");
   return "";
@@ -1749,7 +1750,7 @@ function renderVpsBox() {
       </div>`).join("");
     return `<div class="vps-item">
       <div class="vps-head"><span class="list-ico">${icon(down ? "alert" : "vpn")}</span>
-        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}${h.warp_exit ? `<small>${icon("globe", "inline-ico soft")}${esc(t("vps_warp_badge"))}</small>` : ""}</span>
+        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}${h.warp_exit ? `<small>${icon("globe", "inline-ico soft")}${esc(t("vps_warp_badge"))}</small>` : ""}${h.links_missing ? `<small class="warn-text">${icon("alert", "inline-ico")} ${esc(t("vps_links_missing"))} <button class="link-btn" data-vrelink="${esc(h.id)}">${esc(t("vps_relink"))}</button></small>` : ""}</span>
         <button class="icon-btn plain" data-vmore="${esc(h.id)}" aria-label="${esc(t("vps_actions"))}">${icon("more")}</button></div>
       <div class="toolbar">
         <button class="btn btn-small" data-vstat="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("refresh")}${t("vps_check")}</button>
@@ -1777,6 +1778,11 @@ function renderVpsBox() {
   }));
   box.querySelectorAll("[data-vfriend]").forEach(b => b.addEventListener("click", () => vpsFriendModal(b.dataset.vfriend)));
   box.querySelectorAll("[data-vbridge]").forEach(b => b.addEventListener("click", () => vpsBridgeModal(b.dataset.vbridge)));
+  box.querySelectorAll("[data-vrelink]").forEach(b => b.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const r = await act("vps_relink", { id: b.dataset.vrelink });
+    if (r.ok) toast(t("vw_started"), "info", 6000);
+  }));
   box.querySelectorAll("[data-vawg]").forEach(b => b.addEventListener("click", () => {
     openModal(`<h2>${esc(t("vps_awg_btn"))}</h2><p class="modal-text">${esc(t("vps_awg_text"))}</p>
       <label class="check-row"><input type="checkbox" id="mAwgCompat"> <span>${esc(t("vps_awg_compat"))}</span></label>
@@ -1817,7 +1823,7 @@ function renderVpsBox() {
     const r = await act(action, { id });
     if (r.ok) toast(t("vw_started"), "info", 9000);
   };
-  box.querySelectorAll("[data-vmore]").forEach(b => b.addEventListener("click", () => openMenu(b, [
+  box.querySelectorAll("[data-vmore]").forEach(b => b.addEventListener("click", () => !$("#popover").hidden && $("#popover")._anchor === b ? closeMenu() : openMenu(b, [
     { icon: "updates", label: t("vps_update"), run: async () => {
       if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
       vpsAct("vps_update", b.dataset.vmore);
@@ -1833,6 +1839,8 @@ function renderVpsBox() {
         if (r.ok) toast(t("vw_started"), "info", 9000);
       } };
     })()]),
+    ...((vpsList.find(h => h.id === b.dataset.vmore) || {}).bridge_of ? [] : [{ icon: "plus", label: t("vps_relink"),
+      run: async () => { const r = await act("vps_relink", { id: b.dataset.vmore }); if (r.ok) toast(t("vw_started"), "info", 6000); } }]),
     { icon: "refresh", label: t("vps_restart"), run: () => vpsAct("vps_restart", b.dataset.vmore) },
     { icon: "power", label: t("vps_reboot"), run: async () => {
       if (!await confirmModal(t("vps_reboot"), t("vps_reboot_text"), t("vps_reboot_go"))) return;
@@ -2744,7 +2752,7 @@ function renderDebug() {
   const actBtn = a => a ? `<button class="btn btn-small" data-act="debug_do" data-what="${esc(a)}" ${busyAny ? "disabled" : ""}>${esc(t("dbg_do_" + a))}</button>` : "";
   const list = r ? `<div class="check-list">${r.items.map(i => `<div class="check-item ${lvl(i)}">${icon(ico(i))}
       <span><b>${esc(i.title)}</b>${i.detail ? ` <span class="hint">${esc(i.detail)}</span>` : ""}${i.fix ? `<br><span class="hint">${esc(i.fix)}</span>` : ""}
-      ${i.action ? `<br>${actBtn(i.action)}` : ""}</span></div>`).join("")}</div>` : `<p class="hint">${esc(t("dbg_none"))}</p>`;
+      ${i.action ? `<br>${actBtn(i.action)}` : ""}</span></div>`).join("")}</div>` : `<p class="hint" style="margin:0">${esc(t("dbg_none"))}</p>`;
   const vcls = !r ? "idle" : r.broken ? "bad" : r.items.some(x => x.state === "warn") ? "warn" : "good";
   $("#page").innerHTML = `<div class="stack">
     <section class="verdict ${vcls}">
@@ -2753,14 +2761,17 @@ function renderDebug() {
       ${busy("debug") ? stopBtn() : `<button class="btn btn-primary" data-act="debug_run" ${busyAny ? "disabled" : ""}>${icon("search")}${t("dbg_run")}</button>`}
     </section>
     ${r && r.action ? `<div class="toolbar">${actBtn(r.action)}</div>` : ""}
-    <section class="card"><h3>${t("dbg_chain")}</h3>${list}
-      ${r ? `<div class="toolbar" style="margin-top:10px"><button class="btn btn-small" data-act="debug_copy">${icon("copy")}${t("dbg_copy")}</button></div>` : ""}</section>
-    <section class="card"><h3>${t("dbg_rescue")}</h3>
-      <p class="hint">${esc(t(S.rescue ? "dbg_rescue_is_on" : "dbg_rescue_text"))}</p>
+    <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_chain")}</b>${list}
+      ${r ? `<div class="toolbar"><button class="btn btn-small" data-act="debug_copy">${icon("copy")}${t("dbg_copy")}</button></div>` : ""}</section>
+    <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_full")}</b>
+      <p class="hint" style="margin:0">${esc(t("dbg_full_text"))}</p>
+      <div class="toolbar"><button class="btn btn-small" data-act="full_check_open">${icon("check")}${t("dbg_full_go")}</button></div></section>
+    <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_rescue")}</b>
+      <p class="hint" style="margin:0">${esc(t(S.rescue ? "dbg_rescue_is_on" : "dbg_rescue_text"))}</p>
       <div class="toolbar">${actBtn(S.rescue ? "rescue_off" : "rescue_on")}</div></section>
-    <section class="card"><h3>${t("dbg_tools")}</h3>
+    <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_tools")}</b>
       <div class="toolbar">${actBtn("flush_dns")}${S.connected ? actBtn("reconnect") : ""}${S.connected && !(S.tun && S.tun.active) && S.settings.system_proxy !== false ? actBtn("proxy_fix") : ""}</div>
-      ${S.settings.tun_compat ? `<p class="hint">${esc(t("dbg_compat_is_on"))}</p>` : `<p class="hint">${esc(t("dbg_compat_text"))}</p>${S.tun && S.tun.active ? `<div class="toolbar">${actBtn("compat_on")}</div>` : ""}`}
+      ${S.settings.tun_compat ? `<p class="hint" style="margin:0">${esc(t("dbg_compat_is_on"))}</p>` : `<p class="hint" style="margin:0">${esc(t("dbg_compat_text"))}</p>${S.tun && S.tun.active ? `<div class="toolbar">${actBtn("compat_on")}</div>` : ""}`}
     </section></div>`;
 }
 
@@ -3981,6 +3992,7 @@ const ACTIONS = {
   }),
   leak_test: () => act("leak_test"),
   debug_run: () => act("debug_run"),
+  async full_check_open() { const r = await act("full_check_open"); if (r.ok && r.text) toast(r.text, "ok", 5000); },
   async debug_do(el) {
     const r = await act("debug_action", { what: el.dataset.what });
     if (r.ok && r.text) toast(r.text, "ok", 4000);
@@ -4148,7 +4160,7 @@ const ACTIONS = {
 
 document.addEventListener("click", e => {
   const pop = $("#popover");
-  if (!pop.hidden && !e.target.closest("#popover") && !e.target.closest("[data-menu], [data-dd]")) closeMenu();
+  if (!pop.hidden && !e.target.closest("#popover") && !e.target.closest("[data-menu], [data-dd], [data-vmore]")) closeMenu();
 
   const more = e.target.closest("[data-more]");
   if (more) {

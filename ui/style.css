@@ -506,6 +506,7 @@ button.list-row:hover { background: var(--panel-2); }
 /* свой сервер */
 .vps-item { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
 .vps-head { display: flex; align-items: center; gap: 12px; }
+.vps-head > [data-vmore] { align-self: flex-start; margin-top: -2px; }  /* «…» — на уровне названия, а не посередине */
 .vps-head .list-text > span { display: block; }
 .vps-head .list-text > span.bad { color: var(--bad); }
 .vps-head .list-text > small { display: block; font-size: 12.5px; color: var(--soft); margin-top: 2px; }

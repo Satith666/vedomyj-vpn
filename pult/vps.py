@@ -756,6 +756,22 @@ def backup_script() -> str:
     return BACKUP_SCRIPT
 
 
+def reality_public(priv: str) -> str:
+    """Открытый ключ REALITY (base64url без «=») из закрытого — та же X25519, что у WireGuard."""
+    from . import warp
+    raw = base64.urlsafe_b64decode(priv + "=" * (-len(priv) % 4))
+    if len(raw) != 32:
+        raise VpsError("в копии нет ключей основного входа")
+    return base64.urlsafe_b64encode(warp.x25519(raw, (9).to_bytes(32, "little"))).decode().rstrip("=")
+
+
+def links_from_backup(host: str, cfg: dict, name: str, ip6: str = "") -> list[str]:
+    """1.39.2: основные подключения своего сервера заново — из его настроек (ключи те же, ничего не меняется)."""
+    p = preset_from_backup(cfg)
+    res = f"{p['uuid']}|{reality_public(p['priv'])}|{p['sid']}|{p['xpath']}" + (f"|{ip6}" if ip6 else "")
+    return make_links(host, res, name, sni=p["sni"])
+
+
 def parse_backup(result: str) -> dict:
     """Ответ BACKUP_SCRIPT → настройки основного входа (проверено, что это они и что ключи на месте)."""
     import base64

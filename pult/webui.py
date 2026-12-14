@@ -599,6 +599,8 @@ class UIServer:
             return True
         if action == "debug_run":
             return task("Ищу, где обрыв", e.debug_run)
+        if action == "full_check_open":
+            return {"text": e.full_check_open()}
         if action == "debug_report":
             return {"text": e.debug_report()}
         if action == "debug_action":
@@ -805,6 +807,8 @@ class UIServer:
             on = bool(a.get("on"))
             return task("Свой сервер: выход через WARP" if on else "Свой сервер: выход напрямую", e.vps_warp_exit,
                         str(a.get("id", "")), on)
+        if action == "vps_relink":
+            return task("Свой сервер: возвращаю подключения", e.vps_relink, str(a.get("id", "")))
         if action == "vps_restart":
             return task("Свой сервер: перезапускаю Xray", e.vps_restart, str(a.get("id", "")))
         if action == "vps_reboot":
