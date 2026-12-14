@@ -891,7 +891,7 @@ def warp_exit_check(main_links: list[str]) -> None:
 
     def trace(port: int) -> str:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{port}"}))
-        for _ in range(5):
+        for _ in range(10):  # первые секунды после перезапуска Xray с выходом WARP соединения ещё не идут
             try:
                 with opener.open("https://www.cloudflare.com/cdn-cgi/trace", timeout=15) as r:
                     m = re.search(r"^warp=(\S+)", r.read(4096).decode("utf-8", "replace"), re.M)
