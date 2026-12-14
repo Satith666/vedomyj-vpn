@@ -3536,7 +3536,7 @@ def t_vps_sub():
         e = make_engine(tmp)
         try:
             h = {"id": "s1", "host": "198.51.100.8", "port": 22, "user": "root", "name": "My", "status": "ok", "key": "k",
-                 "friends": [{"id": "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b", "name": "Друг", "links": ["vless://f1@198.51.100.8:443#Друг"]}]}
+                 "friends": [{"id": "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b", "name": "Pal", "links": ["vless://f1@198.51.100.8:443#Pal"]}]}
             e.settings["vps_hosts"] = [h]
             e.settings["manual_links"] = ["vless://me@198.51.100.8:443#My", "awg://x@198.51.100.8:1#My", "vless://z@192.0.2.1:443#Other"]
             sent = []
