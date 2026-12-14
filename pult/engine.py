@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, quote
 
 from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
-from . import codes, conflicts, geofile, links, schedule
+from . import codes, conflicts, debugchain, geofile, links, schedule
 from .links import Server, is_private_host, parse_link
 from .settings import Settings
 from .xray import Paths, XrayError, XrayProcess
@@ -98,6 +98,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._apps_off = False  # ядро не поняло правила по процессам (старая версия) — приложения без своих маршрутов
         self.hotkey_state: dict = {"key": "", "ok": False, "supported": False}  # заполняет main.py (значок в трее)
         self.last_leaks: dict | None = None
+        self.last_debug: dict | None = None  # 1.39: итог «Отладки»
+        self.rescue = False                  # 1.39: безопасный режим (только на этот запуск)
         self.vpn_until = 0.0  # «VPN на время»: когда выключить
         self._traffic_dirty = 0
         self._hist_at = 0.0
@@ -1775,7 +1777,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self._phys_ip = netutil.lan_ip()  # адрес основного адаптера — до того, как маршруты уйдут в TUN
             self._ensure_tun_engine(engine, exe, server)
             self.progress(f"Включаю TUN: {tun.ENGINE_NAMES[engine]}")
-            tun_cfg = {"engine": engine, "ipv6": tun.ipv6_available(), "leak": bool(s.get("leak_protection", True)),
+            # 1.39: режим совместимости (Twingate, Tailscale…) — без блокировки DNS чужим программам: их DNS-сервер
+            # должен ходить наружу, иначе сайты встают (Telegram работает — он без DNS)
+            tun_cfg = {"engine": engine, "ipv6": tun.ipv6_available(),
+                       "leak": bool(s.get("leak_protection", True)) and not s.get("tun_compat"),
                        "bind": tun.default_interface() if engine == "tun2proxy" else ""}
         # 1.37: ICMP-туннелю в Windows нужны «сырые» сокеты — только у ядра с правами администратора (через помощника)
         admin_core = engine == "xray" or (os.name == "nt" and links.is_xicmp(server))
@@ -1941,6 +1946,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     def _tun_apps(self) -> tuple[tuple, tuple]:
         """Для sing-box: приложения напрямую и без сети (остальные выборы делает ядро Xray)."""
         direct, block = [], []
+        if self.settings.get("tun_compat"):  # 1.39: программы, которые держат свои сети и DNS, — мимо туннеля
+            direct += sorted({n[:-4] for n in debugchain.DNS_TAKERS})
         for name, spec in sorted((self.settings.get("app_routes") or {}).items()):
             if spec.get("via") == "direct":
                 direct += apps.rule_process(name)
@@ -2001,7 +2008,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     # 1.34: настройки, при смене которых ядро нужно запускать заново (порты, TUN, системный прокси, DNS туннеля).
     # Остальное — правила и выходы ядра — меняется в работающем ядре через его API, без переподключения.
     RESTART_KEYS = ("tun_enabled", "tun_engine", "system_proxy", "allow_lan", "socks_port", "http_port",
-                    "lan_socks_port", "lan_http_port", "dns_encrypted", "leak_protection", "lan_user", "lan_pass")
+                    "lan_socks_port", "lan_http_port", "dns_encrypted", "leak_protection", "tun_compat", "lan_user", "lan_pass")
 
     def _restart_keys(self) -> tuple:
         s = self.settings
@@ -4001,7 +4008,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                              "вернуть можно в её программе).", action="conflicts_stop")
         else:
             self.resolve("foreign_dpi")
-        if res["adapters"]:
+        takers = sorted(set(res["vpn"]) & set(conflicts.DNS_TAKERS.values()))
+        if takers and self.tun_active and not self.settings.get("tun_compat"):
+            # 1.39: Twingate, Tailscale и т.п. держат свой DNS — в TUN с защитой от утечек он не отвечает
+            who = ", ".join(takers)
+            self.problem("other_vpn", f"Включён {who}: в режиме TUN сайты могут не открываться",
+                         f"{who} ставит свой DNS, а защита от утечек в TUN не пускает его запросы наружу: Telegram "
+                         "работает, а сайты нет.", where="Подключение",
+                         fix="Включи «Режим совместимости» — сети и DNS этой программы пойдут мимо туннеля.",
+                         action="compat_on")
+        elif res["adapters"]:
             who = ", ".join(res["vpn"]) or ", ".join(res["adapters"])
             self.problem("other_vpn", f"Включён другой VPN: {who}",
                          "Два VPN сразу перехватывают одни и те же маршруты — сайты могут идти мимо Enigma или не "
@@ -6663,6 +6679,85 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     # ---------- проверка утечек ----------
 
+    # ---------- 1.39: «Отладка» и безопасный режим ----------
+
+    # Безопасный режим: самый простой путь, который должен работать всегда. Настройки человека не меняются —
+    # поверх них кладутся эти значения (overlay), «Выйти» их убирает.
+    RESCUE = {"tun_enabled": False, "zapret_enabled": False, "accel_core": False, "dpi_main": "", "failover": False,
+              "multi_enabled": False, "auto_routes": False, "fp_auto": False, "mask_auto": False, "dns_encrypted": False,
+              "kill_switch": False, "game_mode": False, "tg_route": False, "wl_priority": False, "system_proxy": True,
+              "block_quic": False, "routes": {}, "app_routes": {}, "proxies": [], "mode": "vpn", "engine_pick": "auto"}
+
+    def debug_run(self) -> dict:
+        """«Найти, где обрыв»: цепочка звеньев от сети компьютера до сайтов через VPN (debugchain.py)."""
+        self.progress("Ищу, где обрыв")
+        res = debugchain.run(self, stop=self.check_stop)
+        self.last_debug = res
+        # в журнал — коротко и переводимо (подробности — в разделе «Отладка», на языке окна)
+        self.log("Отладка: есть обрыв — подробности в разделе «Отладка»." if res["broken"] else
+                 "Отладка: связь работает, есть предупреждения." if any(x["state"] == "warn" for x in res["items"]) else
+                 "Отладка: всё в порядке на всех звеньях.")
+        self.notify("debug")
+        return res
+
+    def debug_report(self) -> str:
+        res = getattr(self, "last_debug", None)
+        if not res:
+            raise RuntimeError("Сначала нажми «Найти, где обрыв».")
+        return f"Enigma {APP_VERSION}\n" + debugchain.report(res)
+
+    def rescue_on(self) -> None:
+        if self.rescue:
+            return
+        self.rescue = True
+        self.settings.overlay = dict(self.settings.overlay or {}, **self.RESCUE)
+        self.log("Безопасный режим включён: только прокси, без TUN, ускорения и своих правил. Твои настройки не менялись.")
+        self.notify("settings")
+        if self.connected:
+            self.reconnect(urgent=True)
+
+    def rescue_off(self) -> None:
+        if not self.rescue:
+            return
+        self.rescue = False
+        ov = {k: v for k, v in (self.settings.overlay or {}).items() if k not in self.RESCUE}
+        if self.safe_mode:  # безопасный запуск (protect.py) — его ключи остаются
+            ov.update({k: False for k in protect.SAFE_OFF})
+        self.settings.overlay = ov
+        self.log("Безопасный режим выключен: снова твои настройки.")
+        self.notify("settings")
+        if self.connected:
+            self.reconnect(urgent=True)
+
+    def debug_action(self, action: str) -> str:
+        """Кнопки «что сделать» из итога отладки. Только этот список."""
+        if action == "flush_dns":
+            return "Кеш DNS сброшен." if debugchain.flush_dns() else "Кеш DNS сбросить не получилось."
+        if action == "proxy_fix":
+            if not (self.connected and not self.tun_active and self.settings.get("system_proxy", True)):
+                raise RuntimeError("Системный прокси программы сейчас не нужен.")
+            sysproxy.enable(self.settings["http_port"])
+            return "Системный прокси снова указывает на программу."
+        if action == "reconnect":
+            if not self.current:
+                raise RuntimeError("Сначала выбери сервер.")
+            self.connect(self.current)
+            return "VPN перезапущен."
+        if action == "rescue_on":
+            self.rescue_on()
+            return "Безопасный режим включён."
+        if action == "rescue_off":
+            self.rescue_off()
+            return "Безопасный режим выключен."
+        if action == "compat_on":
+            self.settings["tun_compat"] = True
+            self.save()
+            self.log("Режим совместимости с другими VPN включён: их сети и DNS идут мимо туннеля.")
+            if self.connected:
+                self.reconnect(urgent=True)
+            return "Режим совместимости включён."
+        raise RuntimeError("неизвестное действие")
+
     def leak_test(self) -> dict:
         """Видят ли сайты настоящий IP, через кого идёт DNS, не уходят ли WebRTC/UDP и IPv6 мимо VPN.
         Адреса показываются только в окне программы — в журнал и отчёты они не пишутся."""
@@ -7093,7 +7188,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     @staticmethod
     def _kind_of(t: str) -> str:
         t = t or ""
-        for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
+        for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Ищу, где обрыв", "debug"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
                            ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
                            ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"), ("Вхожу на сервер по ключу", "vps"), ("Свой сервер", "vps"), ("Скачиваю новую версию Xray", "vps"), ("Проверяю настройки сервера", "vps"), ("Перезапускаю Xray", "vps"),
                            ("Ставлю списки сайтов", "geo_file"), ("Ставлю обновление", "app_update"), ("Ставлю", "vps"), ("Создаю ключи", "vps"), ("Записываю настройки сервера", "vps"),
@@ -7209,7 +7304,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "window_ctl": self.window_sizer is not None,
             "pin": {"set": bool(s.get("pin_hash")), "minutes": int(s.get("pin_lock_minutes") or 0)},
             "secure": {"on": bool(s.get("encrypt_data", True)), "available": secure.available()},
-            "leaks": self.last_leaks,
+            "leaks": self.last_leaks, "debug": self.last_debug, "rescue": self.rescue,
             "certs": self.certs_view(),
             "errors_count": len(self.errors.entries),
             "net": {"kind": self.net_profile.get("kind", ""), "ssid": self.net_profile.get("ssid", ""),

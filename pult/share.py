@@ -100,6 +100,7 @@ FIELDS = {
     "tun_enabled": _bool,
     "tun_engine": _choice("auto", "xray", "singbox", "tun2proxy"),
     "leak_protection": _bool,
+    "tun_compat": _bool,
     "dns_encrypted": _bool,
     "mask_auto": _bool,
     "multi_enabled": _bool,

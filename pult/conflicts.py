@@ -32,6 +32,20 @@ VPN_EXES = {
     "expressvpn.exe": "ExpressVPN", "openvpn-gui.exe": "OpenVPN", "wireguard.exe": "WireGuard",
 }
 
+# Программы, которые ставят свой адаптер и забирают себе DNS (корпоративный доступ, «сети между компьютерами»).
+# В TUN защита от утечек закрывает DNS всем, кроме программы, — их DNS перестаёт отвечать, и сайты встают
+# (Telegram при этом работает: он ходит по адресам, без DNS).
+DNS_TAKERS = {
+    "twingate.exe": "Twingate", "twingate.service.exe": "Twingate", "tailscale-ipn.exe": "Tailscale",
+    "tailscaled.exe": "Tailscale", "zerotier_desktop_ui.exe": "ZeroTier", "zerotier-one_x64.exe": "ZeroTier",
+    "cloudflare warp.exe": "Cloudflare WARP", "warp-svc.exe": "Cloudflare WARP",
+    "csc_ui.exe": "Cisco Secure Client", "vpnui.exe": "Cisco AnyConnect", "forticlient.exe": "FortiClient",
+    "pangpa.exe": "GlobalProtect", "pangps.exe": "GlobalProtect", "pulsesecure.exe": "Ivanti Secure Access",
+    "radmin_vpn.exe": "Radmin VPN", "hamachi-2-ui.exe": "Hamachi", "ksde.exe": "Kaspersky VPN",
+    "adguardvpn.exe": "AdGuard VPN", "netbird-ui.exe": "NetBird", "netbird.exe": "NetBird",
+}
+VPN_EXES.update(DNS_TAKERS)  # 1.39: они тоже «другой VPN» — видны в «!» и в «Отладке»
+
 
 def _ps(cmd: str, timeout: float = 20.0) -> str:
     try:

@@ -50,6 +50,7 @@ DEFAULTS: dict = {
     "dpi_update_hours": 24,
     # режим TUN, защита от утечек, шифрование DNS (блокировки рекламы с 1.31 нет — её настройки не читаются)
     "tun_enabled": False, "tun_engine": "auto", "tun_engine_auto": "", "leak_protection": True,
+    "tun_compat": False,  # 1.39: совместимость с Twingate, Tailscale и т.п. — их сети (100.64.0.0/10) и DNS мимо туннеля
     "dns_encrypted": False,
     "mask_auto": True,
     "fp_auto": True,      # лестница: подбор отпечатка TLS (firefox, safari…), если сервер не отвечает

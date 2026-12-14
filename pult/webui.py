@@ -563,6 +563,8 @@ class UIServer:
                         bool(a.get("renew", False)))
         if action == "proto_rotate":
             return task("Свой сервер: новый диалект", e.proto_rotate)
+        if action == "compat_on":  # 1.39: кнопка проблемы «Включён Twingate…»
+            return vpn_task("Включаю режим совместимости", e.debug_action, "compat_on")
         if action == "conflicts_stop":
             return task("Останавливаю чужой обход замедлений", e.conflicts_stop)
         if action == "window_size":
@@ -595,6 +597,19 @@ class UIServer:
             e.net_memory_clear()
             e.notify("settings")
             return True
+        if action == "debug_run":
+            return task("Ищу, где обрыв", e.debug_run)
+        if action == "debug_report":
+            return {"text": e.debug_report()}
+        if action == "debug_action":
+            what = str(a.get("what", ""))
+            if what not in ("flush_dns", "proxy_fix", "reconnect", "rescue_on", "rescue_off", "compat_on"):
+                raise ActionError("неизвестное действие")
+            if what in ("reconnect", "rescue_on", "rescue_off", "compat_on"):  # переподключение — в очереди VPN
+                return vpn_task({"reconnect": "Перезапускаю VPN", "rescue_on": "Включаю безопасный режим",
+                                 "rescue_off": "Выключаю безопасный режим",
+                                 "compat_on": "Включаю режим совместимости"}[what], e.debug_action, what)
+            return {"text": e.debug_action(what)}
         if action == "leak_test":
             return task("Проверяю утечки", e.leak_test)
         if action == "net_mark":
@@ -1087,7 +1102,7 @@ class UIServer:
         guard_before = {k: s.get(k) for k in protect.GUARDED_KEYS
                         if k in a and s.get(k) != (a[k] if k == "tun_engine" else bool(a[k]))}
         for key in ("system_proxy", "autopilot", "allow_lan", "auto_connect_on_start", "game_mode", "ru_direct",
-                    "tun_enabled", "leak_protection", "dns_encrypted", "lan_auth",
+                    "tun_enabled", "leak_protection", "tun_compat", "dns_encrypted", "lan_auth",
                     "mask_auto", "multi_enabled", "whitelist_auto", "background", "block_quic", "tg_route"):
             if key in a:
                 s[key] = bool(a[key])

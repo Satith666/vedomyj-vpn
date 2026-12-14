@@ -102,6 +102,7 @@ const ICON_PATHS = {
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 3.5 5.5 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.5-3.5-8.5s1-6 3.5-8.5z"/>',
+  wrench: '<path d="M14.5 4.5a4.5 4.5 0 0 0-5.7 5.7L4 15l2.5 2.5 2.5 2.5 4.8-4.8a4.5 4.5 0 0 0 5.7-5.7l-2.8 2.8-2.6-.4-.4-2.6z"/>',
   game: '<path d="M7 9h10a4 4 0 0 1 4 4v1a3 3 0 0 1-5.3 1.9L14 14h-4l-1.7 1.9A3 3 0 0 1 3 14v-1a4 4 0 0 1 4-4z"/><path d="M8 11v3M6.5 12.5h3"/>',
 };
 
@@ -384,6 +385,7 @@ const PAGES = {
   share: { back: "more", title: "nav_share" }, vps: { back: "more", title: "vps_own" },
   errors: { back: "more", title: "nav_errors" }, status: { back: "home", title: "nav_status" },
   family: { back: "home", title: "nav_family" }, pro: { back: "more", title: "nav_pro" },
+  debug: { back: "home", title: "nav_debug" },
 };
 
 function renderTop() {
@@ -418,8 +420,8 @@ function renderTop() {
 /* Широкое окно (как в Happ): слева узкая панель разделов, на главной — серверы по центру и подключение справа.
    В узком окне панели нет — разделы открываются кнопками сверху, как раньше. */
 const RAIL = [["home", "globe", "rail_home"], ["features", "sliders", "rail_features"], ["family", "family", "nav_family"],
-  ["status", "shield", "rail_status"], ["log", "log", "nav_log"], ["more", "gear", "rail_more"]];
-const RAIL_OF = { more: "more", features: "features", family: "family", status: "status", log: "log", home: "home" };
+  ["status", "shield", "rail_status"], ["debug", "wrench", "rail_debug"], ["log", "log", "nav_log"], ["more", "gear", "rail_more"]];
+const RAIL_OF = { debug: "debug", more: "more", features: "features", family: "family", status: "status", log: "log", home: "home" };
 function renderRail(famWait) {
   const rail = $("#rail");
   if (!rail) return;
@@ -479,7 +481,7 @@ function renderProblemsBadge() {
 }
 
 /* 1.35: кнопка в карточке проблемы — только эти действия (их же разрешает программа: Engine.PROBLEM_ACTIONS) */
-const PROBLEM_ACTS = new Set(["conflicts_stop", "dpi_redownload", "awg_from_file", "proto_rotate", "sched_renew"]);
+const PROBLEM_ACTS = new Set(["compat_on", "conflicts_stop", "dpi_redownload", "awg_from_file", "proto_rotate", "sched_renew"]);
 
 function problemsModal() {
   const list = (S && S.problems) || [];
@@ -1300,6 +1302,7 @@ function renderMore() {
   $("#page").innerHTML = `
     <section class="list-card"><h2>${t("more_state")}</h2>
       ${row("status", "shield", t("nav_status"), t("more_status"), `<span class="dot ${hv.cls}"></span>${esc(hv.short)}`, true)}
+      ${row("debug", "wrench", t("nav_debug"), t("more_debug"), S.rescue ? esc(t("dbg_rescue_on_short")) : "", !!S.rescue)}
       ${row("errors", "alert", t("nav_errors"), t("more_errors"), S.errors_count ? esc(t("errors_n", { n: S.errors_count })) : "")}
       ${S.window_ctl ? `<button type="button" class="list-row" data-act="open_reports"><span class="list-ico">${icon("folder")}</span>
         <span class="list-text"><b>${esc(t("reports_btn"))}</b><span>${esc(t("reports_hint"))}</span></span><span class="list-side"></span></button>` : ""}
@@ -1383,6 +1386,7 @@ const FEATURES = [
   { title: "fg_protect", items: [
     { id: "dns", get: setting("dns_encrypted"), set: saveSetting("dns_encrypted") },
     { id: "leak", get: setting("leak_protection"), set: saveSetting("leak_protection") },
+    { id: "tun_compat", get: () => !!S.settings.tun_compat, set: saveSetting("tun_compat") },
     { id: "kill_switch", get: () => !!S.settings.kill_switch, set: autoFlag("kill_switch") },
     { id: "certs", get: () => S.settings.cert_watch !== false, set: autoFlag("cert_watch") },
   ] },
@@ -2723,6 +2727,35 @@ function healthItems() {
 }
 
 /* Общий вывод: хорошо, есть замечания, есть проблема или VPN выключен. */
+/* 1.39: «Отладка» — где обрывается связь, безопасный режим и быстрые действия */
+function renderDebug() {
+  const r = S.debug;
+  const busyAny = !!S.busy || !!S.conn_busy;
+  const lvl = x => ({ ok: "ok", warn: "warn", error: "error", skip: "info" })[x.state] || "info";
+  const ico = x => x.state === "ok" ? "check" : x.state === "skip" ? "layers" : "alert";
+  const actBtn = a => a ? `<button class="btn btn-small" data-act="debug_do" data-what="${esc(a)}" ${busyAny ? "disabled" : ""}>${esc(t("dbg_do_" + a))}</button>` : "";
+  const list = r ? `<div class="check-list">${r.items.map(i => `<div class="check-item ${lvl(i)}">${icon(ico(i))}
+      <span><b>${esc(i.title)}</b>${i.detail ? ` <span class="hint">${esc(i.detail)}</span>` : ""}${i.fix ? `<br><span class="hint">${esc(i.fix)}</span>` : ""}
+      ${i.action ? `<br>${actBtn(i.action)}` : ""}</span></div>`).join("")}</div>` : `<p class="hint">${esc(t("dbg_none"))}</p>`;
+  const vcls = !r ? "idle" : r.broken ? "bad" : r.items.some(x => x.state === "warn") ? "warn" : "good";
+  $("#page").innerHTML = `<div class="stack">
+    <section class="verdict ${vcls}">
+      <span class="verdict-mark">${icon(!r ? "wrench" : r.broken ? "alert" : "check")}</span>
+      <div class="verdict-text"><h2>${esc(r ? r.verdict : t("dbg_title"))}</h2><p>${esc(r ? (r.fix || ago(r.at, "ago")) : t("dbg_sub"))}</p></div>
+      ${busy("debug") ? stopBtn() : `<button class="btn btn-primary" data-act="debug_run" ${busyAny ? "disabled" : ""}>${icon("search")}${t("dbg_run")}</button>`}
+    </section>
+    ${r && r.action ? `<div class="toolbar">${actBtn(r.action)}</div>` : ""}
+    <section class="card"><h3>${t("dbg_chain")}</h3>${list}
+      ${r ? `<div class="toolbar" style="margin-top:10px"><button class="btn btn-small" data-act="debug_copy">${icon("copy")}${t("dbg_copy")}</button></div>` : ""}</section>
+    <section class="card"><h3>${t("dbg_rescue")}</h3>
+      <p class="hint">${esc(t(S.rescue ? "dbg_rescue_is_on" : "dbg_rescue_text"))}</p>
+      <div class="toolbar">${actBtn(S.rescue ? "rescue_off" : "rescue_on")}</div></section>
+    <section class="card"><h3>${t("dbg_tools")}</h3>
+      <div class="toolbar">${actBtn("flush_dns")}${S.connected ? actBtn("reconnect") : ""}${S.connected && !(S.tun && S.tun.active) && S.settings.system_proxy !== false ? actBtn("proxy_fix") : ""}</div>
+      ${S.settings.tun_compat ? `<p class="hint">${esc(t("dbg_compat_is_on"))}</p>` : `<p class="hint">${esc(t("dbg_compat_text"))}</p>${S.tun && S.tun.active ? `<div class="toolbar">${actBtn("compat_on")}</div>` : ""}`}
+    </section></div>`;
+}
+
 function healthVerdict() {
   const items = healthItems();
   const errs = (S.problems || []).filter(p => p.level === "error");
@@ -3190,6 +3223,7 @@ function renderPage(full = false) {
     case "errors": return full || !$("#errorsPage") ? renderErrors() : null;
     case "status": return renderStatus(full);
     case "family": return renderFamily(full);
+    case "debug": return renderDebug();
     case "pro": return renderPro();
     default: page = "home"; return renderHome(true);
   }
@@ -3938,6 +3972,15 @@ const ACTIONS = {
     if (r.ok) { toast(t("apps_removed", { name: el.dataset.name }), "ok", 3000); scheduleRefresh(50); }
   }),
   leak_test: () => act("leak_test"),
+  debug_run: () => act("debug_run"),
+  async debug_do(el) {
+    const r = await act("debug_action", { what: el.dataset.what });
+    if (r.ok && r.text) toast(r.text, "ok", 4000);
+  },
+  async debug_copy() {
+    const r = await act("debug_report");
+    if (r.ok && r.text) { try { await navigator.clipboard.writeText(r.text); toast(t("dbg_copied"), "ok", 3000); } catch (_) { toast(r.text, "info", 15000); } }
+  },
   app_update_check: () => act("app_update_check"),
   app_update_file: () => act("app_update_file"),
   app_update_pick: () => act("app_update_file", { pick: true }),
@@ -4351,6 +4394,9 @@ function connectEvents() {
         if (page === "status") renderStatus();
         if (d.result && (d.result.errors || d.result.warnings) && page !== "status")
           toast(t("certs_found", { e: d.result.errors, w: d.result.warnings }), d.result.errors ? "error" : "ok", 6000);
+        break;
+      case "debug":
+        scheduleRefresh(0);
         break;
       case "leaks":
         if (S) S.leaks = d.result;

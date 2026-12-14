@@ -3401,6 +3401,80 @@ def t_vps_warp_exit():
             e.shutdown()
 
 
+@case("1.39 Отладка: цепочка «где обрыв», случай Twingate (DNS забран), безопасный режим и режим совместимости")
+def t_debug_chain():
+    from pult import conflicts, debugchain, sysproxy
+    saved = {n: getattr(debugchain, n) for n in ("resolve_system", "_get", "dns_servers", "nrpt_rules", "dns_takers", "_tcp")}
+    saved_lan, saved_ours = netutil.lan_ip, sysproxy.is_ours
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            e.conflicts_check = lambda force=False: {"vpn": [], "dpi": [], "adapters": []}
+            netutil.lan_ip = lambda: "192.168.1.5"
+            sysproxy.is_ours = lambda port: True
+            debugchain._tcp = lambda h, p, timeout=6.0: (True, 10)
+            debugchain.nrpt_rules = lambda: 0
+            debugchain.dns_takers = lambda: []
+            debugchain.dns_servers = lambda: []
+            # всё хорошо (VPN выключен)
+            debugchain.resolve_system = lambda h, timeout=6.0: (True, "")
+            debugchain._get = lambda url, port, timeout=8.0: (True, "")
+            r = e.debug_run()
+            check(not r["broken"] and r["items"][0]["state"] == "ok", f"всё в порядке: {r['verdict']}")
+            # интернет по адресу есть, по имени нет — обрыв на DNS
+            debugchain.resolve_system = lambda h, timeout=6.0: (False, "нет ответа")
+            debugchain._get = lambda url, port, timeout=8.0: (url == debugchain.PROBE_IP, "" if url == debugchain.PROBE_IP else "DNS")
+            r = e.debug_run()
+            check(r["broken"] == "direct" and any(x["step"] == "dns" and x["state"] == "error" for x in r["items"])
+                  and r["action"] == "", f"по адресу да, по имени нет — DNS: {r}")
+            # случай Twingate: TUN, Twingate запущен, DNS не отвечает — подсказка «режим совместимости»
+            e.tun_active = "singbox"
+            e.connected = True
+            debugchain.dns_takers = lambda: ["Twingate"]
+            debugchain.dns_servers = lambda: [{"alias": "Twingate", "servers": ["100.95.0.251"]}]
+            e._direct_http = lambda: 20999
+            r = e.debug_run()
+            dns = next(x for x in r["items"] if x["step"] == "dns")
+            check(dns["state"] == "error" and "Twingate" in dns["title"] and dns["action"] == "compat_on",
+                  f"Twingate забрал DNS — режим совместимости: {dns}")
+            check(debugchain.foreign_dns([{"alias": "Twingate", "servers": ["100.95.0.251"]},
+                                          {"alias": "Ethernet", "servers": ["192.168.1.1"]},
+                                          {"alias": "VedomyjVPN", "servers": ["100.100.100.100"]}]) == ["Twingate"],
+                  "DNS из 100.64.0.0/10 у чужого адаптера замечается, свой — нет")
+            rep = debugchain.report(r)
+            check("FAIL" in rep and "100.95" not in rep, "итог без адресов")
+            check("twingate.exe" in conflicts.VPN_EXES and "tailscaled.exe" in conflicts.VPN_EXES, "Twingate и Tailscale — «другой VPN»")
+            e.tun_active = ""
+            e.connected = False
+            # безопасный режим: поверх настроек, выход возвращает; сохранённые настройки не меняются
+            e.settings["tun_enabled"] = True
+            e.settings["failover"] = True
+            e.rescue_on()
+            check(e.rescue and e.settings.get("tun_enabled") is False and e.settings.get("failover") is False
+                  and e.state()["rescue"], "безопасный режим: без TUN и запасного сервера")
+            e.save()
+            on_disk = json.load(open(os.path.join(tmp, "data", "settings.json"), encoding="utf-8")) \
+                if os.path.exists(os.path.join(tmp, "data", "settings.json")) else {}
+            check(on_disk.get("tun_enabled", True) is True, "на диск безопасный режим не пишется")
+            e.rescue_off()
+            check(not e.rescue and e.settings.get("tun_enabled") is True and e.settings.get("failover") is True,
+                  "выход возвращает настройки")
+            # режим совместимости: в TUN защита от утечек не закрывает DNS, программы вроде Twingate — мимо туннеля
+            e.settings["tun_compat"] = True
+            direct, _block = e._tun_apps()
+            check("twingate" in direct and "tailscaled" in direct, f"их программы мимо туннеля: {direct}")
+            try:
+                e.debug_action("rm -rf")
+                check(False, "неизвестное действие отклоняется")
+            except RuntimeError:
+                pass
+        finally:
+            for n, f in saved.items():
+                setattr(debugchain, n, f)
+            netutil.lan_ip, sysproxy.is_ours = saved_lan, saved_ours
+            e.shutdown()
+
+
 @case("Коды проблем (1.38.2): у каждой проблемы в коде есть код, коды не повторяются, FAQ.md совпадает с таблицей")
 def t_problem_codes():
     from pult import codes
@@ -6882,7 +6956,8 @@ def t_i18n_static():
         for path in sorted(glob.glob(os.path.join(APP_DIR, "pult", "*.py"))):
             if os.path.basename(path) in ("countries.py", "i18n.py", "selftest.py", "diagnostics.py", "fullcheck.py",
                                           "errorlog.py", "apply_update.py",  # apply_update: отчёт об обновлении — файл на русском
-                                          "codes.py"):  # 1.38.2: codes — тексты FAQ для канала (в окне показывается только код)
+                                          "codes.py",  # 1.38.2: codes — тексты FAQ для канала (в окне показывается только код)
+                                          "debugchain.py"):  # 1.39: тексты сразу на двух языках (L)
                 continue
             tree = ast.parse(open(path, encoding="utf-8").read())
             ignore = set()
