@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit, quote
+from urllib.parse import urlsplit, quote, unquote
 
 from . import (APP_VERSION, amneziawg, dialect, dnsrestore, unload, apps, certcheck, certpin, collect, countries, dispatcher, errorlog, family, journal, ladder, notworking, warpauto, protect, leaks, netprofile, netwatch, secure, update, dpi, elevated, happ, hotspot, i18n, netutil, proxies, routing,
                services, share, singbox, subscription, sysproxy, tester, tun, vps, xray)
@@ -5092,6 +5092,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "key": bool(h.get("key")), "ip6": bool(h.get("ip6")), "warp_exit": bool(h.get("warp_exit")),
                  "links_missing": self._vps_main_missing(h),
                  "sub": {"on": True, "cert": bool(h["sub"].get("cert")), "stale": bool(h["sub"].get("stale")),
+                         "why": "" if h["sub"].get("cert") else vps.sub_why_text(h["sub"].get("why", "")),
                          "url": vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"])}
                  if (h.get("sub") or {}).get("me") else None,
                  "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
@@ -5451,6 +5452,20 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 files[fr["sub"]] = list(fr.get("links") or [])
         return files
 
+    def vps_long_links(self, vps_id: str) -> list:
+        """Кнопка «Длинные ключи»: все свои ключи к этому серверу и ключи друзей — чтобы скопировать по одному."""
+        h = self._vps_find(vps_id)
+        hosts = [f"@{h['host']}:"] + ([f"@[{h['ip6']}]:"] if h.get("ip6") else [])
+        out = []
+        for x in self.settings.get("manual_links", []):
+            if "://" in x and any(m in x for m in hosts):
+                name = unquote(x.rsplit("#", 1)[1]) if "#" in x else x.split("://", 1)[0]
+                out.append({"who": "me", "name": name, "link": x})
+        for fr in h.get("friends") or []:
+            for x in fr.get("links") or []:
+                out.append({"who": "friend", "name": fr.get("name", ""), "link": x})
+        return out
+
     def vps_sub(self, vps_id: str) -> str:
         """Поставить (или переставить) подписку на свой сервер. → твоя короткая ссылка."""
         h = self._vps_find(vps_id)
@@ -5467,19 +5482,18 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             raise RuntimeError(f"Подписка не установилась: {exc}") from exc
         result = self._vps_run(h, body, "Подписка не установилась", timeout=600.0)
         try:
-            _port, cert = vps.parse_sub_result(result)
+            _port, cert, why = vps.parse_sub_full(result)
         except vps.VpsError as exc:
             raise RuntimeError(f"Подписка не установилась: {exc}") from exc
-        sub.update({"cert": cert, "ts": int(time.time())})
+        sub.update({"cert": cert, "why": why, "ts": int(time.time())})
         self.save()
         url = vps.sub_url(h["host"], sub["port"], sub["me"])
         if cert:
             self.log(f"Свой сервер «{h.get('name', '')}»: подписка готова. Короткая ссылка — в карточке сервера; "
                      "друзьям — их ссылки в «Друзья и устройства». Программа сама обновляет списки на сервере.")
         else:
-            self.log(f"Свой сервер «{h.get('name', '')}»: подписка поставлена, но сертификат для адреса сервера ещё не "
-                     "получен (у сервера закрыт порт 80 или Let's Encrypt не ответил). Сервер попробует ещё сам; "
-                     "проверь через несколько минут кнопкой «Обновить».")
+            self.log(f"Свой сервер «{h.get('name', '')}»: подписка поставлена, но без сертификата она не открывается. "
+                     + vps.sub_why_text(why))
         self.notify("vps")
         return url
 
@@ -5507,14 +5521,15 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         body = vps.sub_script(h["host"], self._vps_sub_files(h), h["sub"].get("port", vps.SUB_PORT))
         result = self._vps_run(h, body, "Подписка не обновилась", timeout=180.0)
         try:
-            _port, cert = vps.parse_sub_result(result)
+            _port, cert, why = vps.parse_sub_full(result)
         except vps.VpsError as exc:
             raise RuntimeError(f"Подписка не обновилась: {exc}") from exc
-        h["sub"].update({"cert": cert})
+        h["sub"].update({"cert": cert, "why": why})
         h["sub"].pop("stale", None)
         self.save()
         self.log(f"Свой сервер «{h.get('name', '')}»: подписка обновлена." if cert else
-                 f"Свой сервер «{h.get('name', '')}»: подписка обновлена — но сертификата пока нет.")
+                 f"Свой сервер «{h.get('name', '')}»: подписка обновлена, но без сертификата она не открывается. "
+                 + vps.sub_why_text(why))
         self.notify("vps")
 
     def vps_relink(self, vps_id: str) -> int:

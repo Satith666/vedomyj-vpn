@@ -640,12 +640,25 @@ if ! systemctl is-active --quiet enigma-sub; then
   fail subrun
 fi
 say subcert
+WHY=""
+if [ "$TLS" = "acme" ] && command -v ss >/dev/null 2>&1; then
+  P80=$(ss -Hltnp 'sport = :80' 2>/dev/null | grep -v enigma-caddy | grep -oE 'users:\(\("[^"]+' | head -1 | sed 's/.*"//')
+  [ -n "$P80" ] && WHY="busy80:$(printf '%s' "$P80" | tr -cd 'A-Za-z0-9._-' | head -c 30)"
+fi
 CERT=no
 for i in $(seq 1 30); do
   if curl -fsS __CURLK__ -o /dev/null --max-time 5 "https://$HOST:$PORT/__PROBE__"; then CERT=yes; break; fi
   sleep 3
 done
-echo "PULT_RESULT:$PORT|$CERT"
+if [ "$CERT" = "no" ] && [ -z "$WHY" ]; then
+  J=$(journalctl -u enigma-sub -n 200 --no-pager 2>/dev/null)
+  if printf '%s' "$J" | grep -qiE 'rateLimited|too many'; then WHY=ratelimit
+  elif printf '%s' "$J" | grep -qiE 'Timeout during connect|Connection refused|connection.*timed out|firewall'; then WHY=closed80
+  elif printf '%s' "$J" | grep -qiE 'address already in use'; then WHY=busy80:
+  elif printf '%s' "$J" | grep -qiE 'acme|challenge|obtain'; then WHY=acme
+  fi
+fi
+echo "PULT_RESULT:$PORT|$CERT|$WHY"
 """
 
 
@@ -680,10 +693,32 @@ def sub_script(host: str, files: dict, port: int = SUB_PORT, install: bool = Fal
 
 
 def parse_sub_result(result: str) -> tuple[int, bool]:
-    port, _, cert = (result or "").strip().partition("|")
-    if not re.fullmatch(r"[0-9]{2,5}", port) or cert not in ("yes", "no"):
+    port, cert, _why = parse_sub_full(result)
+    return port, cert
+
+
+def parse_sub_full(result: str) -> tuple[int, bool, str]:
+    """→ порт, есть ли сертификат, почему нет: "" | closed80 | busy80:<программа> | ratelimit | acme."""
+    parts = (result or "").strip().split("|")
+    port, cert = parts[0], parts[1] if len(parts) > 1 else ""
+    why = parts[2] if len(parts) > 2 else ""
+    if not re.fullmatch(r"[0-9]{2,5}", port) or cert not in ("yes", "no") or \
+            not re.fullmatch(r"(|closed80|ratelimit|acme|busy80:[A-Za-z0-9._-]{0,30})", why):
         raise VpsError("сервер ответил непонятно")
-    return int(port), cert == "yes"
+    return int(port), cert == "yes", why
+
+
+def sub_why_text(why: str) -> str:
+    if why == "closed80":
+        return ("Let's Encrypt не достучался до сервера по порту 80 — он закрыт у хостера. Открой входящий TCP 80 "
+                "(и 2096) в панели хостера и нажми «Обновить».")
+    if why.startswith("busy80"):
+        prog = why[7:] or "другая программа"
+        return (f"Порт 80 на сервере занят ({prog}) — сертификату он нужен. Останови эту программу или перенеси её "
+                "с порта 80 и нажми «Обновить».")
+    if why == "ratelimit":
+        return "Let's Encrypt временно не выдаёт сертификат (слишком много попыток) — попробуй через час."
+    return "Сертификат для адреса сервера ещё не получен — нажми «Обновить» через пару минут."
 
 
 def sub_url(host: str, port: int, token: str) -> str:

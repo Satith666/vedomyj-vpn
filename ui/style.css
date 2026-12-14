@@ -1568,3 +1568,4 @@ select.input option { background: var(--panel); color: var(--text); }
 .list-row .list-side .side-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .list-row .list-side .side-state .dot { display: inline-block; vertical-align: middle; margin-right: 6px; }
 .list-row .list-text { min-width: 40%; }
+.long-link { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }

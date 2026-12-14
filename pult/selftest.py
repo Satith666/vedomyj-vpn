@@ -3529,6 +3529,14 @@ def t_vps_sub():
         except vps.VpsError:
             pass
     check(vps.parse_sub_result("2096|yes") == (2096, True), "ответ сервера")
+    check(vps.parse_sub_full("2096|no|closed80") == (2096, False, "closed80") and vps.parse_sub_full("2096|no|busy80:nginx")[2] == "busy80:nginx",
+          "причина, почему нет сертификата")
+    for bad in ("2096|no|rm -rf", "2096|no|busy80:a b"):
+        try:
+            vps.parse_sub_full(bad)
+            check(False, f"«{bad}» не должно пройти")
+        except vps.VpsError:
+            pass
     check(vps.sub_url("2001:db8::1", 2096, "T") == "https://[2001:db8::1]:2096/T", "IPv6 в скобках")
     old_backend = secure.BACKEND
     secure.BACKEND = (lambda b: b, lambda b: b)
@@ -3555,6 +3563,9 @@ def t_vps_sub():
             e.vps_friend_remove("s1", "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b")
             check(ftok not in sent[-1], "удалил друга — его ссылки больше нет на сервере")
             check(e.vps_view()[0]["sub"]["url"] == url, "окно показывает ссылку")
+            ll = e.vps_long_links("s1")
+            check(any(x["who"] == "me" and x["link"].startswith("vless://me@") and x["name"] == "My" for x in ll)
+                  and not any("192.0.2.1" in x["link"] for x in ll), "«Длинные ключи»: свои ключи этого сервера")
             check(not any(url in ln for ln in e.logs), "ссылка не попадает в журнал")
         finally:
             secure.BACKEND = old_backend

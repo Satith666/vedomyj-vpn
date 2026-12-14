@@ -1748,7 +1748,7 @@ function vpsMethods(h, busyNow) {
     { k: "bridge", on: hasBridge, btn: `<button class="btn btn-small" data-vbridge="${id}" ${dis}>${t(hasBridge ? "vm_more" : "vm_install")}</button>` },
     { k: "sub", on: !!h.sub, btn: h.sub ? `<button class="btn btn-small" data-vsubpush="${id}" ${dis}>${t("vm_update")}</button>`
         : `<button class="btn btn-small" data-vsub="${id}" ${dis}>${t("vm_install")}</button>`,
-      note: h.sub ? (h.sub.cert ? (h.sub.stale ? t("vm_sub_stale") : "") : t("vm_sub_nocert")) : "",
+      note: h.sub ? (h.sub.cert ? (h.sub.stale ? t("vm_sub_stale") : "") : (h.sub.why || t("vm_sub_nocert"))) : "",
       extra: h.sub ? `<div class="vm-sub"><code>${esc(h.sub.url)}</code>
         <button class="btn btn-small" data-vsubcopy="${esc(h.sub.url)}">${icon("copy")}${t("copy")}</button>
         <button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button></div>` : "" },
@@ -1790,6 +1790,7 @@ function renderVpsBox() {
       <div class="vps-sec-title">${esc(t("vm_people"))}</div>
       <div class="toolbar">
         <button class="btn btn-small" data-vfriend="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_friend_add")}</button>
+        <button class="btn btn-small" data-vlong="${esc(h.id)}">${icon("copy")}${t("vps_long")}</button>
         ${h.awg ? `<button class="btn btn-small" data-vawgdev="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_awg_dev_btn")}</button>` : ""}
       </div>
       ${(h.awg_devices || []).length ? `<div class="vps-friends">${h.awg_devices.map(d => `<div class="vps-friend">
@@ -1803,6 +1804,7 @@ function renderVpsBox() {
     if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
   box.querySelectorAll("[data-vfriend]").forEach(b => b.addEventListener("click", () => vpsFriendModal(b.dataset.vfriend)));
+  box.querySelectorAll("[data-vlong]").forEach(b => b.addEventListener("click", () => vpsLongModal(b.dataset.vlong)));
   box.querySelectorAll("[data-vbridge]").forEach(b => b.addEventListener("click", () => vpsBridgeModal(b.dataset.vbridge)));
   box.querySelectorAll("[data-vrelink]").forEach(b => b.addEventListener("click", async (ev) => {
     ev.stopPropagation();
@@ -2145,6 +2147,25 @@ function renderQrBox() {
         ${shareQr && shareQr.id === shareSel && shareQr.alt ? `<button class="btn btn-small" data-act="qr_alt">${t(shareQr.alt.startsWith("friendlong:") ? "qr_show_long" : "qr_show_short")}</button>` : ""}
       </div>
     </div>`;
+}
+
+async function vpsLongModal(id) {
+  const r = await act("vps_long_links", { id });
+  if (!r.ok) return;
+  const list = r.result || [];
+  const row = (x, i) => `<div class="vps-friend"><span class="list-text"><b>${esc(x.who === "me" ? x.name : t("vps_long_friend", { name: x.name }))}</b>
+      <span class="long-link">${esc(x.link.slice(0, 48))}…</span></span>
+      <button class="btn btn-small" data-lcopy="${i}">${icon("copy")}${t("copy")}</button></div>`;
+  openModal(`<div class="modal-head"><h2>${t("vps_long")}</h2>
+      <button class="icon-btn plain" data-close aria-label="${t("close")}">${icon("x")}</button></div>
+    <p class="modal-text">${t("vps_long_text")}</p>
+    ${list.length ? `<div class="vps-friends">${list.map(row).join("")}</div>` : `<p class="hint">${t("vps_long_none")}</p>`}
+    <div class="modal-actions">${list.some(x => x.who === "me") ? `<button class="btn" id="lAll">${icon("copy")}${t("vps_long_all")}</button>` : ""}
+      <button class="btn btn-primary" data-close>${t("close")}</button></div>`, m => {
+    m.querySelectorAll("[data-lcopy]").forEach(b => b.addEventListener("click", () => copy(list[+b.dataset.lcopy].link, t("link_copied"))));
+    const all = m.querySelector("#lAll");
+    if (all) all.addEventListener("click", () => copy(list.filter(x => x.who === "me").map(x => x.link).join("\n"), t("link_copied")));
+  });
 }
 
 function qrModal(id, title, kind) {

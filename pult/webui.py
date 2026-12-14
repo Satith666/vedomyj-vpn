@@ -807,6 +807,8 @@ class UIServer:
             on = bool(a.get("on"))
             return task("Свой сервер: выход через WARP" if on else "Свой сервер: выход напрямую", e.vps_warp_exit,
                         str(a.get("id", "")), on)
+        if action == "vps_long_links":
+            return e.vps_long_links(str(a.get("id", "")))
         if action == "vps_sub":
             return task("Свой сервер: подписка", e.vps_sub, str(a.get("id", "")))
         if action == "vps_sub_push":
