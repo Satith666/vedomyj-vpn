@@ -733,6 +733,20 @@ def parse_anytls(link: str) -> Server:
 AWG_KEYS = ("Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4", "I1", "I2", "I3", "I4", "I5")
 
 
+# 1.39.1: параметры AmneziaWG 3.0/3.1 (шифрование заголовков, хвосты, таймеры) — их понимает только движок 3.x
+AWG3_KEYS = ("HeaderProtectionKey", "ContentPaddingAddition", "RandomTrailers", "DisableCookies", "RekeyAfterTime",
+             "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout", "MaxHandshakeAttempts")
+
+
+def awg_generation(conf: str) -> int:
+    """3 — в конфиге есть параметры AmneziaWG 3.x, иначе 2."""
+    try:
+        i = awg_parse_conf(conf)["interface"]
+    except LinkError:
+        return 2
+    return 3 if any(i.get(k) not in (None, "") for k in AWG3_KEYS) else 2
+
+
 def awg_parse_conf(text: str) -> dict:
     """[Interface]/[Peer] → {"interface": {...}, "peer": {...}}. Ошибка — LinkError."""
     sect, out = "", {"interface": {}, "peer": {}}
@@ -812,7 +826,7 @@ def parse_awg(link: str) -> Server:
     c = awg_parse_conf(conf)
     host, port = split_host_port(c["peer"]["Endpoint"])
     name = unquote(frag) or f"AmneziaWG {host}"
-    obf = sum(1 for k in AWG_KEYS if c["interface"].get(k) not in (None, "", "0"))
+    obf = sum(1 for k in AWG_KEYS + AWG3_KEYS if c["interface"].get(k) not in (None, "", "0"))
     return Server(name=name, protocol="amneziawg", address=host, port=port, link=link, engine="awg", awg_conf=conf,
                   note="" if obf else "без маскировки AmneziaWG это обычный WireGuard — в России его блокируют")
 

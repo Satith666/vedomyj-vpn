@@ -1474,6 +1474,42 @@ public class CoreTest {
             }
         });
 
+        test("1.39.1 «Только прокси»: без туннеля Android, вход SOCKS/HTTP на 127.0.0.1 с паролем, ссылка для Telegram", () -> {
+            e.connect();
+            waitIdle(e);
+            Map<String, Object> in = new HashMap<String, Object>();
+            in.put("proxy_only", true);
+            e.setSettings(in);
+            waitIdle(e);
+            check("on".equals(e.status()), "VPN (прокси) включён");
+            Map<String, Object> cfg = Json.parseObject(fake.lastConfig);
+            boolean tunIn = false, socks = false, http = false;
+            long port = Json.num(e.settings, "local_port", 0);
+            for (Object o : Json.list(cfg, "inbounds")) {
+                Map<String, Object> ib = Json.map(o);
+                tunIn |= "tun".equals(Json.str(ib, "protocol"));
+                if ("local-socks".equals(Json.str(ib, "tag"))) {
+                    socks = "127.0.0.1".equals(Json.str(ib, "listen")) && Json.num(ib, "port", 0) == port
+                            && "password".equals(Json.str(Json.map(ib, "settings"), "auth"));
+                }
+                if ("local-http".equals(Json.str(ib, "tag"))) {
+                    http = Json.num(ib, "port", 0) == port + 1 && !Json.list(Json.map(ib, "settings"), "accounts").isEmpty();
+                }
+            }
+            check(!tunIn && socks && http && port >= 20000 && port < 29000, "только вход на 127.0.0.1 с паролем, без туннеля: " + cfg.get("inbounds"));
+            Map<String, Object> lp = Json.map(e.state(), "local_proxy");
+            check(Json.bool(lp, "on", false) && Json.str(lp, "tg").startsWith("tg://socks?server=127.0.0.1&port=" + port)
+                    && Json.str(lp, "tg").contains(Json.str(e.settings, "local_pass")), "ссылка для Telegram: " + lp);
+            in.put("proxy_only", false);
+            e.setSettings(in);
+            waitIdle(e);
+            boolean tunBack = false;
+            for (Object o : Json.list(Json.parseObject(fake.lastConfig), "inbounds")) {
+                tunBack |= "tun".equals(Json.str(Json.map(o), "protocol"));
+            }
+            check(tunBack && "on".equals(e.status()), "обратно — обычный VPN");
+        });
+
         test("VPN на время: выключается сам, «ещё час» продлевает", () -> {
             e.connect();
             waitIdle(e);

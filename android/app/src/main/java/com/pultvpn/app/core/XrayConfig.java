@@ -50,6 +50,10 @@ public final class XrayConfig {
         public String shareUser = "";
         public String sharePass = "";
         public boolean tun = true;
+        /** 1.39.1 «Только прокси»: SOCKS (порт) и HTTP (порт+1) на 127.0.0.1 с логином; 0 — нет. */
+        public int localPort;
+        public String localUser = "";
+        public String localPass = "";
         /** Свои маршруты: [{tag, domains, ips, early, server (Server) | proxy (Map, chain), block_udp?}]. */
         public List<Map<String, Object>> routes;
         /** Сайты «напрямую с обходом замедления» (null — обход не работает). */
@@ -397,6 +401,16 @@ public final class XrayConfig {
             // на телефоне не смогут через него узнать адрес сервера
             inbounds.add(Json.obj("tag", "app-in", "listen", "127.0.0.1", "port", o.appPort, "protocol", "http",
                     "settings", Json.obj("accounts", Json.arr(Json.obj("user", o.appUser, "pass", o.appPass)))));
+        }
+        if (o.localPort > 0) {
+            // «Только прокси»: только на 127.0.0.1 и с логином — другие приложения на телефоне без пароля
+            // не узнают через него адрес сервера
+            inbounds.add(Json.obj("tag", "local-socks", "listen", "127.0.0.1", "port", o.localPort, "protocol", "socks",
+                    "settings", Json.obj("udp", true, "auth", "password",
+                            "accounts", Json.arr(Json.obj("user", o.localUser, "pass", o.localPass))), "sniffing", sniffing()));
+            inbounds.add(Json.obj("tag", "local-http", "listen", "127.0.0.1", "port", o.localPort + 1, "protocol", "http",
+                    "settings", Json.obj("accounts", Json.arr(Json.obj("user", o.localUser, "pass", o.localPass))),
+                    "sniffing", sniffing()));
         }
         if (!o.shareIp.isEmpty()) {
             // раздача: только на адресе точки доступа телефона, а не во всех сетях

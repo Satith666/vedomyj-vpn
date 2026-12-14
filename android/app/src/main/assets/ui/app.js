@@ -1058,6 +1058,11 @@
           ${sw("autopilot", "s_auto", "s_auto_text")}
           ${sw("mask_auto", "s_mask", "s_mask_text")}${sw("whitelist_auto", "s_wl", "s_wl_text")}
           ${sw("dns_encrypted", "s_dns", "s_dns_text")}
+          ${sw("proxy_only", "s_proxy_only", "s_proxy_only_text")}
+          ${S.local_proxy && S.local_proxy.on ? `<div class="card-body"><p class="hint">${esc(t("lp_how", { port: S.local_proxy.port, http: S.local_proxy.port + 1 }))}</p>
+            <p class="hint">${esc(t("lp_login", { u: S.local_proxy.user, p: S.local_proxy.pass }))}</p>
+            <div class="btns two"><button class="btn" data-act="lp-tg">${icon("send")}${esc(t("lp_tg"))}</button>
+            <button class="btn" data-act="lp-copy">${icon("copy")}${esc(t("copy"))}</button></div></div>` : ""}
           ${sw("sub_alerts", "s_sub_alerts", "s_sub_alerts_text")}
           ${sw("net_profiles", "s_net", "s_net_text")}
           ${navRow('data-nav="pro"', "gear", t("pro_title"), (S.collect || {}).on ? t("collect_running_short") : t("s_pro_text"))}</section>
@@ -1730,6 +1735,11 @@
     },
     "check-open"() { go("check"); },
     "check-run"() { act("check"); poll(); },
+    "lp-tg"() { if (S.local_proxy) act("open_url", { url: S.local_proxy.tg }); },
+    "lp-copy"() {
+      const L = S.local_proxy;
+      if (L && act("copy", { text: `SOCKS5 127.0.0.1:${L.port}\nHTTP 127.0.0.1:${L.port + 1}\n${L.user}\n${L.pass}` })) toast(t("lp_copied"), "ok");
+    },
     "dbg-run"() { if (act("debug_run", {}) !== undefined) poll(); },
     "dbg-do"(el) { if (act("debug_action", { what: el.dataset.v }) !== undefined) poll(); },
     "dbg-copy"() {

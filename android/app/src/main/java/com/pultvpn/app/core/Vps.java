@@ -917,6 +917,12 @@ public final class Vps {
         for (int i = 0; i < 4; i++) {
             p.put("H" + (i + 1), hs[order[i]]);
         }
+        // 1.39.1: AmneziaWG 3.1 — общий ключ шифрования заголовков (как в awg_params)
+        byte[] hpk = new byte[32];
+        for (int i = 0; i < 32; i++) {
+            hpk[i] = (byte) g.r(0, 255);
+        }
+        p.put("HeaderProtectionKey", java.util.Base64.getEncoder().encodeToString(hpk));
         return p;
     }
 
@@ -945,6 +951,13 @@ public final class Vps {
             out.put(k, a + "-" + b);
             rng[i] = new long[]{a, b};
         }
+        Object hpk = p.get("HeaderProtectionKey");
+        if (hpk != null && !String.valueOf(hpk).isEmpty()) {
+            if (!String.valueOf(hpk).matches(RX_WGKEY)) {
+                throw bad;
+            }
+            out.put("HeaderProtectionKey", String.valueOf(hpk));
+        }
         java.util.Arrays.sort(rng, new java.util.Comparator<long[]>() {
             @Override
             public int compare(long[] x, long[] y) {
@@ -967,6 +980,9 @@ public final class Vps {
         StringBuilder b = new StringBuilder();
         for (String k : AWG_KEYS) {
             b.append(b.length() == 0 ? "" : "\n").append(k).append(" = ").append(c.get(k));
+        }
+        if (c.containsKey("HeaderProtectionKey")) {
+            b.append("\nHeaderProtectionKey = ").append(c.get("HeaderProtectionKey"));
         }
         return b.toString();
     }
@@ -1045,8 +1061,20 @@ public final class Vps {
             + "systemctl enable awg-quick@awg0 >/dev/null 2>&1 || true\n"
             + "systemctl restart awg-quick@awg0 >/dev/null 2>&1\n"
             + "sleep 2\n"
+            + "# AmneziaWG 3.1 (header protection) needs tools and module 3.1; an older server falls back to 2.0 by itself\n"
+            + "GEN=2\n"
+            + "if grep -q '^HeaderProtectionKey' /etc/amnezia/amneziawg/awg0.conf; then\n"
+            + "  if awg show awg0 >/dev/null 2>&1 && awg showconf awg0 2>/dev/null | grep -q '^HeaderProtectionKey'; then\n"
+            + "    GEN=3\n"
+            + "  else\n"
+            + "    echo \"== AmneziaWG 3.1 is not supported here, falling back to 2.0\" >> \"$LOG\"\n"
+            + "    sed -i '/^HeaderProtectionKey/d' /etc/amnezia/amneziawg/awg0.conf\n"
+            + "    systemctl restart awg-quick@awg0 >/dev/null 2>&1\n"
+            + "    sleep 2\n"
+            + "  fi\n"
+            + "fi\n"
             + "awg show awg0 >/dev/null 2>&1 || fail awg_service\n"
-            + "echo \"PULT_RESULT:$SPUB|__PORT__\"\n";
+            + "echo \"PULT_RESULT:$SPUB|__PORT__|2|$GEN\"\n";
 
     static final String AWG_PEER_SCRIPT = "#!/bin/bash\n"
             + "fail() { echo \"PULT_ERROR:$1\"; exit 1; }\n"
@@ -1084,16 +1112,23 @@ public final class Vps {
     public static Object[] parseAwgResult(String result) throws VpsError {
         VpsError bad = new VpsError(Text.t("сервер прислал непонятный ответ", "the server sent an unclear answer"));
         String[] parts = (result == null ? "" : result).split("\\|", -1);
-        if ((parts.length != 2 && parts.length != 3) || !parts[0].matches(RX_WGKEY) || !parts[1].matches("[0-9]{4,5}")
-                || (parts.length == 3 && !parts[2].matches("[0-9]{1,3}"))) {
+        if (parts.length < 2 || parts.length > 4 || !parts[0].matches(RX_WGKEY) || !parts[1].matches("[0-9]{4,5}")
+                || (parts.length >= 3 && !parts[2].matches("[0-9]{1,3}"))
+                || (parts.length == 4 && !parts[3].equals("2") && !parts[3].equals("3"))) {
             throw bad;
         }
         int port = Integer.parseInt(parts[1]);
-        int n = parts.length == 3 ? Integer.parseInt(parts[2]) : 2;
+        int n = parts.length >= 3 ? Integer.parseInt(parts[2]) : 2;
         if (port < 1024 || port > 65535 || n < 2 || n > 250) {
             throw bad;
         }
         return new Object[]{parts[0], port, n};
+    }
+
+    /** 1.39.1: какой AmneziaWG встал на сервер — 3 (3.1) или 2. */
+    public static int awgResultGen(String result) {
+        String[] parts = (result == null ? "" : result).split("\\|", -1);
+        return parts.length == 4 && parts[3].equals("3") ? 3 : 2;
     }
 
     public static String awgClientConf(String host, int port, String serverPub, String clientPriv, int n,

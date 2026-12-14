@@ -69,13 +69,19 @@ public final class Journal {
         return null;
     }
 
-    public synchronized Map<String, Object> add(String kind, String server, String who, String why, String engine) {
+    public Map<String, Object> add(String kind, String server, String who, String why, String engine) {
         String clean = why == null ? "" : why;
         try {
+            // 1.39.1: чистка — до блокировки журнала: она берёт замок движка, а движок под своим замком читает
+            // журнал (state) — вместе это была взаимная блокировка
             clean = scrubber == null ? clean : scrubber.scrub(clean);
         } catch (Exception ignored) {
             // как есть
         }
+        return put(kind, server, who, clean, engine);
+    }
+
+    private synchronized Map<String, Object> put(String kind, String server, String who, String clean, String engine) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
         m.put("t", System.currentTimeMillis() / 1000.0);
         m.put("kind", kind);

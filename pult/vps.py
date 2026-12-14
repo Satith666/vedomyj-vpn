@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import base64
 import re
 import shutil
 import subprocess
@@ -1172,6 +1173,9 @@ def awg_params(rnd=None) -> dict:
     p = {"Jc": r(3, 8), "Jmin": jmin, "Jmax": jmin + r(20, 300), "S1": s1, "S2": s2, "S3": r(8, 55), "S4": r(4, 27)}
     for i, k in enumerate(("H1", "H2", "H3", "H4")):
         p[k] = hs[order[i]]
+    # 1.39.1: AmneziaWG 3.1 — шифрование заголовков пакетов (ChaCha20). Ключ общий у сервера и всех устройств.
+    # Сервер, который 3.1 не умеет, сам уберёт его и останется на 2.0 (см. AWG_SCRIPT).
+    p["HeaderProtectionKey"] = base64.b64encode(bytes(r(0, 255) for _ in range(32))).decode()
     return p
 
 
@@ -1188,6 +1192,10 @@ def check_awg_params(p: dict) -> dict:
         if not m or not 5 <= int(m.group(1)) <= int(m.group(2)) <= 4294967295:
             raise VpsError("неверные параметры AmneziaWG")
         out[k] = f"{int(m.group(1))}-{int(m.group(2))}"
+    if p.get("HeaderProtectionKey"):
+        if not re.fullmatch(_RX_WGKEY, str(p["HeaderProtectionKey"])):
+            raise VpsError("неверные параметры AmneziaWG")
+        out["HeaderProtectionKey"] = str(p["HeaderProtectionKey"])
     rng = sorted(tuple(int(x) for x in out[k].split("-")) for k in ("H1", "H2", "H3", "H4"))
     if any(rng[i][1] >= rng[i + 1][0] for i in range(3)) or out["Jmin"] > out["Jmax"]:
         raise VpsError("неверные параметры AmneziaWG")
@@ -1196,7 +1204,8 @@ def check_awg_params(p: dict) -> dict:
 
 def _awg_lines(p: dict) -> str:
     p = check_awg_params(p)
-    return "\n".join(f"{k} = {p[k]}" for k in ("Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4"))
+    return "\n".join(f"{k} = {p[k]}" for k in ("Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4",
+                                              "HeaderProtectionKey") if k in p)
 
 
 AWG_SCRIPT = r"""#!/bin/bash
@@ -1273,8 +1282,20 @@ say start
 systemctl enable awg-quick@awg0 >/dev/null 2>&1 || true
 systemctl restart awg-quick@awg0 >/dev/null 2>&1
 sleep 2
+# AmneziaWG 3.1 (header protection) needs tools and module 3.1; an older server falls back to 2.0 by itself
+GEN=2
+if grep -q '^HeaderProtectionKey' /etc/amnezia/amneziawg/awg0.conf; then
+  if awg show awg0 >/dev/null 2>&1 && awg showconf awg0 2>/dev/null | grep -q '^HeaderProtectionKey'; then
+    GEN=3
+  else
+    echo "== AmneziaWG 3.1 is not supported here, falling back to 2.0" >> "$LOG"
+    sed -i '/^HeaderProtectionKey/d' /etc/amnezia/amneziawg/awg0.conf
+    systemctl restart awg-quick@awg0 >/dev/null 2>&1
+    sleep 2
+  fi
+fi
 awg show awg0 >/dev/null 2>&1 || fail awg_service
-echo "PULT_RESULT:$SPUB|__PORT__"
+echo "PULT_RESULT:$SPUB|__PORT__|2|$GEN"
 """
 
 # ещё одно устройство (роутер, телевизор, второй телефон): свой ключ и свой адрес в сети AmneziaWG
@@ -1313,13 +1334,19 @@ def awg_peer_script(client_pub: str) -> str:
 def parse_awg_result(result: str) -> tuple[str, int, int]:
     """«ключ сервера|порт[|номер устройства]» → (ключ, порт, номер). Всё проверяется по шаблонам."""
     parts = result.split("|")
-    if len(parts) not in (2, 3) or not re.fullmatch(_RX_WGKEY, parts[0]) or not re.fullmatch(r"[0-9]{4,5}", parts[1]) \
-            or (len(parts) == 3 and not re.fullmatch(r"[0-9]{1,3}", parts[2])):
+    if len(parts) not in (2, 3, 4) or not re.fullmatch(_RX_WGKEY, parts[0]) or not re.fullmatch(r"[0-9]{4,5}", parts[1]) \
+            or (len(parts) >= 3 and not re.fullmatch(r"[0-9]{1,3}", parts[2])) or (len(parts) == 4 and parts[3] not in ("2", "3")):
         raise VpsError("сервер прислал непонятный ответ")
-    n = int(parts[2]) if len(parts) == 3 else 2
+    n = int(parts[2]) if len(parts) >= 3 else 2
     if not 1024 <= int(parts[1]) <= 65535 or not 2 <= n <= 250:
         raise VpsError("сервер прислал непонятный ответ")
     return parts[0], int(parts[1]), n
+
+
+def awg_result_gen(result: str) -> int:
+    """1.39.1: какой AmneziaWG встал на сервер — 3 (3.1, шифрование заголовков) или 2."""
+    parts = (result or "").split("|")
+    return 3 if len(parts) == 4 and parts[3] == "3" else 2
 
 
 def awg_client_conf(host: str, port: int, server_pub: str, client_priv: str, n: int, params: dict,

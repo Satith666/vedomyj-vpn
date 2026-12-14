@@ -1377,6 +1377,16 @@ RULES: list[tuple[str, str]] = [
     (r"Xray на сервере не обновился: (.+)", r"Xray was not updated on the server: \1"),
     (r"^У моста выход — через основной сервер; WARP включается на основном\.$",
      "A bridge exits through the main server; turn WARP on there."),
+    (r"^Это конфиг AmneziaWG 3\.x, а установленная программа AmneziaWG старше\. Обнови AmneziaWG или включи «Свой движок AmneziaWG» в настройках\.$",
+     "This is an AmneziaWG 3.x config, and the installed AmneziaWG app is older. Update AmneziaWG or turn on «Own AmneziaWG engine» in settings."),
+    (r"^Конфиг AmneziaWG 3\.x: беру свежий движок AmneziaWG \(старый его не примет\)\.$",
+     "AmneziaWG 3.x config: getting a fresh AmneziaWG engine (the old one won't accept it)."),
+    (r"^Свежий движок AmneziaWG 3\.x не получился — этот конфиг пока не включить\.$",
+     "Couldn't get a fresh AmneziaWG 3.x engine — this config can't be turned on yet."),
+    (r"^Свой сервер «(.*?)»: AmneziaWG 3\.1 установлен \(заголовки пакетов зашифрованы\), конфиг этого компьютера добавлен в свои серверы\. "
+     r"Подключаться к нему могут только приложения с AmneziaWG 3\.1 \(AmneziaVPN 5\.0\.1\.5 и новее\); роутеры со старой прошивкой — нет\.$",
+     r"Own server «\1»: AmneziaWG 3.1 is installed (packet headers are encrypted), this computer's config is added to your servers. "
+     r"Only apps with AmneziaWG 3.1 (AmneziaVPN 5.0.1.5 and newer) can connect; routers with old firmware can't."),
     (r"^Отладка: есть обрыв — подробности в разделе «Отладка»\.$", "Debug: there's a break — details in «Debug»."),
     (r"^Отладка: связь работает, есть предупреждения\.$", "Debug: the connection works, there are warnings."),
     (r"^Отладка: всё в порядке на всех звеньях\.$", "Debug: everything is fine at every step."),

@@ -26,6 +26,8 @@ public final class Store {
                 "ru_direct", true,
                 "autopilot", true,
                 "dns_encrypted", false,
+                "proxy_only", false,      // 1.39.1: «Только прокси» — без туннеля Android, вход на 127.0.0.1 с логином
+                "local_port", 0L, "local_user", "", "local_pass", "",
                 "mask_auto", true,
                 "whitelist_auto", true,
                 "proxy_list", "",

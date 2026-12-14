@@ -466,6 +466,12 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
     }
 
     @Override
+    public void startLocalProxy(String configJson) throws Exception {
+        PultVpnService svc = PultVpnService.ensure(ctx);
+        svc.applyProxy(configJson);
+    }
+
+    @Override
     public void stopVpn() {
         PultVpnService svc = PultVpnService.current();
         if (svc != null) {

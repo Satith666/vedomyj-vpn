@@ -5047,6 +5047,19 @@ def t_vps_awg():
               and warp.public_of(cpriv) in sent and cpriv not in sent, "конфиг этого компьютера: на сервер ушёл только открытый ключ")
         check(all(f"{k} = {h['awg']['params'][k]}" in conf and f"{k} = {h['awg']['params'][k]}" in sent for k in ("S3", "S4", "H1", "H4")),
               "маскировка у сервера и устройства одна и та же")
+        check("HeaderProtectionKey" in sent and "HeaderProtectionKey" not in conf
+              and "HeaderProtectionKey" not in h["awg"]["params"], "1.39.1: сервер без 3.1 — у устройства нет ключа заголовков")
+        check("awg showconf awg0" in sent and "sed -i '/^HeaderProtectionKey/d'" in sent, "сервер без 3.1 сам откатывается на 2.0")
+        scenario["lines"] = ["PULT_STEP:awg", f"PULT_RESULT:{spub}|45123|2|3"]
+        name3 = e.vps_awg(vid)
+        conf3 = next(x for x in e.servers if x.name == name3).awg_conf
+        sent3 = scenario["bodies"][-1]
+        hpk = re.search(r"HeaderProtectionKey = (\S+)", conf3)
+        check(hpk and f"HeaderProtectionKey = {hpk.group(1)}" in sent3 and links.awg_generation(conf3) == 3
+              and e.settings["vps_hosts"][0]["awg"]["params"]["HeaderProtectionKey"] == hpk.group(1),
+              "1.39.1: AmneziaWG 3.1 — общий ключ заголовков у сервера и устройства")
+        check(links.awg_generation(conf) == 2, "конфиг 2.0 узнаётся")
+        check(any("AmneziaWG 3.1 установлен" in ln for ln in e.logs), "в журнале — версия 3.1")
         check(e.vps_view()[0]["awg"] and not e.vps_view()[0]["awg_devices"], "окно видит AmneziaWG на сервере")
         scenario["lines"] = [f"PULT_RESULT:{spub}|45123|3"]
         dev = e.vps_awg_device(vid, "Router")

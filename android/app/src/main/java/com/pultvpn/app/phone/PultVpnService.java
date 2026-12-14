@@ -47,6 +47,7 @@ public final class PultVpnService extends VpnService {
     private ParcelFileDescriptor tun;
     private List<String> tunExcluded = new ArrayList<String>();
     private CoreController core;
+    private volatile boolean proxyOnly;
     private volatile boolean running;
     private volatile boolean foreground;
 
@@ -162,6 +163,7 @@ public final class PultVpnService extends VpnService {
             throw new IllegalStateException("VPN_PERMISSION");
         }
         stopCore();
+        proxyOnly = false;
         if (tun == null || !excluded.equals(tunExcluded)) {
             ParcelFileDescriptor old = tun;
             Builder b = new Builder();
@@ -214,6 +216,29 @@ public final class PultVpnService extends VpnService {
         updateNotification();
     }
 
+    /** 1.39.1 «Только прокси»: ядро без туннеля Android (вход SOCKS/HTTP на 127.0.0.1), значка VPN нет. */
+    synchronized void applyProxy(String config) throws Exception {
+        stopCore();
+        if (tun != null) {
+            try {
+                tun.close();
+            } catch (IOException ignored) {
+                // уже закрыт
+            }
+            tun = null;
+            tunExcluded = new ArrayList<String>();
+        }
+        if (core == null) {
+            core = Libv2ray.newCoreController(new Callback());
+        }
+        synchronized (CORE_START) {
+            core.startLoop(config, 0);
+        }
+        proxyOnly = true;
+        running = true;
+        updateNotification();
+    }
+
     private void stopCore() {
         CoreController c = core;
         if (c != null && c.getIsRunning()) {
@@ -227,7 +252,7 @@ public final class PultVpnService extends VpnService {
 
     boolean running() {
         CoreController c = core;
-        return running && tun != null && c != null && c.getIsRunning();
+        return running && (tun != null || proxyOnly) && c != null && c.getIsRunning();
     }
 
     long delay(String url) throws Exception {

@@ -265,10 +265,11 @@ elif mode == "vpsawg":
     p = vps.awg_params(rnd)
     sys.stdout.write(vps.awg_script(pub, 45123, p))
     sys.stdout.write(vps.awg_peer_script(pub))
-    for r in (pub + "|45123", pub + "|45123|7", "x|45123", pub + "|80", pub + "|45123|999"):
+    for r in (pub + "|45123", pub + "|45123|7", "x|45123", pub + "|80", pub + "|45123|999",
+              pub + "|45123|2|3", pub + "|45123|2|2", pub + "|45123|2|9"):
         try:
             x = vps.parse_awg_result(r)
-            print(f"{x[0]} {x[1]} {x[2]}")
+            print(f"{x[0]} {x[1]} {x[2]} {vps.awg_result_gen(r)}")
         except vps.VpsError:
             print("bad")
     sys.stdout.write(vps.awg_client_conf("203.0.113.10", 45123, pub, "0DwJdaudL51JBFBTWtyQF+QPxOBERLhw0ye1fXBLjEQ=", 3, p, warp.DNS_YANDEX_I1))

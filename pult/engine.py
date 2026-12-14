@@ -5483,6 +5483,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             spub, port, n = vps.parse_awg_result(result)
         except vps.VpsError as exc:
             raise RuntimeError(f"AmneziaWG не установился: {exc}") from exc
+        gen = vps.awg_result_gen(result)
+        if gen < 3:  # сервер не умеет 3.1 — ключ шифрования заголовков не нужен ни ему, ни устройствам
+            params.pop("HeaderProtectionKey", None)
         conf = vps.awg_client_conf(h["host"], port, spub, priv, n, params, warp.DNS_YANDEX_I1)
         name = f"{h.get('name') or 'VPS'} · AmneziaWG"
         old = [x for x in self.settings.get("manual_links", []) if x.startswith("awg://")
@@ -5493,7 +5496,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         h["awg_peers"] = []
         self.save()
         self.add_servers(links.awg_link(conf, name))
-        self.log(f"Свой сервер «{h.get('name', '')}»: AmneziaWG 2.0 установлен, конфиг этого компьютера добавлен в свои серверы.")
+        if gen >= 3:
+            self.log(f"Свой сервер «{h.get('name', '')}»: AmneziaWG 3.1 установлен (заголовки пакетов зашифрованы), конфиг "
+                     "этого компьютера добавлен в свои серверы. Подключаться к нему могут только приложения с AmneziaWG 3.1 "
+                     "(AmneziaVPN 5.0.1.5 и новее); роутеры со старой прошивкой — нет.")
+        else:
+            self.log(f"Свой сервер «{h.get('name', '')}»: AmneziaWG 2.0 установлен, конфиг этого компьютера добавлен в свои серверы.")
         self.notify("vps")
         self.notify("servers")
         return name

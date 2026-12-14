@@ -48,16 +48,36 @@ def find_client() -> str:
     """Путь к amneziawg.exe: установленная программа AmneziaWG или движок, распакованный программой; иначе ""."""
     if not IS_WINDOWS:
         return ""
+    own = own_dir()  # 1.39.1: свой движок первым (как у помощника) — он свежий и умеет AmneziaWG 3.1
+    if own and os.path.isfile(os.path.join(own, "amneziawg.exe")):
+        return os.path.join(own, "amneziawg.exe")
     for env in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
         root = os.environ.get(env)
         if root:
             path = os.path.join(root, "AmneziaWG", "amneziawg.exe")
             if os.path.isfile(path):
                 return path
-    own = own_dir()
-    if own and os.path.isfile(os.path.join(own, "amneziawg.exe")):
-        return os.path.join(own, "amneziawg.exe")
     return ""
+
+
+def client_major(path: str, own_tag: str = "") -> int:
+    """Главная цифра версии клиента AmneziaWG (2 или 3); 0 — не узнали. Свой движок — по метке выпуска,
+    установленная программа — по версии файла."""
+    if not path:
+        return 0
+    if own_dir() and os.path.normcase(path).startswith(os.path.normcase(own_dir())) and own_tag:
+        m = re.match(r"v?(\d+)\.", own_tag)
+        return int(m.group(1)) if m else 0
+    if not IS_WINDOWS:
+        return 0
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                              f"(Get-Item -LiteralPath '{path}').VersionInfo.FileVersion"], capture_output=True, text=True,
+                             encoding="oem", errors="replace", timeout=15, creationflags=0x08000000).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    m = re.match(r"(\d+)\.", out)
+    return int(m.group(1)) if m else 0
 
 
 def arch() -> str:
@@ -297,6 +317,7 @@ class AwgMixin:
         if warp.is_warp(srv.awg_conf):
             self._connect_warp(srv)
         else:
+            self._awg_need_gen(srv.awg_conf)
             self._awg_up(srv.awg_conf)
             self._awg_verify(srv)
         self.awg_active = srv
@@ -306,6 +327,20 @@ class AwgMixin:
         self.save()
         self.log(f"Подключено через AmneziaWG: {srv.name}. Весь трафик компьютера идёт через него.")
         self.notify("status")
+
+    def _awg_need_gen(self, conf: str) -> None:
+        """1.39.1: конфиг AmneziaWG 3.x (шифрование заголовков и т.п.) старый клиент 2.0 не примет — взять свежий движок."""
+        if links.awg_generation(conf) < 3 or not IS_WINDOWS:
+            return
+        if client_major(self.awg.client, self.settings.get("awg_engine_ver", "")) >= 3:
+            return
+        if not self.settings.get("awg_auto_engine", True):
+            raise RuntimeError("Это конфиг AmneziaWG 3.x, а установленная программа AmneziaWG старше. Обнови AmneziaWG "
+                               "или включи «Свой движок AmneziaWG» в настройках.")
+        self.log("Конфиг AmneziaWG 3.x: беру свежий движок AmneziaWG (старый его не примет).")
+        self.awg_engine_get()
+        if client_major(self.awg.client, self.settings.get("awg_engine_ver", "")) < 3:
+            raise RuntimeError("Свежий движок AmneziaWG 3.x не получился — этот конфиг пока не включить.")
 
     def _awg_up(self, conf: str) -> None:
         """Записать конфиг и включить туннель клиентом AmneziaWG (через помощника с правами администратора)."""

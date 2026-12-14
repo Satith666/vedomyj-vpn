@@ -51,6 +51,12 @@ public final class Engine {
 
         void stopVpn();
 
+        /** 1.39.1 «Только прокси»: ядро без туннеля Android — только вход SOCKS/HTTP на 127.0.0.1 (для Telegram,
+         * браузера). Значка VPN нет, остальные приложения идут напрямую. */
+        default void startLocalProxy(String configJson) throws Exception {
+            startVpn(configJson, new ArrayList<String>());
+        }
+
         boolean vpnAlive();
 
         /** Задержка через работающее ядро (по его правилам), мс. */
@@ -261,7 +267,7 @@ public final class Engine {
     }
 
     static final String SECURE_PREFIX = "VDMSEC1:";
-    static final String[] SECRET_KEYS = {"subscriptions", "proxies", "share_pass", "share_user", "vps_hosts", "family", "sched_hosts"};
+    static final String[] SECRET_KEYS = {"subscriptions", "proxies", "share_pass", "share_user", "local_pass", "local_user", "vps_hosts", "family", "sched_hosts"};
     private boolean secureFailed;
     private String secureRaw = "";
 
@@ -572,6 +578,11 @@ public final class Engine {
         if (Json.str(settings, "share_pass").isEmpty()) {
             settings.put("share_pass", Text.randomWord(8));
         }
+        if (Json.str(settings, "local_pass").isEmpty()) {  // 1.39.1 «Только прокси»: свой порт и пароль, один раз
+            settings.put("local_user", "u" + Text.randomWord(5));
+            settings.put("local_pass", Text.randomWord(12));
+            settings.put("local_port", (long) (20000 + rnd.nextInt(9000)));
+        }
         adsRemoved();
         if (!Json.bool(settings, "routing_v2", false)) {
             // Раньше по умолчанию был «умный» режим: сайт открывался, а видео и картинки с зарубежных серверов
@@ -639,6 +650,8 @@ public final class Engine {
             }
             secrets.add(Json.str(settings, "share_pass"));
             secrets.add(Json.str(settings, "share_user"));
+            secrets.add(Json.str(settings, "local_pass"));
+            secrets.add(Json.str(settings, "local_user"));
             secrets.add(Json.str(settings, "hwid"));
             for (Map<String, Object> px : proxyList()) {
                 secrets.add(Json.str(px, "host"));
@@ -3158,6 +3171,17 @@ public final class Engine {
         }
     }
 
+    /** 1.39.1: режим «Только прокси» — без туннеля Android. */
+    public boolean proxyOnly() {
+        return Json.bool(settings, "proxy_only", false);
+    }
+
+    /** Ссылка для Telegram: открыть — и он сам добавит прокси с логином. */
+    public String localProxyTgLink() {
+        return "tg://socks?server=127.0.0.1&port=" + Json.num(settings, "local_port", 20808)
+                + "&user=" + Text.quote(Json.str(settings, "local_user")) + "&pass=" + Text.quote(Json.str(settings, "local_pass"));
+    }
+
     public boolean isOn() {
         return "on".equals(status());
     }
@@ -3170,6 +3194,12 @@ public final class Engine {
         o.appPort = appPort;
         o.appUser = appUser;
         o.appPass = appPass;
+        if (proxyOnly()) {
+            o.tun = false;
+            o.localPort = (int) Json.num(settings, "local_port", 20808);
+            o.localUser = Json.str(settings, "local_user");
+            o.localPass = Json.str(settings, "local_pass");
+        }
         if (shareOn && !shareIp.isEmpty()) {
             o.shareIp = shareIp;
             o.shareSocksPort = (int) Json.num(settings, "share_socks_port", 10810);
@@ -3227,7 +3257,11 @@ public final class Engine {
         }
         resetAccessLog();
         try {
-            p.startVpn(cfg, excludedApps());
+            if (proxyOnly()) {
+                p.startLocalProxy(cfg);
+            } else {
+                p.startVpn(cfg, excludedApps());
+            }
         } catch (Cancelled c) {
             throw c;
         } catch (Exception e) {
@@ -6098,8 +6132,8 @@ public final class Engine {
     static final String[] BOOL_KEYS = {"ru_direct", "autopilot", "dns_encrypted", "mask_auto",
             "whitelist_auto", "sub_alerts", "encrypt_data", "app_lock", "net_profiles", "app_update", "block_quic", "cert_watch", "fp_auto",
             "data_watch", "net_memory", "fuses_enabled", "guard_rollback", "safe_start", "stall_check", "warp_fallback", "exp_xdns", "exp_proto",
-            "tg_route", "ru_apps_direct"};
-    static final String[] RESTART_KEYS = {"mode", "ru_direct", "block_quic", "dns_encrypted", "proxy_list",
+            "tg_route", "ru_apps_direct", "proxy_only"};
+    static final String[] RESTART_KEYS = {"proxy_only", "mode", "ru_direct", "block_quic", "dns_encrypted", "proxy_list",
             "direct_list", "block_list", "excluded_apps"};
 
     static String guardLabel(Map<String, Object> keys, boolean en) {
@@ -6869,6 +6903,10 @@ public final class Engine {
                 String result = vpsRun(h, password, body, "AmneziaWG не установился", "AmneziaWG was not installed");
                 Object[] r;
                 String conf;
+                final int gen = Vps.awgResultGen(result);
+                if (gen < 3) {  // 1.39.1: сервер не умеет 3.1 — ключ шифрования заголовков не нужен
+                    params.remove("HeaderProtectionKey");
+                }
                 try {
                     r = Vps.parseAwgResult(result);
                     conf = Vps.awgClientConf(Json.str(h, "host"), (Integer) r[1], (String) r[0], kp[0], (Integer) r[2], params, Warp.DNS_YANDEX_I1);
@@ -6885,9 +6923,12 @@ public final class Engine {
                 } catch (Links.LinkError e) {
                     throw new UserError(e.getMessage());
                 }
-                log("Свой сервер «" + srv + "»: AmneziaWG 2.0 установлен, конфиг этого телефона добавлен в свои серверы.",
-                        "Own server “" + srv + "”: AmneziaWG 2.0 is installed, this phone's config is added to your servers.");
-                say(Text.t("AmneziaWG 2.0 на своём сервере готов.", "AmneziaWG 2.0 on your server is ready."), "ok");
+                String v = gen >= 3 ? "3.1" : "2.0";
+                log("Свой сервер «" + srv + "»: AmneziaWG " + v + " установлен, конфиг этого телефона добавлен в свои серверы."
+                                + (gen >= 3 ? " Подключаться могут только приложения с AmneziaWG 3.1; роутеры со старой прошивкой — нет." : ""),
+                        "Own server “" + srv + "”: AmneziaWG " + v + " is installed, this phone's config is added to your servers."
+                                + (gen >= 3 ? " Only apps with AmneziaWG 3.1 can connect; routers with old firmware can't." : ""));
+                say(Text.t("AmneziaWG " + v + " на своём сервере готов.", "AmneziaWG " + v + " on your server is ready."), "ok");
             }
         });
     }
@@ -7321,6 +7362,8 @@ public final class Engine {
             st.put("net_public", netPublic);
             st.put("leaks", lastLeaks);
             st.put("debug", lastDebug);
+            st.put("local_proxy", Json.obj("on", proxyOnly(), "port", Json.num(settings, "local_port", 20808),
+                    "user", Json.str(settings, "local_user"), "pass", Json.str(settings, "local_pass"), "tg", localProxyTgLink()));
             st.put("rescue", rescue);
             st.put("certs", lastCerts);
             Map<String, Object> dl = dataLast;

@@ -4,7 +4,7 @@ plugins {
 
 // ---------- ядро Xray для Android (AndroidLibXrayLite) ----------
 // Скачивается при первой сборке в app/libs и заново — когда здесь меняется версия (coreTag).
-def coreTag = 'v26.11.9'
+def coreTag = 'v26.12.11'  // 1.39.1: та же сборка Xray 26.11.9 (676eaf6), свежие зависимости
 def coreAar = file('libs/libv2ray.aar')
 def coreMark = file('libs/libv2ray.version')
 if (!coreAar.exists() || !coreMark.exists() || coreMark.text.trim() != coreTag) {
@@ -72,8 +72,8 @@ android {
         applicationId 'com.vedomyj.vpn'
         minSdk 26
         targetSdk 35
-        versionCode 53
-        versionName '1.39.0'
+        versionCode 54
+        versionName '1.39.1'
     }
 
     signingConfigs {

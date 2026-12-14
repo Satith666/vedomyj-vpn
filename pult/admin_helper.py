@@ -154,18 +154,18 @@ def own_awg_dir() -> str:
 
 def awg_exe() -> str:
     """Клиент AmneziaWG — только из Program Files (туда может писать лишь администратор), путь не берётся извне:
-    установленная программа AmneziaWG или движок, распакованный программой."""
+    движок, распакованный программой (1.39.1: первым — он свежий, умеет AmneziaWG 3.1), или установленная программа."""
     if not IS_WINDOWS:
         return ""
+    own = own_awg_dir()
+    if own and os.path.isfile(os.path.join(own, "amneziawg.exe")):
+        return os.path.join(own, "amneziawg.exe")
     for env in ("ProgramW6432", "ProgramFiles"):
         root = os.environ.get(env)
         if root:
             path = os.path.join(root, "AmneziaWG", "amneziawg.exe")
             if os.path.isfile(path):
                 return path
-    own = own_awg_dir()
-    if own and os.path.isfile(os.path.join(own, "amneziawg.exe")):
-        return os.path.join(own, "amneziawg.exe")
     return ""
 
 
