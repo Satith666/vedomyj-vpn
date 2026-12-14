@@ -8949,7 +8949,7 @@ public final class Engine {
                     bye = true;
                 }
             }
-            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.outbound(s, "out", p.coreVersion(), bport), port)));
+            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.outbound(s, "out", p.coreVersion(), bport), port, dpiHosts())));
             return Dpi.check(port, Dpi.targets(settings), timeoutMs);
         } catch (Cancelled c) {
             throw c;
@@ -8986,11 +8986,70 @@ public final class Engine {
     /** 1.39.3: контроль перед подбором — открываются ли временным ядром напрямую обычные сайты (ya.ru) и сам YouTube
      *  без хитростей. → "" — всё в порядке, иначе понятная причина. Раньше при сломанной проверке все способы
      *  писали «нет ответа», и было непонятно, провайдер это или программа. */
+    private volatile Map<String, Object> dpiHostsCache;
+    private volatile long dpiHostsAt;
+
+    /** Адреса сайтов проверки, которые узнал сам телефон (его DNS у приложения работает), — для ядра проверки. */
+    Map<String, Object> dpiHosts() {
+        Map<String, Object> c = dpiHostsCache;
+        if (c != null && System.currentTimeMillis() - dpiHostsAt < 600_000L) {
+            return c;
+        }
+        final Map<String, Object> out = new java.util.concurrent.ConcurrentHashMap<String, Object>();
+        List<Thread> threads = new ArrayList<Thread>();
+        for (final String h : Dpi.checkHosts()) {
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        List<Object> ips = new ArrayList<Object>();
+                        for (java.net.InetAddress a : java.net.InetAddress.getAllByName(h)) {
+                            if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && !a.isAnyLocalAddress()) {
+                                ips.add(a.getHostAddress());
+                            }
+                        }
+                        if (ips.isEmpty()) {
+                            ips.addAll(Http.dohResolve(h, 5000));
+                        }
+                        if (!ips.isEmpty()) {
+                            out.put(h, ips);
+                        }
+                    } catch (Exception e) {
+                        try {
+                            List<String> d = Http.dohResolve(h, 5000);
+                            if (!d.isEmpty()) {
+                                out.put(h, new ArrayList<Object>(d));
+                            }
+                        } catch (Exception ignored) {
+                            // не узнали — ядро спросит свой DNS
+                        }
+                    }
+                }
+            }, "dpi-dns");
+            t.setDaemon(true);
+            t.start();
+            threads.add(t);
+        }
+        long until = System.currentTimeMillis() + 7000;
+        for (Thread t : threads) {
+            try {
+                t.join(Math.max(1, until - System.currentTimeMillis()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        Map<String, Object> res = new LinkedHashMap<String, Object>(out);
+        dpiHostsCache = res;
+        dpiHostsAt = System.currentTimeMillis();
+        return res;
+    }
+
     String dpiControl() {
         int port = freePort();
         java.io.Closeable core = null;
         try {
-            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.plainOutbound(), port)));
+            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.plainOutbound(), port, dpiHosts())));
             String err = "";
             for (String u : Dpi.CONTROL) {
                 try {

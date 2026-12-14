@@ -117,7 +117,9 @@ public final class Dpi {
      * Способ ByeDPI — выход SOCKS5 на локальный ByeDPI (byedpiPort). */
     public static Map<String, Object> outbound(Strategy s, String tag, String coreVersion, int byedpiPort) {
         if (s.isByeDpi()) {
-            return Json.obj("tag", tag, "protocol", "socks", "settings", Json.obj("servers",
+            // 1.39.3: адрес сайта узнаёт ядро своим DNS (targetStrategy) и отдаёт ByeDPI готовый IP —
+            // отдельной программе ByeDPI на Android узнать имя сайта не у кого
+            return Json.obj("tag", tag, "protocol", "socks", "targetStrategy", "UseIPv4", "settings", Json.obj("servers",
                     Json.arr(Json.obj("address", "127.0.0.1", "port", (long) byedpiPort))));
         }
         return outbound(s, tag, coreVersion);
@@ -127,7 +129,9 @@ public final class Dpi {
         Map<String, Object> ob = Json.obj("tag", tag, "protocol", "freedom");
         if (XrayConfig.atLeast(XrayConfig.version(coreVersion), XrayConfig.FINALMASK_MIN)) {
             ob.put("settings", Json.obj());
-            ob.put("streamSettings", Json.obj("sockopt", Json.obj("TcpNoDelay", true), "finalmask",
+            // 1.39.3: в Xray 26 адрес для freedom узнаётся по sockopt.domainStrategy (settings.domainStrategy
+            // устарел); без этого на Android ядро спрашивает системный DNS, которого у него нет, — «время вышло»
+            ob.put("streamSettings", Json.obj("sockopt", Json.obj("TcpNoDelay", true, "domainStrategy", "UseIPv4"), "finalmask",
                     Json.obj("tcp", Json.arr(Json.obj("type", "fragment", "settings", Json.obj("packets", s.packets,
                             "lengths", Json.arr(s.length), "delays", Json.arr(s.interval)))))));
         } else {
@@ -143,12 +147,18 @@ public final class Dpi {
 
     /** Простой выход «напрямую, без хитростей» — для контрольной проверки. */
     public static Map<String, Object> plainOutbound() {
-        return Json.obj("tag", "out", "protocol", "freedom", "settings", Json.obj("domainStrategy", "UseIPv4"));
+        return Json.obj("tag", "out", "protocol", "freedom", "settings", Json.obj("domainStrategy", "UseIPv4"),
+                "streamSettings", Json.obj("sockopt", Json.obj("domainStrategy", "UseIPv4")));
     }
 
     /** Временное ядро для проверки: вход HTTP 127.0.0.1:port → этот выход. 1.39.3: адреса сайтов ядро узнаёт
      *  своим DNS (на Android у ядра нет системного resolv.conf — без этого часть проверок «не отвечала»). */
     public static Map<String, Object> testConfig(Map<String, Object> out, int port) {
+        return testConfig(out, port, null);
+    }
+
+    /** hosts — адреса сайтов, которые телефон уже узнал сам (имя → IP): ядру не нужно спрашивать DNS. */
+    public static Map<String, Object> testConfig(Map<String, Object> out, int port, Map<String, Object> hosts) {
         Map<String, Object> ob = Json.copy(out);
         ob.put("tag", "out");
         if ("freedom".equals(Json.str(ob, "protocol"))) {
@@ -160,7 +170,9 @@ public final class Dpi {
             ob.put("settings", st);
         }
         return Json.obj("log", Json.obj("loglevel", "none"),
-                "dns", Json.obj("queryStrategy", "UseIPv4", "servers", Json.arr("77.88.8.8", "1.1.1.1", "8.8.8.8")),
+                "dns", hosts == null || hosts.isEmpty()
+                        ? Json.obj("queryStrategy", "UseIPv4", "servers", Json.arr("77.88.8.8", "1.1.1.1", "8.8.8.8"))
+                        : Json.obj("queryStrategy", "UseIPv4", "hosts", hosts, "servers", Json.arr("77.88.8.8", "1.1.1.1", "8.8.8.8")),
                 "inbounds", Json.arr(Json.obj("tag", "in", "listen", "127.0.0.1", "port", port, "protocol", "http",
                         "settings", Json.obj())),
                 "outbounds", Json.arr(ob),
@@ -173,6 +185,29 @@ public final class Dpi {
      * или обрывается; блокировка — по обрыву соединения. В самопроверке подменяется на локальные адреса.
      */
     public static Map<String, String[][]> CHECKS = checks();
+
+    /** Имена сайтов проверки (и контрольных) — чтобы узнать их адреса заранее средствами телефона. */
+    public static List<String> checkHosts() {
+        Set<String> out = new LinkedHashSet<String>();
+        for (String[][] list : CHECKS.values()) {
+            for (String[] c : list) {
+                out.add(hostOf(c[0]));
+            }
+        }
+        for (String u : CONTROL) {
+            out.add(hostOf(u));
+        }
+        out.remove("");
+        return new ArrayList<String>(out);
+    }
+
+    static String hostOf(String url) {
+        try {
+            return new java.net.URL(url).getHost();
+        } catch (java.net.MalformedURLException e) {
+            return "";
+        }
+    }
 
     private static Map<String, String[][]> checks() {
         Map<String, String[][]> m = new LinkedHashMap<String, String[][]>();
