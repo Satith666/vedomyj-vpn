@@ -233,7 +233,7 @@ public final class Share {
                 || t.contains("\ntrojan://") || t.contains("\nss://") || (t.contains("[Interface]") && t.contains("[Peer]"))) {
             return "servers";
         }
-        if (low.startsWith("http://") || low.startsWith("https://") || low.startsWith("happ://add")
+        if (low.startsWith("enigma://") || low.startsWith("http://") || low.startsWith("https://") || low.startsWith("happ://add")
                 || low.contains("://install-sub") || low.contains("://install-config") || low.startsWith("v2rayng://")) {
             return "subscription";
         }

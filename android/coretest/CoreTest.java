@@ -778,7 +778,7 @@ public class CoreTest {
             check(Subscription.normalizeUrl("someapp://import/" + b64).equals("https://s2.example.com/t"), "base64 в хвосте");
             for (String bad : new String[]{"", "happ://crypt3/xx", link("x.example.com", "x"), "abc"}) {
                 boolean threw = false;
-                try { Subscription.normalizeUrl(bad); } catch (Subscription.SubError e) { threw = true; }
+                try { Subscription.normalizeUrl(bad); } catch (Subscription.SubError se) { threw = true; }
                 check(threw, "ошибка для: " + bad);
             }
         });
@@ -1868,6 +1868,16 @@ public class CoreTest {
             } finally {
                 ew.shutdown();
             }
+        });
+
+        test("Короткий ключ Enigma (1.39.3): «+» узнаёт его как подписку, адрес — https с отпечатком", () -> {
+            String key = "enigma://203.0.113.9:2097/AbCdEfGh23456789#q6urq6urq6urq6urq6urqw";
+            check("subscription".equals(Share.kind(key)), "вид: " + Share.kind(key));
+            String url = Subscription.normalizeUrl(key);
+            check(url.equals("https://203.0.113.9:2097/AbCdEfGh23456789#pin=q6urq6urq6urq6urq6urqw") && Http.certPin(url).length() == 22, url);
+            boolean threw = false;
+            try { Subscription.normalizeUrl("enigma://203.0.113.9:2097/AbCd"); } catch (Subscription.SubError se) { threw = true; }
+            check(threw, "обрезанный ключ — понятная ошибка");
         });
 
         test("Самый быстрый на выгрузку (1.39.3): замер отправки через серверы, выбор и подключение", () -> {
