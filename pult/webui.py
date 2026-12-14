@@ -294,6 +294,8 @@ class UIServer:
             return task("Проверяю серверы", e.test_all, servers)
         if action == "speed_top":
             return task("Замеряю скорость", e.speed_top, 3)
+        if action == "upload_pick":
+            return vpn_task("Ищу самый быстрый сервер на выгрузку", e.upload_pick)
         if action == "speed_current":
             return task("Замеряю скорость подключения", e.speed_current)
         if action == "direct_ping":

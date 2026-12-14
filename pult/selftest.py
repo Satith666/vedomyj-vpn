@@ -3513,6 +3513,38 @@ def t_vps_relink():
             e.shutdown()
 
 
+@case("Скорость выгрузки (1.39.3): отправка на сервер замера, Мбит/с, ошибка — понятная")
+def t_upload_test():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    got = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            left = n
+            while left > 0:
+                left -= len(self.rfile.read(min(left, 65536)))
+            got.append(n)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        r = netutil.upload_test(None, [f"http://127.0.0.1:{srv.server_port}/__up"], seconds=0.5)
+        check(r["ok"] and r["mbps"] > 0 and len(got) == 2 and got[0] == 256 * 1024 and got[1] >= 512 * 1024,
+              f"проба, затем отправка по скорости: {r}, {got}")
+        bad = netutil.upload_test(None, ["http://127.0.0.1:1/__up"], seconds=0.5)
+        check(not bad["ok"] and bad["error"], "сервер замера не отвечает — ошибка, а не 0")
+    finally:
+        srv.shutdown()
+
+
 @case("Подписка своего сервера (1.39.3): короткая ссылка, у друга только его ключ, списки обновляются сами")
 def t_vps_sub():
     import base64 as b64
@@ -3529,6 +3561,13 @@ def t_vps_sub():
         except vps.VpsError:
             pass
     check(vps.parse_sub_result("2096|yes") == (2096, True), "ответ сервера")
+    pp, pin = vps.parse_sub_pin("2096|no|closed80|2097|" + "ab" * 32)
+    key = vps.enigma_key("203.0.113.9", pp, "AbCdEfGh23456789", pin)
+    from pult import subscription as _sub, netutil as _nu
+    url = _sub.normalize_url(key)
+    check(pp == 2097 and len(key) < 80 and url == f"https://203.0.113.9:2097/AbCdEfGh23456789#pin={pin}" and _nu.cert_pin_of(url) == pin,
+          "короткий ключ Enigma: enigma://адрес:порт/метка#отпечаток → https с проверкой по отпечатку")
+    check(_nu.cert_pin_of("https://x/y#pin=short") == "" and _nu.cert_pin_of("https://x/y") == "", "без отпечатка — обычная проверка")
     check(vps.parse_sub_full("2096|no|closed80") == (2096, False, "closed80") and vps.parse_sub_full("2096|no|busy80:nginx")[2] == "busy80:nginx",
           "причина, почему нет сертификата")
     for bad in ("2096|no|rm -rf", "2096|no|busy80:a b"):
@@ -3548,8 +3587,10 @@ def t_vps_sub():
             e.settings["vps_hosts"] = [h]
             e.settings["manual_links"] = ["vless://me@198.51.100.8:443#My", "awg://x@198.51.100.8:1#My", "vless://z@192.0.2.1:443#Other"]
             sent = []
-            e._vps_run = lambda target, body, what, timeout=300.0: (sent.append(body), "2096|yes")[1]
-            url = e.vps_sub("s1")
+            e._vps_run = lambda target, body, what, timeout=300.0: (sent.append(body), "2096|yes||2097|" + "cd" * 32)[1]
+            key = e.vps_sub("s1")
+            check(key.startswith("enigma://198.51.100.8:2097/"), "главный ключ — короткий ключ Enigma")
+            url = e.vps_view()[0]["sub"]["url"]
             check(_re.fullmatch(r"https://198\.51\.100\.8:2096/[A-Za-z0-9]{16}", url), "короткая ссылка")
             files = e._vps_sub_files(h)
             mine = b64.b64decode(next(l.split(" ", 1)[1] for l in sent[-1].splitlines() if l.startswith(h["sub"]["me"] + " "))).decode()

@@ -5,8 +5,12 @@ from __future__ import annotations
 import base64
 import functools
 import http.client
+import hashlib
+import hmac
 import ipaddress
 import json
+import os
+import re
 import socket
 import sys
 import ssl
@@ -121,7 +125,44 @@ class _OwnProxyHandler(urllib.request.ProxyHandler):
         return None  # дальше — обычный обработчик: http — через прокси, https — туннель CONNECT
 
 
-def make_opener(proxy_port=None, pin: dict | None = None, doh: bool = False) -> urllib.request.OpenerDirector:
+class _CertPinHTTPS(http.client.HTTPSConnection):
+    """HTTPS, где сервер проверяется по отпечатку своего сертификата (короткий ключ Enigma), а не по центрам
+    сертификации: сертификат самоподписанный, зато подменить его нельзя."""
+
+    def __init__(self, *a, cert_pin: str = "", **kw):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        kw["context"] = ctx
+        super().__init__(*a, **kw)
+        self._cert_pin = cert_pin
+
+    def connect(self):
+        super().connect()
+        der = self.sock.getpeercert(binary_form=True) or b""
+        got = base64.urlsafe_b64encode(hashlib.sha256(der).digest()[:16]).decode().rstrip("=")
+        if not hmac.compare_digest(got, self._cert_pin):
+            self.sock.close()
+            raise ssl.SSLError("отпечаток сертификата сервера не совпал — ключ не от этого сервера или соединение подменили")
+
+
+class _CertPinHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, cert_pin: str):
+        super().__init__()
+        self._cert_pin = cert_pin
+
+    def https_open(self, req):
+        return self.do_open(functools.partial(_CertPinHTTPS, cert_pin=self._cert_pin), req)
+
+
+def cert_pin_of(url: str) -> str:
+    """«#pin=…» в адресе подписки — короткий ключ Enigma: проверка сервера по отпечатку сертификата."""
+    frag = url.split("#", 1)[1] if "#" in url else ""
+    return frag[4:] if re.fullmatch(r"pin=[A-Za-z0-9_-]{22}", frag) else ""
+
+
+def make_opener(proxy_port=None, pin: dict | None = None, doh: bool = False,
+                cert_pin: str = "") -> urllib.request.OpenerDirector:
     """proxy_port: None — напрямую, число — наш локальный прокси, "system" — системный прокси.
     pin — {имя сайта: адрес}: напрямую, но по адресу из защищённого DNS (в обход DNS провайдера).
     doh — напрямую; если DNS провайдера не знает сайт, адрес берётся из защищённого DNS. Только для своих загрузок:
@@ -138,7 +179,7 @@ def make_opener(proxy_port=None, pin: dict | None = None, doh: bool = False) -> 
     else:
         # пустой ProxyHandler — игнорируем системный прокси Windows (он может указывать на нас же)
         handlers.append(urllib.request.ProxyHandler({}))
-    handlers.append(urllib.request.HTTPSHandler(context=ssl_context()))
+    handlers.append(_CertPinHTTPSHandler(cert_pin) if cert_pin else urllib.request.HTTPSHandler(context=ssl_context()))
     return urllib.request.build_opener(*handlers)
 
 
@@ -148,7 +189,8 @@ def http_get(url: str, proxy_port=None, timeout: float = 20.0, user_agent: str =
     """GET-запрос. Возвращает (код, заголовки в нижнем регистре, тело). HTTP-ошибки не выбрасываются.
     doh — для своих загрузок: если DNS провайдера не знает адрес, взять его из защищённого DNS."""
     req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "*/*", **(headers or {})})
-    opener = make_opener(proxy_port, pin, doh)
+    cp = cert_pin_of(url)
+    opener = make_opener(proxy_port, None if cp else pin, False if cp else doh, cert_pin=cp)
     try:
         resp = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
@@ -567,6 +609,43 @@ def speed_test(proxy_port: int | None, urls: list[str], seconds: float = 8.0, st
         except Exception as exc:  # пробуем следующий адрес
             last_error = human_error(exc)
     return {"ok": False, "mbps": None, "bytes": 0, "error": last_error or "не удалось"}
+
+
+UPLOAD_URLS = ["https://speed.cloudflare.com/__up"]
+
+
+def _upload_once(proxy_port, url: str, size: int, timeout: float, stop_event=None) -> float:
+    """Отправить size байт POST-запросом → байт/с (с момента начала отправки до ответа)."""
+    block = os.urandom(64 * 1024)
+
+    def body():
+        left = size
+        while left > 0:
+            if stop_event and stop_event.is_set():
+                raise IOError("остановлено")
+            n = min(left, len(block))
+            yield block[:n]
+            left -= n
+    req = urllib.request.Request(url, data=body(), method="POST", headers={
+        "User-Agent": BROWSER_UA, "Content-Type": "application/octet-stream", "Content-Length": str(size)})
+    t0 = time.perf_counter()
+    with make_opener(proxy_port).open(req, timeout=timeout) as resp:
+        resp.read(4096)
+    return size / max(time.perf_counter() - t0, 0.001)
+
+
+def upload_test(proxy_port, urls: list[str] | None = None, seconds: float = 6.0, stop_event=None) -> dict:
+    """Скорость выгрузки (от тебя в интернет) в Мбит/с: сначала короткая проба, потом отправка на ~seconds секунд."""
+    last = ""
+    for url in urls or UPLOAD_URLS:
+        try:
+            rate = _upload_once(proxy_port, url, 256 * 1024, 20, stop_event)
+            size = int(min(max(rate * seconds, 512 * 1024), 48 * 1024 * 1024))
+            rate = _upload_once(proxy_port, url, size, seconds * 4 + 15, stop_event)
+            return {"ok": True, "mbps": round(rate * 8 / 1_000_000, 1), "bytes": size, "error": ""}
+        except Exception as exc:  # следующий адрес
+            last = human_error(exc)
+    return {"ok": False, "mbps": None, "bytes": 0, "error": last or "не удалось"}
 
 
 DATA_NEED = 64 * 1024  # «данные идут» — значит, скачались хотя бы 64 КБ (пинг в 2026 году часто проходит, а данные — нет)

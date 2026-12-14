@@ -59,6 +59,7 @@ const ICON_PATHS = {
   compact: '<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>',
   expand: '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>',
   download: '<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>',
+  upload: '<path d="M12 16V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 20h14"/>',
   power: '<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
   sliders: '<path d="M4 7h9"/><path d="M18 7h2"/><circle cx="15.5" cy="7" r="2.2"/><path d="M4 17h3"/><path d="M12 17h8"/><circle cx="9.5" cy="17" r="2.2"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
@@ -1009,6 +1010,7 @@ function renderSrvTools() {
   box.innerHTML = [
     busy("test") ? ib("stop", "stop", t("stop"), "stop") : ib("test", "signal", t("check_all")),
     busy("speed") ? ib("stop", "stop", t("stop"), "stop") : ib("speed_top", "speed", t("measure")),
+    busy("speed") ? "" : ib("upload_pick", "upload", t("upload_pick")),
     ib("update_sub", "refresh", t("update_all_subs")),
     `<button type="button" class="icon-btn" data-menu="sort" title="${esc(t("sort"))}" aria-label="${esc(t("sort"))}" aria-expanded="false">${icon("sort")}</button>`,
     `<button type="button" class="icon-btn accent" data-menu="add" title="${esc(t("add"))}" aria-label="${esc(t("add"))}" aria-expanded="false">${icon("plus")}</button>`,
@@ -1021,6 +1023,7 @@ function sortServers(list) {
   const out = list.slice();
   if (sort === "name") out.sort((a, b) => a.name.localeCompare(b.name, LANG));
   else if (sort === "ping") out.sort((a, b) => rank(a) - rank(b) || (a.ping ?? 1e9) - (b.ping ?? 1e9));
+  else if (sort === "upload") out.sort((a, b) => (b.up ?? -1) - (a.up ?? -1) || rank(a) - rank(b) || (a.ping ?? 1e9) - (b.ping ?? 1e9));
   return out;
 }
 
@@ -1045,6 +1048,8 @@ function serverRow(s) {
     s.best && !s.current ? `<i class="tag best">${t("tag_best")}</i>` : "",
     backup ? `<i class="tag">${t("tag_backup")}</i>` : "",
     s.game ? `<i class="tag">${t("tag_games")}</i>` : "",
+    s.up_best ? `<i class="tag best" title="${esc(t("tag_up_best_tip"))}">${t("tag_up_best")}</i>` : "",
+    s.up != null ? `<i class="tag" title="${esc(t("tag_up_tip"))}">↑ ${s.up} ${t("mbps")}</i>` : "",
     s.code === "unstable" ? `<i class="tag warn">${t("tag_unstable")}</i>` : "",
     s.insecure ? `<i class="tag warn" title="${esc(t("tag_insecure_tip"))}">${t("tag_insecure")}</i>` : "",
     s.mask ? `<i class="tag" title="${esc(t("tag_mask_tip"))}">${t("tag_mask")}</i>` : "",
@@ -1748,10 +1753,15 @@ function vpsMethods(h, busyNow) {
     { k: "bridge", on: hasBridge, btn: `<button class="btn btn-small" data-vbridge="${id}" ${dis}>${t(hasBridge ? "vm_more" : "vm_install")}</button>` },
     { k: "sub", on: !!h.sub, btn: h.sub ? `<button class="btn btn-small" data-vsubpush="${id}" ${dis}>${t("vm_update")}</button>`
         : `<button class="btn btn-small" data-vsub="${id}" ${dis}>${t("vm_install")}</button>`,
-      note: h.sub ? (h.sub.cert ? (h.sub.stale ? t("vm_sub_stale") : "") : (h.sub.why || t("vm_sub_nocert"))) : "",
-      extra: h.sub ? `<div class="vm-sub"><code>${esc(h.sub.url)}</code>
+      note: h.sub ? (h.sub.stale ? t("vm_sub_stale") : "") : "",
+      extra: h.sub ? `${h.sub.key ? `<div class="vm-sub-l">${esc(t("vm_sub_key"))}</div><div class="vm-sub"><code>${esc(h.sub.key)}</code>
+        <button class="btn btn-small" data-vsubcopy="${esc(h.sub.key)}">${icon("copy")}${t("copy")}</button>
+        ${!h.sub.cert ? `<button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button>` : ""}</div>` : ""}
+        <div class="vm-sub-l">${esc(t("vm_sub_https"))}</div>
+        ${h.sub.cert ? `<div class="vm-sub"><code>${esc(h.sub.url)}</code>
         <button class="btn btn-small" data-vsubcopy="${esc(h.sub.url)}">${icon("copy")}${t("copy")}</button>
-        <button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button></div>` : "" },
+        <button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button></div>`
+        : `<small>${esc(h.sub.why || t("vm_sub_nocert"))}</small>`}` : "" },
     { k: "warp", on: !!h.warp_exit, btn: `<button class="btn btn-small" data-vwarp="${id}" data-on="${h.warp_exit ? 1 : ""}" ${dis}>${t(h.warp_exit ? "vm_off" : "vm_on")}</button>` },
   ];
   return `<div class="vps-sec-title">${esc(t("vm_title"))}</div><div class="vps-methods">${rows.map(r => `<div class="vps-method">
@@ -3808,6 +3818,7 @@ function sortMenu(anchor) {
     { icon: mark("ping"), label: t("sort_ping"), run: set("ping") },
     { icon: mark("name"), label: t("sort_name"), run: set("name") },
     { icon: mark("source"), label: t("sort_source"), run: set("source") },
+    { icon: mark("upload"), label: t("sort_upload"), run: set("upload") },
   ]);
 }
 
@@ -3920,6 +3931,7 @@ const ACTIONS = {
   stop: () => act("stop").then(() => toast(t("stopped_after"), "info", 2500)),
   test: el => act("test", { sub: el.dataset.sub || "", key: el.dataset.key || "" }),
   speed_top: () => act("speed_top"),
+  upload_pick: () => act("upload_pick"),
   update_sub: el => act("update_sub", { id: el.dataset.id || "" }),
   add_sub_modal: modalAddSub,
   add_server_modal: modalAddServer,

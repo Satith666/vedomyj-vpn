@@ -1138,6 +1138,41 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log(f"Скорость {s.name}: {sp} Мбит/с" if sp else f"Скорость {s.name}: не удалось замерить")
         self.notify("servers")
 
+    UPLOAD_PICK_COUNT = 5
+
+    def upload_pick(self) -> str:
+        """1.39.3: «Самый быстрый на выгрузку»: замер отправки (от тебя в интернет) у 5 лучших серверов — для Telegram,
+        видео и файлов — и подключение к самому быстрому. → имя сервера."""
+        self._need_xray()
+        top = [s for s in self.ranked_pool() if s.engine != "awg"][:self.UPLOAD_PICK_COUNT]
+        if not top:
+            raise RuntimeError("Нет рабочих серверов — сначала нажми «Проверить все».")
+        self.progress(f"Замеряю выгрузку у {len(top)} лучших серверов")
+        self._core_versions()
+        tester.speed_test_servers(self.paths, top, self._on_result, seconds=6.0, stop_event=self.stop_event, log=self.log,
+                                  ensure_core=self.ensure_legacy, upload=True)
+        self.check_stop()
+        for s in top:
+            up = (s.result or {}).get("up_mbps")
+            self.log(f"Выгрузка через «{s.name}»: {up} Мбит/с" if up else
+                     f"Выгрузка через «{s.name}»: не удалось замерить ({(s.result or {}).get('up_error') or 'нет ответа'})")
+        best = max(top, key=lambda s: (s.result or {}).get("up_mbps") or 0)
+        up = (best.result or {}).get("up_mbps") or 0
+        if up <= 0:
+            self.notify("servers")
+            raise RuntimeError("Ни через один сервер не удалось замерить выгрузку — проверь интернет.")
+        self.settings["up_best"] = best.key
+        self.settings["sort"] = "upload"
+        self.save()
+        self.notify("servers")
+        if self.method() != "server":
+            self.set_method("server")
+        if not (self.connected and self.current and self.current.key == best.key):
+            self.connect(best)
+        self.log(f"Самый быстрый на выгрузку — «{best.name}» ({up} Мбит/с): подключился к нему. Telegram и отправка "
+                 "файлов пойдут через него.")
+        return best.name
+
     def speed_current(self) -> None:
         if not self.connected:
             raise RuntimeError("Сначала подключись.")
@@ -5093,7 +5128,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                  "links_missing": self._vps_main_missing(h),
                  "sub": {"on": True, "cert": bool(h["sub"].get("cert")), "stale": bool(h["sub"].get("stale")),
                          "why": "" if h["sub"].get("cert") else vps.sub_why_text(h["sub"].get("why", "")),
-                         "url": vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"])}
+                         "url": vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"]),
+                         "key": vps.enigma_key(h["host"], h["sub"].get("pin_port", vps.SUB_PIN_PORT), h["sub"]["me"],
+                                               h["sub"]["pin"]) if h["sub"].get("pin") else ""}
                  if (h.get("sub") or {}).get("me") else None,
                  "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
@@ -5452,6 +5489,15 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 files[fr["sub"]] = list(fr.get("links") or [])
         return files
 
+    @staticmethod
+    def _vps_sub_link(h: dict, token: str) -> str:
+        """Ссылка подписки для QR: с сертификатом Let's Encrypt — https (её понимают все приложения), без него —
+        короткий ключ Enigma (сертификат не нужен)."""
+        sub = h.get("sub") or {}
+        if not sub.get("cert") and sub.get("pin"):
+            return vps.enigma_key(h["host"], sub.get("pin_port", vps.SUB_PIN_PORT), token, sub["pin"])
+        return vps.sub_url(h["host"], sub.get("port", vps.SUB_PORT), token)
+
     def vps_long_links(self, vps_id: str) -> list:
         """Кнопка «Длинные ключи»: все свои ключи к этому серверу и ключи друзей — чтобы скопировать по одному."""
         h = self._vps_find(vps_id)
@@ -5486,14 +5532,21 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except vps.VpsError as exc:
             raise RuntimeError(f"Подписка не установилась: {exc}") from exc
         sub.update({"cert": cert, "why": why, "ts": int(time.time())})
+        pport, pin = vps.parse_sub_pin(result)
+        if pin:
+            sub.update({"pin_port": pport, "pin": pin})
         self.save()
         url = vps.sub_url(h["host"], sub["port"], sub["me"])
+        if pin:
+            url = vps.enigma_key(h["host"], pport, sub["me"], pin)
+            self.log(f"Свой сервер «{h.get('name', '')}»: короткий ключ Enigma готов — он в карточке сервера. "
+                     "Работает в Enigma на ПК и телефоне, сертификат для него не нужен.")
         if cert:
             self.log(f"Свой сервер «{h.get('name', '')}»: подписка готова. Короткая ссылка — в карточке сервера; "
                      "друзьям — их ссылки в «Друзья и устройства». Программа сама обновляет списки на сервере.")
         else:
             self.log(f"Свой сервер «{h.get('name', '')}»: подписка поставлена, но без сертификата она не открывается. "
-                     + vps.sub_why_text(why))
+                     f"{vps.sub_why_text(why)}")
         self.notify("vps")
         return url
 
@@ -5525,11 +5578,14 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         except vps.VpsError as exc:
             raise RuntimeError(f"Подписка не обновилась: {exc}") from exc
         h["sub"].update({"cert": cert, "why": why})
+        pport, pin = vps.parse_sub_pin(result)
+        if pin:
+            h["sub"].update({"pin_port": pport, "pin": pin})
         h["sub"].pop("stale", None)
         self.save()
         self.log(f"Свой сервер «{h.get('name', '')}»: подписка обновлена." if cert else
                  f"Свой сервер «{h.get('name', '')}»: подписка обновлена, но без сертификата она не открывается. "
-                 + vps.sub_why_text(why))
+                 f"{vps.sub_why_text(why)}")
         self.notify("vps")
 
     def vps_relink(self, vps_id: str) -> int:
@@ -6026,7 +6082,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             host = next((h for h in self.settings.get("vps_hosts") or [] if friend in (h.get("friends") or [])), None)
             if friend and friend.get("sub") and host and (host.get("sub") or {}).get("me"):
                 # 1.39.3: короткая ссылка-подписка — обновляется у друга сама
-                return vps.sub_url(host["host"], host["sub"].get("port", vps.SUB_PORT), friend["sub"])
+                return self._vps_sub_link(host, friend["sub"])
             if friend and friend.get("links"):
                 return friend["links"][0]
         elif item_id.startswith("friendlong:"):
@@ -6036,7 +6092,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         elif item_id.startswith("vpssub:"):
             h = self._vps_find(item_id[7:])
             if (h.get("sub") or {}).get("me"):
-                return vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"])
+                return self._vps_sub_link(h, h["sub"]["me"])
         elif item_id == "warp":
             return self.warp_share_text()
         elif item_id.startswith("awgdev:"):
@@ -7424,6 +7480,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "ok": r.get("ok"), "delay": r.get("delay_ms"), "ping": r.get("ping_ms"), "jitter": r.get("jitter_ms"),
             "speed": r.get("speed_mbps"), "status": i18n.tr(r.get("status", "")), "error": i18n.tr(r.get("error", "")),
             "tested": bool(r), "best": s.key == best_key, "game": s.key == game_key,
+            "up": r.get("up_mbps"), "up_best": bool(s.key and s.key == self.settings.get("up_best")),
             "insecure": s.insecure, "stub": s.stub, "kind": links.kind_of(s), "vkind": dialect.kind(s),
             "current": bool(self.connected and self.current and self.current.key == s.key)
             or bool(self.awg_active and self.awg_active.key == s.key),

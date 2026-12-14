@@ -64,6 +64,8 @@ public final class Api {
                 return e.appUpdateCheck();
             case "debug_run":
                 return e.debugRun();
+            case "debug_full":
+                return e.debugFull();
             case "debug_report":
                 return Json.obj("text", e.debugReport());
             case "debug_action": {
@@ -81,6 +83,8 @@ public final class Api {
                 return e.leakTest();
             case "speed_test":
                 return e.speedTest();
+            case "upload_pick":
+                return e.uploadPick();
             case "cert_check":
                 return e.certCheck();
             case "ladder_retry":

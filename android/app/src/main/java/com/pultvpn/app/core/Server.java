@@ -29,6 +29,7 @@ public final class Server {
 
     // результаты проверки
     public long pingMs = -1;        // -1 — не проверяли или не отвечает
+    public double upMbps = -1;      // 1.39.3: скорость выгрузки (от тебя в интернет), -1 — не замеряли
     public boolean ok;
     public boolean mask;            // работает только с маскировкой (дробление TLS)
     public String fp = "";          // отпечаток TLS, который подобрала программа ("" — как в ссылке)

@@ -346,6 +346,7 @@ public class CoreTest {
 
         final Set<String> dpiWorks = Collections.synchronizedSet(new HashSet<String>()); // какие способы обхода «помогают»
         final Set<String> deadProxies = Collections.synchronizedSet(new HashSet<String>());
+        volatile boolean plainBlocked;
         final List<String> testCores = new CopyOnWriteArrayList<String>();
         final Map<Integer, String> portWhat = new java.util.concurrent.ConcurrentHashMap<Integer, String>();
 
@@ -358,14 +359,22 @@ public class CoreTest {
             String what = Json.str(out, "protocol");
             if ("freedom".equals(what)) {
                 Map<String, Object> fr = Json.map(Json.map(out, "settings"), "fragment");
+                if (fr == null && Json.map(Json.map(out, "streamSettings"), "finalmask") == null) {
+                    works = !plainBlocked;  // 1.39.3: контроль «напрямую, без хитростей»
+                    what = "plain";
+                    fr = new java.util.HashMap<String, Object>();
+                    fr.put("length", "-plain-");
+                }
                 String len = fr == null ? "" : Json.str(fr, "length");
                 String id = "";
                 for (Dpi.Strategy st : Dpi.STRATEGIES) {
                     Map<String, Object> ob = Dpi.outbound(st, "x", "");
                     if (Json.str(Json.map(Json.map(ob, "settings"), "fragment"), "length").equals(len)) id = st.id;
                 }
-                works = dpiWorks.contains(id);
-                what = "dpi:" + id;
+                if (!"plain".equals(what)) {
+                    works = dpiWorks.contains(id);
+                    what = "dpi:" + id;
+                }
             } else {
                 Map<String, Object> st = Json.map(out, "settings");
                 List<Object> list = st.containsKey("servers") ? Json.list(st, "servers")
@@ -621,6 +630,15 @@ public class CoreTest {
             ex.sendResponseHeaders(200, -1);
             ex.close();
         });
+        http.createContext("/up", ex -> {  // 1.39.3: приём отправки для замера выгрузки
+            byte[] buf = new byte[65536];
+            java.io.InputStream in = ex.getRequestBody();
+            while (in.read(buf) > 0) {
+                // читаем всё
+            }
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+        });
         http.createContext("/site-ok", ex -> {
             ex.sendResponseHeaders(204, -1);
             ex.close();
@@ -692,6 +710,8 @@ public class CoreTest {
         Engine.DATA_TIMEOUT_MS = 3000;
         Engine.WHAT_WORKS = new String[][]{{"Google", "http://127.0.0.1:1/"}, {"Telegram", base + "/site-ok"}};
         Engine.SPEED_URLS = new String[]{base + "/nothing-here", base + "/big"};
+        Engine.UPLOAD_URLS = new String[]{base + "/nothing-here-up", base + "/up"};
+        Dpi.CONTROL = new String[]{base + "/site-ok"};
         Proxies.TIKTOK_URL = base + "/site-region";
         Http.DOH_SERVERS = new String[][]{{base + "/doh", "", ""}}; // защищённый DNS — местный, без интернета
         Engine.CLOCK_URL = base + "/site-ok";
@@ -1817,6 +1837,12 @@ public class CoreTest {
                 check("tls_10".equals(Json.str(ed.settings, "dpi_strategy")) && Json.bool(ed.settings, "dpi_ok", false),
                         "YouTube работает — способ подобран: " + Json.str(ed.settings, "dpi_strategy"));
                 check(!Json.bool(ed.settings, "dpi_discord_ok", true), "Discord отмечен как неработающий");
+                fd.plainBlocked = true;
+                Json.list(ed.settings, "dpi_results").clear();
+                ed.dpiPickFlow(true);
+                check(Json.list(ed.settings, "dpi_results").isEmpty() && "tls_10".equals(Json.str(ed.settings, "dpi_strategy")),
+                        "сломана сама проверка (даже обычные сайты не открываются) — подбор не трогает настройки");
+                fd.plainBlocked = false;
                 waitIdle(ed);
                 List<String> via = Dpi.domains(ed.settings);
                 check(via.contains("googlevideo.com") && !via.contains("discord.com") && fd.lastConfig.contains("\"outboundTag\":\"dpi\""),
@@ -1841,6 +1867,26 @@ public class CoreTest {
                 check(ew.isOn(), "подключилось");
             } finally {
                 ew.shutdown();
+            }
+        });
+
+        test("Самый быстрый на выгрузку (1.39.3): замер отправки через серверы, выбор и подключение", () -> {
+            Fake fu = new Fake(tmpDir());
+            Engine eu = engine(fu);
+            try {
+                eu.addServers(link("fast1.example.com", "Первый") + "\n" + link("fast2.example.com", "Второй"));
+                waitIdle(eu);
+                eu.testServersTask();
+                waitIdle(eu);
+                check(eu.uploadPick(), "замер запущен");
+                waitIdle(eu);
+                String best = Json.str(eu.settings, "up_best");
+                check(!best.isEmpty() && best.equals(Json.str(eu.settings, "selected")), "лучший выбран: " + best + " / " + eu.logLines());
+                Server bs = eu.find(best);
+                check(bs != null && bs.upMbps > 0, "скорость записана");
+                check(eu.isOn(), "подключился");
+            } finally {
+                eu.shutdown();
             }
         });
 

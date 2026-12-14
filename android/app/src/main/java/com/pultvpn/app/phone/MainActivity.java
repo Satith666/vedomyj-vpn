@@ -647,6 +647,9 @@ public final class MainActivity extends Activity {
             case "test":
                 e.testServersTask();
                 return true;
+            case "upload_pick":
+                e.uploadPick();
+                return true;
             case "select":
                 e.select(Json.str(a, "key"));
                 return true;

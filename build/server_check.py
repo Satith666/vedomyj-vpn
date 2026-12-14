@@ -908,6 +908,18 @@ def sub_check(main_links: list[str]) -> None:
     ok(code == 200 and got.splitlines() == main_links, "Ссылка подписки отдаёт все свои подключения", f"ответ {code}")
     code, _ = get(vps.sub_token())
     ok(code == 404, "Чужая метка — 404", f"ответ {code}")
+    from pult import subscription
+    pport, pin = vps.parse_sub_pin(res)
+    try:
+        s = subscription.fetch(subscription.normalize_url(vps.enigma_key("127.0.0.1", pport, me, pin)), timeout=15)
+        ok(bool(pin) and len(s.servers) == len(main_links), "Короткий ключ Enigma: подписка без сертификата, проверка по отпечатку")
+    except Exception as exc:  # noqa: BLE001
+        ok(False, "Короткий ключ Enigma: подписка без сертификата, проверка по отпечатку", str(exc)[:200])
+    try:
+        subscription.fetch(subscription.normalize_url(vps.enigma_key("127.0.0.1", pport or 2097, me, "A" * 22)), timeout=10)
+        ok(False, "Чужой отпечаток не принимается")
+    except Exception:  # noqa: BLE001
+        ok(True, "Чужой отпечаток не принимается")
     res, err = run(vps.sub_script("127.0.0.1", {me: main_links[:1]}, tls="internal"))
     code_me, body = get(me)
     code_fr, _ = get(fr)

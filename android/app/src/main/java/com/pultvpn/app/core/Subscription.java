@@ -142,6 +142,15 @@ public final class Subscription {
                     "This is an encrypted Happ link: only Happ can open it. Ask your provider for a regular subscription "
                             + "link starting with https:// — it is usually in the account page or the bot."));
         }
+        Matcher ek = Pattern.compile("enigma://(\\[[0-9a-fA-F:]+\\]|[0-9.]{7,15}):([0-9]{2,5})/([A-Za-z0-9]{10,40})#([A-Za-z0-9_-]{22})")
+                .matcher(s);
+        if (ek.matches()) {  // 1.39.3: короткий ключ Enigma (свой сервер) — HTTPS со своим сертификатом, проверка по отпечатку
+            return "https://" + ek.group(1) + ":" + ek.group(2) + "/" + ek.group(3) + "#pin=" + ek.group(4);
+        }
+        if (low.startsWith("enigma://")) {
+            throw new SubError(Text.t("Ключ Enigma скопировался не целиком — скопируй его ещё раз.",
+                    "The Enigma key was copied incompletely — copy it again."));
+        }
         if (looksLikeServerLink(s)) {
             throw new SubError(Text.t("Это ссылка на один сервер, а не на подписку. Добавь её кнопкой «Добавить сервер».",
                     "This is a link to a single server, not a subscription. Use \"Add server\"."));

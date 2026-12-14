@@ -120,6 +120,7 @@ public class UiServer {
         Dpi.CHECKS = new LinkedHashMap<String, String[][]>();
         Dpi.CHECKS.put("youtube", new String[][]{{base + "/big", "300000"}, {base + "/site-ok", "1"}});
         Dpi.CHECKS.put("discord", new String[][]{{base + "/site-ok", "1"}});
+        Dpi.CONTROL = new String[]{base + "/site-ok"};
         Proxies.TRACE_URL = base + "/trace";
         Proxies.TIKTOK_URL = base + "/site-region";
         fake.dpiWorks.add("tls_10");

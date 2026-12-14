@@ -106,6 +106,11 @@ def normalize_url(raw: str) -> str:
             "Это зашифрованная ссылка Happ: открыть её может только сам Happ, другие программы её не прочитают. "
             "Попроси у провайдера обычную ссылку на подписку, которая начинается с https:// — обычно она есть в "
             "личном кабинете или в боте как «ссылка для других приложений» или «для v2rayN / v2RayTun».")
+    m = re.fullmatch(r"enigma://(\[[0-9a-fA-F:]+\]|[0-9.]{7,15}):([0-9]{2,5})/([A-Za-z0-9]{10,40})#([A-Za-z0-9_-]{22})", s)
+    if m:  # короткий ключ Enigma (свой сервер): HTTPS со своим сертификатом, проверка по отпечатку
+        return f"https://{m.group(1)}:{m.group(2)}/{m.group(3)}#pin={m.group(4)}"
+    if low.startswith("enigma://"):
+        raise SubscriptionError("Ключ Enigma скопировался не целиком — скопируй его ещё раз.")
     if looks_like_server_link(s):
         raise SubscriptionError("Это ссылка на один сервер, а не на подписку. Добавь её кнопкой «Добавить сервер».")
     m = re.search(r"https?://[^\s\"'<>]+", s, re.IGNORECASE)

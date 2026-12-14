@@ -1939,10 +1939,11 @@ public final class Engine {
     /** Задача в своей очереди (подключение или фон). false — в этой очереди уже что-то идёт. */
     public boolean runTask(final String title, String kind, final Runnable job) {
         final Lane lane = laneFor(kind);
+        String busyWith = "";
         synchronized (lock) {
             if (!lane.title.isEmpty()) {
-                return false;
-            }
+                busyWith = lane.title;
+            } else {
             lane.title = title;
             lane.kind = kind;
             lane.stop = false;
@@ -1953,6 +1954,18 @@ public final class Engine {
             if (lane.user && lane == conn) {
                 userConnAt = System.currentTimeMillis(); // человек сам что-то делает с VPN — автоматика ждёт минуту
             }
+            }
+        }
+        if (!busyWith.isEmpty()) {
+            // 1.39.3: кнопка не «молчит» — человек нажал, а программа занята тем же делом (например, подбирает сама)
+            if (System.currentTimeMillis() < userUntil) {
+                userUntil = 0;
+                say(busyWith.equals(title) ? Text.t("Уже идёт: " + title + " — подожди, результат появится сам.",
+                                "Already running: " + title + " — wait, the result will appear by itself.")
+                                : Text.t("Сейчас идёт: " + busyWith + ". Нажми ещё раз, когда закончится.",
+                                "Now running: " + busyWith + ". Press again when it's done."), "info");
+            }
+            return false;
         }
         changed();
         lane.exec.submit(new Runnable() {
@@ -7448,7 +7461,8 @@ public final class Engine {
     private Map<String, Object> brief(Server s) {
         return Json.obj("key", s.key(), "name", s.name, "protocol", Links.isXdns(s) ? "DNS" : Dialect.isVproto(s) ? Dialect.LABEL : s.protocol, "ping", s.pingMs, "ok", s.ok,
                 "usable", s.usable(), "note", s.note, "mask", s.mask, "wl", s.isWl(), "cut", s.cut, "manual", s.subId.isEmpty(),
-                "vkind", Dialect.kind(s),
+                "vkind", Dialect.kind(s), "up", s.upMbps >= 0 ? (Object) s.upMbps : null,
+                "up_best", s.key().equals(Json.str(settings, "up_best")),
                 "tested", s.testedAt, "kind", Links.kindOf(s));
     }
 
@@ -8969,7 +8983,55 @@ public final class Engine {
         });
     }
 
-    void dpiPickFlow(boolean quiet) {
+    /** 1.39.3: контроль перед подбором — открываются ли временным ядром напрямую обычные сайты (ya.ru) и сам YouTube
+     *  без хитростей. → "" — всё в порядке, иначе понятная причина. Раньше при сломанной проверке все способы
+     *  писали «нет ответа», и было непонятно, провайдер это или программа. */
+    String dpiControl() {
+        int port = freePort();
+        java.io.Closeable core = null;
+        try {
+            core = p.startTestCore(Json.write(Dpi.testConfig(Dpi.plainOutbound(), port)));
+            String err = "";
+            for (String u : Dpi.CONTROL) {
+                try {
+                    Http.Response r = Http.probe(u, null, 8000, port, 1);
+                    if (r.status > 0) {
+                        return "";
+                    }
+                } catch (IOException e) {
+                    err = Http.human(e);
+                }
+            }
+            return err.isEmpty() ? Text.t("нет ответа", "no answer") : err;
+        } catch (Cancelled c) {
+            throw c;
+        } catch (Exception e) {
+            return Text.t("временное ядро не запустилось: ", "the test core didn't start: ") + Http.human(e);
+        } finally {
+            if (core != null) {
+                try {
+                    core.close();
+                } catch (Exception ignored) {
+                    // уже остановлено
+                }
+            }
+        }
+    }
+
+    public void dpiPickFlow(boolean quiet) {
+        progress(Text.t("Подбираю обход замедления: проверяю, открываются ли обычные сайты", "Finding a bypass: checking that ordinary sites open"));
+        String control = dpiControl();
+        if (!control.isEmpty()) {
+            log("Обход замедления: проверка не может выйти в интернет напрямую (" + control + ") — подбор отложен.",
+                    "Throttling bypass: the check can't reach the internet directly (" + control + ") — tuning postponed.");
+            if (!quiet) {
+                throw new UserError(Text.t("Подбор не начат: даже обычные сайты (ya.ru) не открываются напрямую из приложения ("
+                                + control + "). Проверь интернет; если он есть — пришли журнал, это ошибка программы.",
+                        "Not started: even ordinary sites (ya.ru) don't open directly from the app (" + control
+                                + "). Check the internet; if it works, send the log — it's an app bug."));
+            }
+            return;
+        }
         List<Object> results = new ArrayList<Object>();
         Dpi.Strategy best = null;
         long bestKbps = -1;
@@ -9026,11 +9088,31 @@ public final class Engine {
                 say(Text.t("Обход замедления работает: ", "Throttling bypass works: ") + best.title(), "ok");
             }
         } else {
-            log("Обход замедления: ни один способ не помог — YouTube и Discord идут через VPN.",
-                    "Throttling bypass: no method helped — YouTube and Discord go through VPN.");
-            if (!quiet) {
-                say(Text.t("Ни один способ обхода не помог — YouTube и Discord пойдут через VPN.",
-                        "No bypass method helped — YouTube and Discord will go through VPN."), "error");
+            // все способы упёрлись во «время вышло», а обычные сайты открываются — значит, провайдер закрыл YouTube
+            // по адресам серверов (а не замедляет): хитрости с пакетами тут бессильны
+            boolean timeouts = true;
+            for (Object o : results) {
+                String d = Json.str(Json.map(o), "detail").toLowerCase(Locale.ROOT);
+                timeouts &= d.contains("время вышло") || d.contains("timed out") || d.contains("timeout") || d.contains("нет ответа");
+            }
+            if (timeouts && !results.isEmpty()) {
+                log("Обход замедления: YouTube у провайдера закрыт полностью — по адресам серверов, а не замедлен "
+                                + "(обычные сайты открываются). Хитрости с пакетами тут не помогают — YouTube и Discord идут через VPN.",
+                        "Throttling bypass: your provider blocks YouTube completely — by server addresses, not throttling "
+                                + "(ordinary sites open). Packet tricks can't help — YouTube and Discord go through VPN.");
+                if (!quiet) {
+                    say(Text.t("Провайдер закрыл YouTube полностью (по адресам), а не замедляет — обход без VPN тут не поможет. "
+                                    + "YouTube и Discord пойдут через VPN.",
+                            "Your provider blocks YouTube completely (by address), not throttling — a bypass without VPN can't help. "
+                                    + "YouTube and Discord will go through VPN."), "error");
+                }
+            } else {
+                log("Обход замедления: ни один способ не помог — YouTube и Discord идут через VPN.",
+                        "Throttling bypass: no method helped — YouTube and Discord go through VPN.");
+                if (!quiet) {
+                    say(Text.t("Ни один способ обхода не помог — YouTube и Discord пойдут через VPN.",
+                            "No bypass method helped — YouTube and Discord will go through VPN."), "error");
+                }
             }
         }
         if (was != dpiActive() || !old.equals(Json.str(settings, "dpi_strategy"))) {
@@ -10549,6 +10631,123 @@ public final class Engine {
         changed();
     }
 
+    // ---------- 1.39.3: «Полная проверка» на телефоне (как кнопка на ПК): всё по очереди, один отчёт ----------
+
+    public boolean debugFull() {
+        return runTask(Text.t("Полная проверка", "Full check"), "debug", new Runnable() {
+            @Override
+            public void run() {
+                debugFullFlow();
+            }
+        });
+    }
+
+    void debugFullFlow() {
+        progress(Text.t("Полная проверка: звенья связи", "Full check: connection steps"));
+        debugFlow();
+        List<Object> items = new ArrayList<Object>(Json.list(lastDebug, "items"));
+        boolean on = isOn();
+        // серверы
+        checkStop();
+        progress(Text.t("Полная проверка: все серверы", "Full check: all servers"));
+        try {
+            testServers(true);
+            int ok = 0, all = 0;
+            synchronized (lock) {
+                for (Server s : servers) {
+                    if (s.usable() && inPool(s)) {
+                        all++;
+                        if (s.ok) {
+                            ok++;
+                        }
+                    }
+                }
+            }
+            items.add(all == 0 ? dbgItem("servers", "error", Text.t("Серверов нет", "No servers"), "",
+                    Text.t("Добавь подписку или ключ: «+».", "Add a subscription or a key: «+»."), "")
+                    : dbgItem("servers", ok > 0 ? "ok" : "error", Text.t("Серверы отвечают: " + ok + " из " + all, "Servers answer: " + ok + " of " + all),
+                    "", ok > 0 ? "" : Text.t("Ни один сервер не отвечает — попробуй мост или другую сеть.", "No server answers — try a bridge or another network."), ""));
+        } catch (Cancelled c) {
+            throw c;
+        } catch (Exception e) {
+            items.add(dbgItem("servers", "warn", Text.t("Серверы проверить не удалось", "Couldn't test the servers"), Http.human(e), "", ""));
+        }
+        // скорость через VPN
+        if (on) {
+            checkStop();
+            progress(Text.t("Полная проверка: скорость", "Full check: speed"));
+            try {
+                speedTestFlow(5000);
+                Map<String, Object> st = lastSpeedTest;
+                double down = st == null ? 0 : Json.num(st, "mbps", 0);
+                double up = 0;
+                String upErr = "";
+                try {
+                    up = uploadMbps(appPort, 4);
+                } catch (IOException e) {
+                    upErr = Http.human(e);
+                }
+                items.add(dbgItem("speed", down >= 2 ? "ok" : "warn",
+                        Text.t("Скорость через VPN: ↓ " + down + " Мбит/с, ↑ " + (up > 0 ? up + " Мбит/с" : "не замерилась"),
+                                "Speed through VPN: ↓ " + down + " Mbit/s, ↑ " + (up > 0 ? up + " Mbit/s" : "not measured")),
+                        upErr, down >= 2 ? "" : Text.t("Медленно — попробуй «Самый быстрый на выгрузку» или другой сервер.",
+                                "Slow — try «Fastest for upload» or another server."), ""));
+            } catch (Cancelled c) {
+                throw c;
+            } catch (Exception e) {
+                items.add(dbgItem("speed", "warn", Text.t("Скорость замерить не удалось", "Couldn't measure the speed"), Http.human(e), "", ""));
+            }
+        }
+        // обход замедлений
+        checkStop();
+        progress(Text.t("Полная проверка: обход замедлений", "Full check: throttling bypass"));
+        String control = dpiControl();
+        if (!control.isEmpty()) {
+            items.add(dbgItem("dpi", "error", Text.t("Приложение не выходит в интернет напрямую", "The app can't reach the internet directly"), control,
+                    Text.t("Обход замедлений и WARP без этого не работают. Пришли этот отчёт.", "The bypass and WARP can't work without it. Send this report."), ""));
+        } else {
+            Map<String, Object> res = dpiTest(dpiStrategy(), 8000);
+            Map<String, Object> yt = Json.map(res, "youtube");
+            boolean ok = yt != null && Json.bool(yt, "ok", false);
+            items.add(dbgItem("dpi", ok ? "ok" : "warn", ok ? Text.t("YouTube без VPN: работает («" + dpiStrategy().ru + "»)",
+                            "YouTube without VPN: works (“" + dpiStrategy().en + "”)")
+                            : Text.t("YouTube без VPN не открывается", "YouTube without VPN doesn't open"),
+                    yt == null ? "" : Json.str(yt, "detail"), ok ? "" : Text.t("Нажми «Подобрать лучший способ» в «Обходе замедлений». "
+                            + "Если все способы пишут «время вышло» — провайдер закрыл YouTube полностью, поможет только VPN.",
+                            "Press «Find the best method» in «Throttling bypass». If all say «timed out», the provider blocks YouTube "
+                                    + "completely — only VPN helps."), ""));
+        }
+        // WARP
+        Server w = ownWarp();
+        if (w != null) {
+            checkStop();
+            progress(Text.t("Полная проверка: WARP", "Full check: WARP"));
+            Server ws = null;
+            String err = "";
+            try {
+                ws = warpPick();
+            } catch (Cancelled c) {
+                throw c;
+            } catch (Exception e) {
+                err = Http.human(e);
+            }
+            items.add(dbgItem("warp", ws != null ? "ok" : "warn", ws != null ? Text.t("WARP: данные идут", "WARP: data flows")
+                            : Text.t("WARP не пропускает данные ни с одним набором обманок", "WARP passes no data with any decoy set"), err,
+                    ws != null ? "" : Text.t("Провайдер, похоже, закрыл WARP. Попробуй «Другие обманки» или другую сеть.",
+                            "The provider seems to block WARP. Try «Other decoys» or another network."), ""));
+        } else {
+            items.add(dbgItem("warp", "skip", Text.t("WARP не создан — не проверялся", "WARP isn't created — not checked"), "", "", ""));
+        }
+        Map<String, Object> res = debugVerdict(items, rescue);
+        res.put("full", true);
+        lastDebug = res;
+        log(Json.str(res, "broken").isEmpty() ? "Полная проверка: всё в порядке или только предупреждения. Отчёт — в «Отладке»."
+                        : "Полная проверка: есть проблемы — отчёт в «Отладке».",
+                Json.str(res, "broken").isEmpty() ? "Full check: all fine or only warnings. Report is in «Debug»."
+                        : "Full check: there are problems — the report is in «Debug».");
+        changed();
+    }
+
     public void rescueSet(boolean on) {
         if (on == rescue) {
             return;
@@ -10656,6 +10855,126 @@ public final class Engine {
         }
         throw new UserError(Text.t("Не удалось замерить скорость: ", "Could not measure the speed: ")
                 + (err.isEmpty() ? Text.t("файл не скачивается", "the file does not download") : err));
+    }
+
+    // ---------- 1.39.3: самый быстрый сервер на выгрузку (Telegram, отправка видео и файлов) ----------
+
+    public static String[] UPLOAD_URLS = {"https://speed.cloudflare.com/__up"};
+    static final int UPLOAD_PICK_COUNT = 5;
+
+    /** Отправить size байт → байт/с (от начала отправки до ответа). */
+    static double uploadOnce(String url, int proxyPort, int size, int timeoutMs) throws java.io.IOException {
+        byte[] body = new byte[size];
+        new java.util.Random().nextBytes(body);
+        Map<String, String> h = new LinkedHashMap<String, String>();
+        h.put("Content-Type", "application/octet-stream");
+        long t0 = System.nanoTime();
+        Http.Response r = Http.send("POST", url, h, body, timeoutMs, proxyPort, false);
+        if (r.status <= 0 || r.status >= 500) {
+            throw new java.io.IOException(Text.t("сервер замера ответил кодом ", "the test server answered with code ") + r.status);
+        }
+        return size / Math.max((System.nanoTime() - t0) / 1e9, 0.001);
+    }
+
+    /** Скорость выгрузки через вход proxyPort, Мбит/с: короткая проба, потом отправка на ~seconds секунд. */
+    static double uploadMbps(int proxyPort, double seconds) throws java.io.IOException {
+        java.io.IOException last = null;
+        for (String url : UPLOAD_URLS) {
+            try {
+                double rate = uploadOnce(url, proxyPort, 256 * 1024, 20000);
+                int size = (int) Math.min(Math.max(rate * seconds, 512 * 1024), 24 * 1024 * 1024);
+                rate = uploadOnce(url, proxyPort, size, (int) (seconds * 4000) + 15000);
+                return Math.round(rate * 8 / 1e5) / 10.0;
+            } catch (java.io.IOException e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new java.io.IOException("no upload url");
+    }
+
+    public boolean uploadPick() {
+        return runTask(Text.t("Ищу самый быстрый сервер на выгрузку", "Finding the fastest server for upload"), "speed",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        uploadPickFlow(6);
+                    }
+                });
+    }
+
+    void uploadPickFlow(double seconds) {
+        List<Server> top = new ArrayList<Server>();
+        for (Server s : ranked()) {
+            if (top.size() < UPLOAD_PICK_COUNT) {
+                top.add(s);
+            }
+        }
+        if (top.isEmpty()) {
+            throw new UserError(Text.t("Нет рабочих серверов — сначала нажми «Проверить».",
+                    "No working servers — press “Check” first."));
+        }
+        Server best = null;
+        int i = 0;
+        for (Server s : top) {
+            checkStop();
+            i++;
+            progress(Text.t("Замеряю выгрузку: ", "Measuring upload: ") + i + Text.t(" из ", " of ") + top.size() + " — " + s.name);
+            int port = freePort();
+            java.io.Closeable core = null;
+            double mbps = 0;
+            String err = "";
+            try {
+                core = p.startTestCore(Json.write(serverTestConfig(s, port)));
+                mbps = uploadMbps(port, seconds);
+            } catch (Cancelled c) {
+                throw c;
+            } catch (Exception e) {
+                err = Http.human(e);
+            } finally {
+                if (core != null) {
+                    try {
+                        core.close();
+                    } catch (Exception ignored) {
+                        // уже остановлено
+                    }
+                }
+            }
+            synchronized (lock) {
+                s.upMbps = mbps;
+            }
+            String v = String.format(Locale.US, "%.1f", mbps).replace('.', ',');
+            log(mbps > 0 ? "Выгрузка через «" + s.name + "»: " + v + " Мбит/с." : "Выгрузка через «" + s.name + "»: не удалось замерить (" + err + ").",
+                    mbps > 0 ? "Upload via “" + s.name + "”: " + v + " Mbit/s." : "Upload via “" + s.name + "”: could not measure (" + err + ").");
+            if (mbps > 0 && (best == null || mbps > best.upMbps)) {
+                best = s;
+            }
+            changed();
+        }
+        if (best == null) {
+            throw new UserError(Text.t("Ни через один сервер не удалось замерить выгрузку — проверь интернет.",
+                    "Couldn't measure upload through any server — check the internet."));
+        }
+        synchronized (lock) {
+            settings.put("up_best", best.key());
+        }
+        String v = String.format(Locale.US, "%.1f", best.upMbps).replace('.', ',');
+        log("Самый быстрый на выгрузку — «" + best.name + "» (" + v + " Мбит/с): подключаюсь к нему. Telegram и отправка файлов пойдут через него.",
+                "Fastest for upload — “" + best.name + "” (" + v + " Mbit/s): connecting to it. Telegram and file sending will go through it.");
+        say(Text.t("Самый быстрый на выгрузку: " + best.name + " — " + v + " Мбит/с", "Fastest for upload: " + best.name + " — " + v + " Mbit/s"), "ok");
+        final String key = best.key();
+        settings.put("selected", key);
+        settings.put("conn_method", "server");
+        settings.put("autopilot", false);
+        saveSettings();
+        if (isOn()) {
+            Server s = find(key);
+            if (s != null && s != current && !startWith(s)) {
+                failover();
+            }
+        } else {
+            connectFlow();
+        }
+        changed();
     }
 
     private static final class SpeedDone extends java.io.IOException {

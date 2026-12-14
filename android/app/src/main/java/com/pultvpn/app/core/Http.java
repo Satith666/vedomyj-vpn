@@ -60,6 +60,23 @@ public final class Http {
         authPass = pass;
     }
 
+    /** «#pin=…» в адресе подписки — короткий ключ Enigma: сервер проверяется по отпечатку сертификата. */
+    public static String certPin(String url) {
+        int i = url == null ? -1 : url.indexOf('#');
+        String f = i < 0 ? "" : url.substring(i + 1);
+        return f.matches("pin=[A-Za-z0-9_-]{22}") ? f.substring(4) : "";
+    }
+
+    /** base64url первых 16 байт SHA-256 сертификата (как pult/vps.pin_from_hex). */
+    public static String pinOfDer(byte[] der) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(der);
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(java.util.Arrays.copyOf(d, 16));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return "";
+        }
+    }
+
     /** proxyPort: 0 — напрямую, иначе HTTP-прокси 127.0.0.1:proxyPort (вход ядра Xray). */
     public static Response get(String url, Map<String, String> headers, int timeoutMs, int proxyPort) throws IOException {
         return request(url, headers, timeoutMs, proxyPort, MAX_BODY);
@@ -128,7 +145,7 @@ public final class Http {
     public static Response exchange(String url, Map<String, String> headers, int timeoutMs, int proxyPort, long maxBody,
                              boolean truncate, OutputStream sink) throws IOException {
         long started = System.nanoTime();
-        Response r = proxyPort > 0 ? viaProxy(url, headers, timeoutMs, proxyPort, maxBody, truncate, sink, null, null, false)
+        Response r = proxyPort > 0 || !certPin(url).isEmpty() ? viaProxy(url, headers, timeoutMs, proxyPort, maxBody, truncate, sink, null, null, false)
                 : direct(url, headers, timeoutMs, maxBody, truncate, sink);
         r.ms = (System.nanoTime() - started) / 1000000L;
         return r;
@@ -379,7 +396,52 @@ public final class Http {
                                 : Text.t("вход ядра ответил кодом ", "the core entry answered with code ") + code);
                     }
                 }
-                if (tls) {
+                String cpin = hop == 0 ? certPin(url) : "";
+                if (hop > 0 && !certPin(url).isEmpty()) {
+                    throw new IOException("redirect from a pinned server");
+                }
+                if (tls && !cpin.isEmpty()) {
+                    // короткий ключ Enigma: свой самоподписанный сертификат, проверка — по отпечатку (подменить нельзя)
+                    javax.net.ssl.SSLContext ctx;
+                    try {
+                        ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+                    } catch (java.security.NoSuchAlgorithmException e) {
+                        throw new IOException(e);
+                    }
+                    try {
+                        ctx.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+                        @Override
+                        public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {
+                        }
+
+                        @Override
+                        public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {
+                        }
+
+                        @Override
+                        public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                            return new java.security.cert.X509Certificate[0];
+                        }
+                    }}, null);
+                    } catch (java.security.KeyManagementException e) {
+                        throw new IOException(e);
+                    }
+                    SSLSocket ss = (SSLSocket) ctx.getSocketFactory().createSocket(raw, host, port, true);
+                    ss.startHandshake();
+                    java.security.cert.Certificate[] chain = ss.getSession().getPeerCertificates();
+                    String got;
+                    try {
+                        got = chain.length == 0 ? "" : pinOfDer(chain[0].getEncoded());
+                    } catch (java.security.cert.CertificateEncodingException e) {
+                        got = "";
+                    }
+                    if (!java.security.MessageDigest.isEqual(got.getBytes(StandardCharsets.US_ASCII),
+                            cpin.getBytes(StandardCharsets.US_ASCII))) {
+                        throw new SSLException(Text.t("отпечаток сертификата сервера не совпал — ключ не от этого сервера или соединение подменили",
+                                "the server certificate fingerprint didn't match — the key is not for this server or the connection was tampered with"));
+                    }
+                    s = ss;
+                } else if (tls) {
                     SSLSocket ss = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, port, true);
                     if (tls12) {
                         ss.setEnabledProtocols(new String[]{"TLSv1.2"});

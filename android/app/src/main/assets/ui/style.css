@@ -342,11 +342,14 @@ details.card-pad .btns { margin-top: 10px; }
 .eng-card .row { border-radius: inherit; }
 
 /* журнал подключения */
-.journal-box { margin-top: 10px; }
-.journal-box summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
-.journal { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
-.journal li { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; font-size: 13px; padding: 6px 0;
-  border-bottom: 1px solid var(--line); }
+.journal-box { border-top: 1px solid var(--line); padding: 4px 16px 10px; }
+.journal-box summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.journal-box > p { margin: 0 0 6px; }
+.journal { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 0; }
+.journal li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: baseline; font-size: 13px;
+  padding: 8px 0; border-bottom: 1px solid var(--line); }
+.journal li .j-sub { grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
+.journal li b { min-width: 0; }
 .journal li:last-child { border-bottom: 0; }
 .journal time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .journal .j-fail b { color: var(--bad); }

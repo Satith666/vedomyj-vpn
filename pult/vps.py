@@ -639,6 +639,73 @@ if ! systemctl is-active --quiet enigma-sub; then
   journalctl -u enigma-sub -n 8 --no-pager 2>/dev/null | tr -cd '[:print:]\n' | sed 's/^/LOG: /'
   fail subrun
 fi
+# short Enigma key: a second Caddy with its own long-lived self-signed certificate; the app checks it by fingerprint,
+# so no Let's Encrypt and no port 80 are needed
+PPORT=__PPORT__
+PIN=""
+if [ "$PPORT" != "0" ]; then
+  command -v openssl >/dev/null 2>&1 || { apt-get install -y -qq openssl >/dev/null 2>&1 || dnf install -y -q openssl >/dev/null 2>&1; }
+  if [ ! -s "$D/pin.crt" ] || [ ! -s "$D/pin.key" ]; then
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 7300 -subj "/CN=enigma" \
+      -addext "subjectAltName=IP:__HOSTRAW__" -keyout "$D/pin.key" -out "$D/pin.crt" >/dev/null 2>&1
+    chmod 600 "$D/pin.key"
+  fi
+  cat > "$D/Caddyfile.pin" <<CADDY
+{
+	admin off
+	auto_https off
+	default_sni __HOSTRAW__
+	storage file_system /var/lib/enigma-sub/datapin
+}
+https://:$PPORT {
+	tls $D/pin.crt $D/pin.key
+	root * $W
+	header Content-Type "text/plain; charset=utf-8"
+	header profile-update-interval "1"
+	header Cache-Control "no-store"
+	header -Server
+	@has file
+	handle @has {
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
+CADDY
+  if [ ! -f /etc/systemd/system/enigma-subpin.service ] || [ "__INSTALL__" = "1" ]; then
+    cat > /etc/systemd/system/enigma-subpin.service <<UNIT
+[Unit]
+Description=Enigma subscription, pinned (Caddy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=$C run --config $D/Caddyfile.pin --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Environment=XDG_DATA_HOME=/var/lib/enigma-sub/datapin XDG_CONFIG_HOME=/var/lib/enigma-sub/datapin
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow $PPORT/tcp >/dev/null 2>&1; fi
+    if command -v firewall-cmd >/dev/null 2>&1; then
+      firewall-cmd --permanent --add-port=$PPORT/tcp >/dev/null 2>&1; firewall-cmd --reload >/dev/null 2>&1
+    fi
+    systemctl daemon-reload
+    systemctl enable enigma-subpin >/dev/null 2>&1
+  fi
+  if [ -s "$D/pin.crt" ] && "$C" validate --config "$D/Caddyfile.pin" --adapter caddyfile >/tmp/enigma-subpin.log 2>&1; then
+    systemctl restart enigma-subpin
+    sleep 1
+    if systemctl is-active --quiet enigma-subpin; then
+      PIN=$(openssl x509 -in "$D/pin.crt" -outform DER 2>/dev/null | sha256sum | cut -c1-64)
+    fi
+  fi
+  [ -n "$PIN" ] || tail -n 3 /tmp/enigma-subpin.log 2>/dev/null | tr -cd '[:print:]\n' | sed 's/^/LOG: /'
+fi
 say subcert
 WHY=""
 if [ "$TLS" = "acme" ] && command -v ss >/dev/null 2>&1; then
@@ -658,7 +725,7 @@ if [ "$CERT" = "no" ] && [ -z "$WHY" ]; then
   elif printf '%s' "$J" | grep -qiE 'acme|challenge|obtain'; then WHY=acme
   fi
 fi
-echo "PULT_RESULT:$PORT|$CERT|$WHY"
+echo "PULT_RESULT:$PORT|$CERT|$WHY|$PPORT|$PIN"
 """
 
 
@@ -674,7 +741,11 @@ def sub_body(link_list: list[str]) -> str:
     return base64.b64encode("\n".join(link_list).encode("utf-8")).decode()
 
 
-def sub_script(host: str, files: dict, port: int = SUB_PORT, install: bool = False, tls: str = "acme") -> str:
+SUB_PIN_PORT = 2097
+
+
+def sub_script(host: str, files: dict, port: int = SUB_PORT, install: bool = False, tls: str = "acme",
+               pin_port: int = SUB_PIN_PORT) -> str:
     """files: {метка: [ссылки]}. tls — "acme" (Let's Encrypt, адрес IP) или "internal" (для проверки)."""
     if not re.fullmatch(r"[0-9a-fA-F.:]{3,45}", host or ""):
         raise VpsError("подписке нужен адрес сервера (IP)")
@@ -688,7 +759,7 @@ def sub_script(host: str, files: dict, port: int = SUB_PORT, install: bool = Fal
     block = "internal" if tls == "internal" else "{\n\t\tissuer acme {\n\t\t\tprofile shortlived\n\t\t}\n\t}"
     return (SUB_SCRIPT.replace("__PORT__", str(int(port))).replace("__HOST__", hp).replace("__TLSBLOCK__", block)
             .replace("__TLS__", tls).replace("__INSTALL__", "1" if install else "0")
-            .replace("__CURLK__", "-k" if tls == "internal" else "").replace("__PROBE__", probe or "x").replace("__SNI__", host)
+            .replace("__CURLK__", "-k" if tls == "internal" else "").replace("__PROBE__", probe or "x").replace("__SNI__", host).replace("__HOSTRAW__", host).replace("__PPORT__", str(int(pin_port)))
             .replace("__FILES__", "\n".join(lines)))
 
 
@@ -702,10 +773,32 @@ def parse_sub_full(result: str) -> tuple[int, bool, str]:
     parts = (result or "").strip().split("|")
     port, cert = parts[0], parts[1] if len(parts) > 1 else ""
     why = parts[2] if len(parts) > 2 else ""
+    if len(parts) > 3 and not re.fullmatch(r"[0-9]{1,5}", parts[3]):
+        raise VpsError("сервер ответил непонятно")
+    if len(parts) > 4 and not re.fullmatch(r"(|[0-9a-f]{64})", parts[4]):
+        raise VpsError("сервер ответил непонятно")
     if not re.fullmatch(r"[0-9]{2,5}", port) or cert not in ("yes", "no") or \
             not re.fullmatch(r"(|closed80|ratelimit|acme|busy80:[A-Za-z0-9._-]{0,30})", why):
         raise VpsError("сервер ответил непонятно")
     return int(port), cert == "yes", why
+
+
+def parse_sub_pin(result: str) -> tuple[int, str]:
+    """→ порт и отпечаток для короткого ключа Enigma (base64url первых 16 байт SHA-256 сертификата); "" — не вышло."""
+    parts = (result or "").strip().split("|")
+    if len(parts) < 5 or not re.fullmatch(r"[0-9]{2,5}", parts[3]) or not re.fullmatch(r"[0-9a-f]{64}", parts[4]):
+        return 0, ""
+    return int(parts[3]), pin_from_hex(parts[4])
+
+
+def pin_from_hex(sha_hex: str) -> str:
+    return base64.urlsafe_b64encode(bytes.fromhex(sha_hex)[:16]).decode().rstrip("=")
+
+
+def enigma_key(host: str, pin_port: int, token: str, pin: str) -> str:
+    """Короткий ключ Enigma: enigma://адрес:порт/метка#отпечаток. Только для Enigma (ПК и телефон)."""
+    hp = f"[{host}]" if ":" in host else host
+    return f"enigma://{hp}:{pin_port}/{token}#{pin}"
 
 
 def sub_why_text(why: str) -> str:

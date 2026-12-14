@@ -90,6 +90,7 @@ window.I18N = {
     lp_tg: "Добавить в Telegram", lp_copied: "Адрес и пароль прокси скопированы",
     dbg_title_short: "Отладка", dbg_more: "Где обрывается связь, безопасный режим",
     dbg_sub: "Приложение пройдёт по звеньям — интернет, DNS, другие VPN и ограничения Android, сервер, VPN — и покажет, где связь рвётся и что сделать.",
+    dbg_full: "Полная проверка (2–5 минут)", dbg_full_sub: "Всё по очереди: звенья связи, все серверы, скорость туда и обратно, обход замедлений, WARP. Итог — один отчёт, его можно скопировать и прислать.",
     dbg_run: "Найти, где обрыв", dbg_copy: "Скопировать итог", dbg_copied: "Итог скопирован — в нём нет адресов и ключей",
     dbg_rescue: "Безопасный режим", dbg_rescue_text: "Самый простой путь: без ускорения, своих маршрутов и хитростей. Твои настройки не меняются — выход всё вернёт. Работает в безопасном режиме, а в обычном нет — значит, мешает какая-то настройка.",
     dbg_rescue_is_on: "Безопасный режим включён. Твои настройки сохранены — выход вернёт их.", dbg_rescue_on_short: "безопасный режим",
@@ -141,6 +142,8 @@ window.I18N = {
     perm_denied: "Без разрешения на VPN подключиться нельзя.",
     // скорость
     mb_s: "МБ/с", kb_s: "КБ/с", speed_test: "Замерить", speed_running: "Замеряю скорость…",
+    up_pick: "Самый быстрый на выгрузку", up_pick_sub: "Для Telegram и отправки видео и файлов: замерю 5 лучших серверов и подключусь к самому быстрому",
+    tag_up_best: "лучший на выгрузку", mbit: "Мбит/с",
     speed_last: "Последний замер: {v} Мбит/с", speed_short: "замер {v} Мбит/с",
     // общие
     never: "ещё не было", ago_now: "только что", ago_min: "{n} мин назад", ago_h: "{n} ч назад", ago_d: "{n} дн назад",
@@ -442,6 +445,7 @@ window.I18N = {
     lp_tg: "Add to Telegram", lp_copied: "Proxy address and password copied",
     dbg_title_short: "Debug", dbg_more: "Where the connection breaks, safe mode",
     dbg_sub: "The app walks every step — internet, DNS, other VPNs and Android restrictions, server, VPN — and shows where the connection breaks and what to do.",
+    dbg_full: "Full check (2–5 minutes)", dbg_full_sub: "Everything in turn: connection steps, all servers, speed both ways, throttling bypass, WARP. One report you can copy and send.",
     dbg_run: "Find the break", dbg_copy: "Copy the result", dbg_copied: "Result copied — no addresses or keys inside",
     dbg_rescue: "Safe mode", dbg_rescue_text: "The simplest path: no acceleration, custom routes or tricks. Your settings stay — leaving brings everything back. If it works in safe mode but not normally, a setting is in the way.",
     dbg_rescue_is_on: "Safe mode is on. Your settings are kept — leaving brings them back.", dbg_rescue_on_short: "safe mode",
@@ -491,6 +495,8 @@ window.I18N = {
     problems_title: "What's wrong", no_problems: "All good.",
     perm_denied: "Without VPN permission the app can't connect.",
     mb_s: "MB/s", kb_s: "KB/s", speed_test: "Test speed", speed_running: "Measuring speed…",
+    up_pick: "Fastest for upload", up_pick_sub: "For Telegram and sending videos and files: I'll test the 5 best servers and connect to the fastest",
+    tag_up_best: "best for upload", mbit: "Mbit/s",
     speed_last: "Last test: {v} Mbit/s", speed_short: "test {v} Mbit/s",
     // common
     never: "never", ago_now: "just now", ago_min: "{n} min ago", ago_h: "{n} h ago", ago_d: "{n} days ago",

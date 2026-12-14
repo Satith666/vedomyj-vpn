@@ -137,11 +137,30 @@ public final class Dpi {
         return ob;
     }
 
-    /** Временное ядро для проверки: вход HTTP 127.0.0.1:port → этот выход. */
+    /** 1.39.3: контрольные сайты, которые у провайдера точно открываются: если и они не открылись временным
+     *  ядром — сломана сама проверка (или сеть), а не «ни один способ не помог». В самопроверке подменяется. */
+    public static String[] CONTROL = {"https://ya.ru/", "https://vk.com/", "https://www.gstatic.com/generate_204"};
+
+    /** Простой выход «напрямую, без хитростей» — для контрольной проверки. */
+    public static Map<String, Object> plainOutbound() {
+        return Json.obj("tag", "out", "protocol", "freedom", "settings", Json.obj("domainStrategy", "UseIPv4"));
+    }
+
+    /** Временное ядро для проверки: вход HTTP 127.0.0.1:port → этот выход. 1.39.3: адреса сайтов ядро узнаёт
+     *  своим DNS (на Android у ядра нет системного resolv.conf — без этого часть проверок «не отвечала»). */
     public static Map<String, Object> testConfig(Map<String, Object> out, int port) {
         Map<String, Object> ob = Json.copy(out);
         ob.put("tag", "out");
+        if ("freedom".equals(Json.str(ob, "protocol"))) {
+            Map<String, Object> st = Json.map(ob, "settings");
+            st = st == null ? new LinkedHashMap<String, Object>() : Json.copy(st);
+            if (!st.containsKey("domainStrategy")) {
+                st.put("domainStrategy", "UseIPv4");
+            }
+            ob.put("settings", st);
+        }
         return Json.obj("log", Json.obj("loglevel", "none"),
+                "dns", Json.obj("queryStrategy", "UseIPv4", "servers", Json.arr("77.88.8.8", "1.1.1.1", "8.8.8.8")),
                 "inbounds", Json.arr(Json.obj("tag", "in", "listen", "127.0.0.1", "port", port, "protocol", "http",
                         "settings", Json.obj())),
                 "outbounds", Json.arr(ob),

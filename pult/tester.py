@@ -348,12 +348,13 @@ def _ping_with_retry(host: str, path: str, port: int, stop_event=None, quick: bo
 
 
 def speed_test_servers(paths: Paths, servers: list[Server], on_result, seconds: float = 7.0,
-                       stop_event=None, log=print, ensure_core=None) -> None:
+                       stop_event=None, log=print, ensure_core=None, upload: bool = False) -> None:
     for exe, group in _groups(paths, servers, ensure_core):
-        _speed_group(paths, exe, group, on_result, seconds, stop_event, log)
+        _speed_group(paths, exe, group, on_result, seconds, stop_event, log, upload)
 
 
-def _speed_group(paths: Paths, exe: str, servers: list[Server], on_result, seconds: float, stop_event, log) -> None:
+def _speed_group(paths: Paths, exe: str, servers: list[Server], on_result, seconds: float, stop_event, log,
+                 upload: bool = False) -> None:
     if not servers:
         return
     ports = netutil.find_free_ports(len(servers), avoid=RESERVED_PORTS)
@@ -371,6 +372,16 @@ def _speed_group(paths: Paths, exe: str, servers: list[Server], on_result, secon
             before = dict(srv.result or {})
             srv.result = dict(before, status="замер скорости…", testing=True)
             on_result(srv)
+            if upload:  # 1.39.3: скорость выгрузки — для Telegram и отправки файлов
+                r = netutil.upload_test(port, seconds=seconds, stop_event=stop_event)
+                srv.result = dict(before)
+                if stop_event and stop_event.is_set():
+                    on_result(srv)
+                    break
+                srv.result["up_mbps"] = r["mbps"] if r["ok"] else 0.0
+                srv.result["up_error"] = "" if r["ok"] else r["error"]
+                on_result(srv)
+                continue
             r = netutil.speed_test(port, SPEED_URLS, seconds=seconds, stop_event=stop_event)
             if stop_event and stop_event.is_set():
                 srv.result = before

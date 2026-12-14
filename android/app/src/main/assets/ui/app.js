@@ -412,6 +412,8 @@
     if (s.wl) tags.push(`<i class="tag warn">${esc(t("tag_wl"))}</i>`);
     if (s.cut) tags.push(`<i class="tag warn">${esc(t("tag_cut"))}</i>`);
     if (s.vkind) tags.push(`<i class="tag">${esc(t("vk_" + s.vkind))}</i>`);  // 1.36: для чего вариант своего протокола
+    if (s.up_best) tags.push(`<i class="tag good">${esc(t("tag_up_best"))}</i>`);
+    if (s.up != null) tags.push(`<i class="tag">↑ ${esc(String(s.up).replace(".", lang === "ru" ? "," : "."))} ${esc(t("mbit"))}</i>`);
     if (s.manual) tags.push(`<i class="tag">${esc(t("tag_mine"))}</i>`);
     const ping = !s.usable ? "" : s.ok ? `${s.ping}` : (s.tested ? t("no_answer") : t("not_tested"));
     const pc = !s.usable ? "none" : s.ok ? pingCls(s.ping) : "none";
@@ -451,7 +453,9 @@
         <button class="icon-btn" data-act="test" aria-label="${esc(t("test"))}">${icon("refresh")}</button>
         <button class="icon-btn" data-act="add" aria-label="${esc(t("add"))}">${icon("plus")}</button></div>
       <div class="row" data-act="auto"><div class="main"><div class="title"><span>${esc(t("auto"))}</span></div>
-        <div class="meta">${esc(t("auto_sub"))}</div></div>${auto ? icon("check", "check") : ""}<span class="icon-btn"></span></div>`;
+        <div class="meta">${esc(t("auto_sub"))}</div></div>${auto ? icon("check", "check") : ""}<span class="icon-btn"></span></div>
+      <div class="row" data-act="upload-pick"><div class="main"><div class="title"><span>↑ ${esc(t("up_pick"))}</span></div>
+        <div class="meta">${esc(S.task && S.task.kind === "speed" ? t("speed_running") : t("up_pick_sub"))}</div></div><span></span><span class="icon-btn"></span></div>`;
     html += shownGroups.map(g => {
       const id = g.id || "_";
       const closed = !!folded[id];
@@ -605,8 +609,8 @@
       { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     return `<details class="journal-box"><summary>${esc(t("journal_title"))}</summary>
       <p class="muted small">${esc(t("journal_hint"))}</p><ul class="journal">${items.map((it) => `<li class="j-${esc(it.kind)}">
-        <time>${esc(time(it.t))}</time><b>${esc(it.kind_text)}</b>${it.server ? `<span>${esc(it.server)}</span>` : ""}
-        <span class="muted">${esc(it.who === "user" ? t("journal_you") : it.who || t("journal_app"))}${it.why ? ` — ${esc(it.why)}` : ""}</span></li>`).join("")}</ul></details>`;
+        <time>${esc(time(it.t))}</time><b>${esc(it.kind_text)}</b>
+        <span class="j-sub">${it.server ? `${esc(it.server)} · ` : ""}<span class="muted">${esc(it.who === "user" ? t("journal_you") : it.who || t("journal_app"))}${it.why ? ` — ${esc(it.why)}` : ""}</span></span></li>`).join("")}</ul></details>`;
   }
 
   // лестница не нашла рабочего способа: что открывается напрямую и когда следующая попытка
@@ -1363,7 +1367,9 @@
       setHtml("#debugBox", `<p class="hint">${esc(t("dbg_sub"))}</p>
         ${running ? `<section class="card check-busy"><span class="spinner"></span><span class="main">${esc(S.busy.title)}…</span>
             <button class="link-btn" data-act="stop">${esc(t("stop"))}</button></section>`
-          : `<button class="btn ${r ? "" : "primary "}wide" data-act="dbg-run">${icon("search")}${esc(t("dbg_run"))}</button>`}
+          : `<button class="btn ${r ? "" : "primary "}wide" data-act="dbg-run">${icon("search")}${esc(t("dbg_run"))}</button>
+             <button class="btn wide" data-act="dbg-full" style="margin-top:8px">${icon("check")}${esc(t("dbg_full"))}</button>
+             <p class="hint">${esc(t("dbg_full_sub"))}</p>`}
         ${r ? `<section class="card"><div class="check-sum ${sum}">${esc(r.verdict)}</div>${list}</section>
           <button class="btn wide" data-act="dbg-copy">${icon("copy")}${esc(t("dbg_copy"))}</button>` : ""}
         <section class="card"><div class="card-head"><h2>${esc(t("dbg_rescue"))}</h2></div>
@@ -1741,6 +1747,7 @@
       if (L && act("copy", { text: `SOCKS5 127.0.0.1:${L.port}\nHTTP 127.0.0.1:${L.port + 1}\n${L.user}\n${L.pass}` })) toast(t("lp_copied"), "ok");
     },
     "dbg-run"() { if (act("debug_run", {}) !== undefined) poll(); },
+    "dbg-full"() { if (act("debug_full", {}) !== undefined) poll(); },
     "dbg-do"(el) { if (act("debug_action", { what: el.dataset.v }) !== undefined) poll(); },
     "dbg-copy"() {
       const r = act("debug_report", {});
@@ -2011,6 +2018,7 @@
       poll();
     },
     "speed-test"() { act("speed_test"); poll(); },
+    "upload-pick"() { act("upload_pick"); poll(); },
     "dpi-choose"(el) { act("dpi_set", { values: { dpi_strategy: el.dataset.id } }); poll(); },
     "dpi-save"() { if (act("dpi_set", { values: { dpi_custom: $("#dpiCustom").value } }) !== undefined) toast(t("saved_ok"), "ok"); },
     "log-refresh"() { VIEWS.log.load(); },
