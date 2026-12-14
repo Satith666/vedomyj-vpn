@@ -511,6 +511,20 @@ button.list-row:hover { background: var(--panel-2); }
 .vps-head .list-text > span.bad { color: var(--bad); }
 .vps-head .list-text > small { display: block; font-size: 12.5px; color: var(--soft); margin-top: 2px; }
 .vps-item .toolbar { margin: 0; }
+.vps-sec-title { font-size: 12.5px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.vps-methods { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.vps-method { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.vps-method:first-child { border-top: 0; }
+.vps-method .list-text { flex: 1; min-width: 0; }
+.vps-method .list-text b { font-weight: 600; }
+.vps-method .list-text b em { font-style: normal; font-weight: 500; font-size: 12px; margin-left: 6px; }
+.vps-method .list-text b em.good { color: var(--good); }
+.vps-method .list-text b em.soft { color: var(--soft); }
+.vps-method .list-text > span { display: block; color: var(--soft); font-size: 13px; }
+.vps-method .list-text > small { display: block; color: var(--soft); font-size: 12px; margin-top: 2px; }
+.vps-method .btn { flex-shrink: 0; }
+.vm-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex-shrink: 0; }
+.vm-dot.on { background: var(--good); }
 .vps-friends { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .vps-friend { display: flex; align-items: center; gap: 10px; }
 .vps-friend .list-text b { font-weight: 500; }

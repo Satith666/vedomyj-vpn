@@ -388,8 +388,9 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.click('[data-pset="exp_xdns"]');
   await page.waitForTimeout(500);
   await page.evaluate(() => go("home"));
-  ok(xSw0 === "false" && xBtn0 === 0 && xBtn1 >= 1 && /tns\.example\.ru/.test(recs) && /t\.example\.ru/.test(recs) && /203\.0\.113\.10/.test(recs),
-    "DNS-туннель: выключен по умолчанию; включён — кнопка у своего сервера, записи для регистратора с адресом сервера",
+  // 1.39.3: все способы — в списке своего сервера всегда (кнопка сама включает эксперимент)
+  ok(xSw0 === "false" && xBtn0 >= 1 && xBtn1 >= 1 && /tns\.example\.ru/.test(recs) && /t\.example\.ru/.test(recs) && /203\.0\.113\.10/.test(recs),
+    "DNS-туннель: в списке способов своего сервера, записи для регистратора с адресом сервера",
     `${xSw0} ${xBtn0} ${xBtn1} ${recs.slice(0, 90)}`);
 
   // 5з. свой протокол (эксперимент): выключен по умолчанию; включили — кнопка у своего сервера
@@ -407,8 +408,8 @@ const ok = (cond, name, detail = "") => { console.log(`${cond ? "[OK]  " : "[FAI
   await page.click('[data-pset="exp_proto"]');
   await page.waitForTimeout(500);
   await page.evaluate(() => go("home"));
-  ok(pSw0 === "false" && pBtn >= 1 && /Свой протокол/.test(pTxt),
-    "Свой протокол: выключен по умолчанию; включён — кнопка у своего сервера", `${pSw0} ${pBtn} ${pTxt}`);
+  ok(pSw0 === "false" && pBtn >= 1 && /Установить|Переустановить/.test(pTxt),
+    "Свой протокол: в списке способов своего сервера, кнопка «Установить»", `${pSw0} ${pBtn} ${pTxt}`);
 
   // 6. отступы: все экраны и главные окна на трёх ширинах окна
   const audit = fs.readFileSync(path.join(__dirname, "layout_audit.js"), "utf8");

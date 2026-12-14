@@ -1730,6 +1730,31 @@ function vpsStatusLines(st) {
       t("vps_st_traffic", { v: bytes(st.rx + st.tx) }), up].filter(Boolean).join(", "))];
 }
 
+/* 1.39.3: все способы подключения своего сервера — одним списком: что это, есть ли, одна кнопка */
+function vpsMethods(h, busyNow) {
+  const id = esc(h.id), dis = busyNow ? "disabled" : "";
+  const hasBridge = (vpsList || []).some(x => x.bridge_of === h.id);
+  const rows = [
+    { k: "main", on: !h.links_missing, btn: h.links_missing ? `<button class="btn btn-small btn-primary" data-vrelink="${id}" ${dis}>${t("vm_restore")}</button>` : "" },
+    { k: "ipv6", on: !!h.ip6, btn: `<button class="btn btn-small" data-vupd="${id}" ${dis}>${t(h.ip6 ? "vm_check" : "vm_find")}</button>` },
+    { k: "awg", on: !!h.awg, btn: `<button class="btn btn-small" data-vawg="${id}" ${dis}>${t(h.awg ? "vm_reinstall" : "vm_install")}</button>` },
+    { k: "proto", on: !!h.proto, btn: `<button class="btn btn-small" data-vproto="${id}" data-again="${h.proto ? 1 : ""}" ${dis}>${t(h.proto ? "vm_reinstall" : "vm_install")}</button>`,
+      note: h.proto && protoOn() ? protoHave(h) : "" },
+    { k: "sched", on: !!h.sched, btn: `<button class="btn btn-small" data-vsched="${id}" data-have="${h.sched ? 1 : ""}" ${dis}>${t(h.sched ? "vm_renew" : "vm_install")}</button>`,
+      note: h.sched ? t(h.sched.knock ? "vps_sched_have_knock" : "vps_sched_have", { n: Math.max(h.sched.left, 0) }) : "" },
+    { k: "xdns", on: !!h.xdns, btn: `<button class="btn btn-small" data-vxdns="${id}" ${dis}>${t(h.xdns ? "vm_reinstall" : "vm_install")}</button>`,
+      note: h.xdns ? t("vps_xdns_have", { d: h.xdns }) : "" },
+    { k: "icmp", on: !!h.icmp, btn: `<button class="btn btn-small" data-vicmp="${id}" data-again="${h.icmp ? 1 : ""}" ${dis}>${t(h.icmp ? "vm_reinstall" : "vm_install")}</button>` },
+    { k: "bridge", on: hasBridge, btn: `<button class="btn btn-small" data-vbridge="${id}" ${dis}>${t(hasBridge ? "vm_more" : "vm_install")}</button>` },
+    { k: "warp", on: !!h.warp_exit, btn: `<button class="btn btn-small" data-vwarp="${id}" data-on="${h.warp_exit ? 1 : ""}" ${dis}>${t(h.warp_exit ? "vm_off" : "vm_on")}</button>` },
+  ];
+  return `<div class="vps-sec-title">${esc(t("vm_title"))}</div><div class="vps-methods">${rows.map(r => `<div class="vps-method">
+      <span class="vm-dot ${r.on ? "on" : ""}" title="${esc(t(r.on ? "vm_have" : "vm_no"))}"></span>
+      <span class="list-text"><b>${esc(t("vm_" + r.k))} <em class="${r.on ? "good" : "soft"}">${esc(t(r.on ? "vm_have" : "vm_no"))}</em></b>
+        <span>${esc(t("vm_" + r.k + "_d"))}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}</span>
+      ${r.btn}</div>`).join("")}</div>`;
+}
+
 function renderVpsBox() {
   const box = $("#vpsBox");
   if (!box || !vpsList) return;
@@ -1750,22 +1775,17 @@ function renderVpsBox() {
       </div>`).join("");
     return `<div class="vps-item">
       <div class="vps-head"><span class="list-ico">${icon(down ? "alert" : "vpn")}</span>
-        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}${h.warp_exit ? `<small>${icon("globe", "inline-ico soft")}${esc(t("vps_warp_badge"))}</small>` : ""}${h.links_missing ? `<small class="warn-text">${icon("alert", "inline-ico")} ${esc(t("vps_links_missing"))} <button class="link-btn" data-vrelink="${esc(h.id)}">${esc(t("vps_relink"))}</button></small>` : ""}</span>
+        <span class="list-text"><b>${esc(h.name)}</b><span class="${down ? "bad" : ""}">${esc(lines[0])}</span>${lines[1] ? `<small>${esc(lines[1])}</small>` : ""}${h.key ? `<small>${icon("lock", "inline-ico soft")}${esc(t("vps_key_on"))}</small>` : ""}${h.warp_exit ? `<small>${icon("globe", "inline-ico soft")}${esc(t("vps_warp_badge"))}</small>` : ""}</span>
         <button class="icon-btn plain" data-vmore="${esc(h.id)}" aria-label="${esc(t("vps_actions"))}">${icon("more")}</button></div>
       <div class="toolbar">
         <button class="btn btn-small" data-vstat="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("refresh")}${t("vps_check")}</button>
-        <button class="btn btn-small" data-vfriend="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_friend_add")}</button>
-        ${h.bridge_of ? `<span class="hint">${esc(t("vps_is_bridge"))}</span>` : `<button class="btn btn-small" data-vbridge="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("routes")}${t("vps_bridge_btn")}</button>`}
-        ${h.awg ? `<button class="btn btn-small" data-vawgdev="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_awg_dev_btn")}</button>`
-          : `<button class="btn btn-small" data-vawg="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("shield")}${t("vps_awg_btn")}</button>`}
-        ${protoOn() && !h.bridge_of ? `<button class="btn btn-small" data-vproto="${esc(h.id)}" data-again="${h.proto ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.proto ? "refresh" : "shield")}${t(h.proto ? "vps_proto_again" : "vps_proto_btn")}</button>` : ""}
-        ${!h.bridge_of ? `<button class="btn btn-small" data-vsched="${esc(h.id)}" data-have="${h.sched ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.sched ? "refresh" : "lock")}${t(h.sched ? "vps_sched_again" : "vps_sched_btn")}</button>` : ""}
-        ${!h.bridge_of ? `<button class="btn btn-small" data-vicmp="${esc(h.id)}" data-again="${h.icmp ? 1 : ""}" ${busyNow ? "disabled" : ""}>${icon(h.icmp ? "refresh" : "signal")}${t(h.icmp ? "vps_icmp_again" : "vps_icmp_btn")}</button>` : ""}
-        ${xdnsOn() && !h.bridge_of ? `<button class="btn btn-small" data-vxdns="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("globe")}${t("vps_xdns_btn")}</button>` : ""}
       </div>
-      ${h.proto && protoOn() ? `<p class="hint" style="margin:0">${esc(protoHave(h))}</p>` : ""}
-      ${h.sched ? `<p class="hint" style="margin:0">${esc(t(h.sched.knock ? "vps_sched_have_knock" : "vps_sched_have", { n: Math.max(h.sched.left, 0) }))}</p>` : ""}
-      ${h.xdns && xdnsOn() ? `<p class="hint" style="margin:0">${esc(t("vps_xdns_have", { d: h.xdns }))}</p>` : ""}
+      ${h.bridge_of ? `<p class="hint" style="margin:0">${esc(t("vps_is_bridge"))}</p>` : vpsMethods(h, busyNow)}
+      <div class="vps-sec-title">${esc(t("vm_people"))}</div>
+      <div class="toolbar">
+        <button class="btn btn-small" data-vfriend="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_friend_add")}</button>
+        ${h.awg ? `<button class="btn btn-small" data-vawgdev="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_awg_dev_btn")}</button>` : ""}
+      </div>
       ${(h.awg_devices || []).length ? `<div class="vps-friends">${h.awg_devices.map(d => `<div class="vps-friend">
         <span class="list-text"><b>${esc(d.name)}</b><span>${esc(t("vps_awg_dev_made", { d: dateStr(d.ts) }))}</span></span>
         <button class="btn btn-small" data-vawgconf="${esc(d.id)}" data-vname="${esc(d.name)}">${icon("qr")}${t("vps_awg_dev_conf")}</button></div>`).join("")}</div>` : ""}
@@ -1796,6 +1816,18 @@ function renderVpsBox() {
       });
     });
   }));
+  box.querySelectorAll("[data-vupd]").forEach(b => b.addEventListener("click", async () => {
+    if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
+    const r = await act("vps_update", { id: b.dataset.vupd });
+    if (r.ok) toast(t("vw_started"), "info", 9000);
+  }));
+  box.querySelectorAll("[data-vwarp]").forEach(b => b.addEventListener("click", async () => {
+    const on = !!b.dataset.on;
+    if (!await confirmModal(t(on ? "vps_warp_off" : "vps_warp_on"), t(on ? "vps_warp_off_text" : "vps_warp_text"),
+      t(on ? "vps_warp_off_go" : "vps_warp_go"), false)) return;
+    const r = await act("vps_warp_exit", { id: b.dataset.vwarp, on: !on });
+    if (r.ok) toast(t("vw_started"), "info", 9000);
+  }));
   box.querySelectorAll("[data-vawgdev]").forEach(b => b.addEventListener("click", () => vpsAwgDeviceModal(b.dataset.vawgdev)));
   box.querySelectorAll("[data-vsched]").forEach(b => b.addEventListener("click", () => vpsSchedModal(b.dataset.vsched, !!b.dataset.have)));
   box.querySelectorAll("[data-vicmp]").forEach(b => b.addEventListener("click", async () => {
@@ -1803,11 +1835,15 @@ function renderVpsBox() {
     const r = await act("vps_icmp", { id: b.dataset.vicmp });
     if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
-  box.querySelectorAll("[data-vxdns]").forEach(b => b.addEventListener("click", () => vpsXdnsModal(vpsList.find(h => h.id === b.dataset.vxdns))));
+  box.querySelectorAll("[data-vxdns]").forEach(b => b.addEventListener("click", async () => {
+    if (!xdnsOn()) await act("pro_set", { values: { exp_xdns: true } });  // кнопка сама включает эксперимент
+    vpsXdnsModal(vpsList.find(h => h.id === b.dataset.vxdns));
+  }));
   box.querySelectorAll("[data-vproto]").forEach(b => b.addEventListener("click", async () => {
     const again = !!b.dataset.again;
     if (!await confirmModal(t(again ? "vps_proto_again" : "vps_proto_btn"), t(again ? "vps_proto_again_text" : "vps_proto_text"),
       t(again ? "vps_proto_again_go" : "vps_proto_go"), false)) return;
+    if (!protoOn()) await act("pro_set", { values: { exp_proto: true } });
     const r = await act("vps_proto", { id: b.dataset.vproto });
     if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
