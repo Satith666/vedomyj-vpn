@@ -857,7 +857,7 @@ class UIServer:
         if action == "share_qr":
             try:
                 text = e.share_text(str(a.get("id", "")))
-                return {"svg": qr.to_svg(qr.make(text)), "text": text}
+                return {"svg": qr.to_svg(qr.make(text)), "text": text, "alt": e.share_alt(str(a.get("id", "")))}
             except qr.QrTooLong as exc:
                 raise ActionError("Слишком длинно для QR-кода — перенеси через файл настроек.") from exc
             except RuntimeError as exc:

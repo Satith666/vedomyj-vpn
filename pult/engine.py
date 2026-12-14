@@ -5986,6 +5986,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         items.append({"id": "tg_lan", "kind": "telegram", "name": "Telegram", "ready": bool(lan)})
         return items
 
+    def share_alt(self, item_id: str) -> str:
+        """1.39.3: у друга с подпиской есть два вида — короткая ссылка и прежний длинный ключ. → id другого вида или ""."""
+        if item_id.startswith("friend:"):
+            f = self._vps_friend(item_id[7:])
+            if f and f.get("sub") and f.get("links") and self.share_text(item_id) != f["links"][0]:
+                return "friendlong:" + item_id[7:]
+        elif item_id.startswith("friendlong:"):
+            return "friend:" + item_id[11:]
+        return ""
+
     def share_text(self, item_id: str) -> str:
         """Текст для QR-кода: ссылка на подписку, ссылка на сервер или прокси Telegram через этот компьютер."""
         if item_id.startswith("sub:"):
@@ -6002,6 +6012,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             if friend and friend.get("sub") and host and (host.get("sub") or {}).get("me"):
                 # 1.39.3: короткая ссылка-подписка — обновляется у друга сама
                 return vps.sub_url(host["host"], host["sub"].get("port", vps.SUB_PORT), friend["sub"])
+            if friend and friend.get("links"):
+                return friend["links"][0]
+        elif item_id.startswith("friendlong:"):
+            friend = self._vps_friend(item_id[11:])
             if friend and friend.get("links"):
                 return friend["links"][0]
         elif item_id.startswith("vpssub:"):

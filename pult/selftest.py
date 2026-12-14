@@ -3549,6 +3549,9 @@ def t_vps_sub():
             ftok = h["friends"][0]["sub"]
             check(files[ftok] == h["friends"][0]["links"] and "vless://me@" not in "".join(files[ftok]), "у друга — только его ключ")
             check(e.share_text("friend:0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b").endswith("/" + ftok), "QR для друга — его короткая ссылка")
+            fid = "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
+            check(e.share_alt("friend:" + fid) == "friendlong:" + fid and e.share_text("friendlong:" + fid) == h["friends"][0]["links"][0]
+                  and e.share_alt("friendlong:" + fid) == "friend:" + fid, "у друга можно показать и прежний длинный ключ")
             e.vps_friend_remove("s1", "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b")
             check(ftok not in sent[-1], "удалил друга — его ссылки больше нет на сервере")
             check(e.vps_view()[0]["sub"]["url"] == url, "окно показывает ссылку")

@@ -2116,9 +2116,9 @@ async function loadShareItems() {
   if (shareSel) loadQr(shareSel);
 }
 
-async function loadQr(id) {
-  const r = await act("share_qr", { id });
-  shareQr = r.ok ? { id, ...r.result } : null;
+async function loadQr(id, view) {
+  const r = await act("share_qr", { id: view || id });
+  shareQr = r.ok ? { id, view: view || id, ...r.result } : null;
   renderQrBox();
 }
 
@@ -2142,6 +2142,7 @@ function renderQrBox() {
         <div class="qr-img ${shareQr && shareQr.id === shareSel ? "" : "empty"}">${shareQr && shareQr.id === shareSel ? shareQr.svg : ""}</div>
         ${cur && shareWarn(cur.kind) ? `<p class="qr-warn">${icon("alert", "inline-ico")}<span>${t(`qr_${cur.kind}_warn`)}</span></p>` : ""}
         ${shareQr && shareQr.id === shareSel ? `<button class="btn btn-small" data-act="qr_copy">${icon("copy")}${t("qr_copy")}</button>` : ""}
+        ${shareQr && shareQr.id === shareSel && shareQr.alt ? `<button class="btn btn-small" data-act="qr_alt">${t(shareQr.alt.startsWith("friendlong:") ? "qr_show_long" : "qr_show_short")}</button>` : ""}
       </div>
     </div>`;
 }
@@ -2154,9 +2155,12 @@ function qrModal(id, title, kind) {
       <div class="qr-img qr-modal">${r.result.svg}</div>
       <p class="hint">${esc(shareHint(kind))}</p>
       ${shareWarn(kind) ? `<p class="qr-warn">${icon("alert", "inline-ico")}<span>${shareWarn(kind)}</span></p>` : ""}
-      <div class="modal-actions"><button class="btn" id="mCopy">${icon("copy")}${t("qr_copy")}</button>
+      <div class="modal-actions">${r.result.alt ? `<button class="btn" id="mAlt">${t(r.result.alt.startsWith("friendlong:") ? "qr_show_long" : "qr_show_short")}</button>` : ""}
+        <button class="btn" id="mCopy">${icon("copy")}${t("qr_copy")}</button>
         <button class="btn btn-primary" data-close>${t("close")}</button></div>`, m => {
       m.querySelector("#mCopy").addEventListener("click", () => copy(r.result.text, t("link_copied")));
+      const alt = m.querySelector("#mAlt");
+      if (alt) alt.addEventListener("click", () => { closeModal(); qrModal(r.result.alt, title, kind); });
     });
   });
 }
@@ -4015,6 +4019,7 @@ const ACTIONS = {
   lan_new_pass: () => act("lan_new_pass").then(r => r.ok && toast(t("lan_pass_changed"), "ok", 5000)),
   import_pick: () => { const f = $("#shFile"); f.value = ""; f.click(); },
   qr_copy: () => shareQr && copy(shareQr.text, t("link_copied")),
+  qr_alt: () => shareQr && shareQr.alt && loadQr(shareQr.id, shareQr.alt),
   vps_add: () => vpsAddModal(),
   pick_zapret: () => act("pick_zapret"),
   pick_byedpi: () => act("pick_byedpi"),
