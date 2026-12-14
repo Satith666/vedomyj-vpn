@@ -5130,7 +5130,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                          "why": "" if h["sub"].get("cert") else vps.sub_why_text(h["sub"].get("why", "")),
                          "url": vps.sub_url(h["host"], h["sub"].get("port", vps.SUB_PORT), h["sub"]["me"]),
                          "key": vps.enigma_key(h["host"], h["sub"].get("pin_port", vps.SUB_PIN_PORT), h["sub"]["me"],
-                                               h["sub"]["pin"]) if h["sub"].get("pin") else ""}
+                                               h["sub"]["pin"]) if h["sub"].get("pin") else "",
+                         "key_why": i18n.tr(h["sub"].get("pin_why", ""))}
                  if (h.get("sub") or {}).get("me") else None,
                  "can_move": not h.get("bridge_of") and os.path.isfile(self._vps_backup_path(h)),
                  "awg": bool((h.get("awg") or {}).get("pub")), "xdns": (h.get("xdns") or {}).get("domain", ""), "icmp": bool(h.get("icmp")),
@@ -5535,6 +5536,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         pport, pin = vps.parse_sub_pin(result)
         if pin:
             sub.update({"pin_port": pport, "pin": pin})
+            sub.pop("pin_why", None)
+        elif not sub.get("pin"):
+            sub["pin_why"] = vps.sub_pin_why(result) or "сервер не ответил про ключ"
+            self.log(f"Свой сервер «{h.get('name', '')}»: короткий ключ Enigma не создался — {sub['pin_why']}.")
         self.save()
         url = vps.sub_url(h["host"], sub["port"], sub["me"])
         if pin:
@@ -5581,6 +5586,12 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         pport, pin = vps.parse_sub_pin(result)
         if pin:
             h["sub"].update({"pin_port": pport, "pin": pin})
+            h["sub"].pop("pin_why", None)
+            self.log(f"Свой сервер «{h.get('name', '')}»: короткий ключ Enigma готов — он в карточке сервера. "
+                     "Работает в Enigma на ПК и телефоне, сертификат для него не нужен.")
+        elif not h["sub"].get("pin"):
+            h["sub"]["pin_why"] = vps.sub_pin_why(result) or "сервер не ответил про ключ"
+            self.log(f"Свой сервер «{h.get('name', '')}»: короткий ключ Enigma не создался — {h['sub']['pin_why']}.")
         h["sub"].pop("stale", None)
         self.save()
         self.log(f"Свой сервер «{h.get('name', '')}»: подписка обновлена." if cert else

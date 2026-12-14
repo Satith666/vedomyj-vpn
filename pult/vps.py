@@ -643,6 +643,7 @@ fi
 # so no Let's Encrypt and no port 80 are needed
 PPORT=__PPORT__
 PIN=""
+PINWHY=""
 if [ "$PPORT" != "0" ]; then
   command -v openssl >/dev/null 2>&1 || { apt-get install -y -qq openssl >/dev/null 2>&1 || dnf install -y -q openssl >/dev/null 2>&1; }
   if [ ! -s "$D/pin.crt" ] || [ ! -s "$D/pin.key" ]; then
@@ -697,11 +698,20 @@ UNIT
     systemctl daemon-reload
     systemctl enable enigma-subpin >/dev/null 2>&1
   fi
-  if [ -s "$D/pin.crt" ] && "$C" validate --config "$D/Caddyfile.pin" --adapter caddyfile >/tmp/enigma-subpin.log 2>&1; then
+  if [ ! -s "$D/pin.crt" ]; then
+    PINWHY=nocert
+  elif ! "$C" validate --config "$D/Caddyfile.pin" --adapter caddyfile >/tmp/enigma-subpin.log 2>&1; then
+    PINWHY=config
+  else
+    if ss -Hltnp 2>/dev/null | grep -E ":$PPORT " | grep -qv enigma-caddy; then PINWHY=busy; fi
     systemctl restart enigma-subpin
-    sleep 1
+    sleep 2
     if systemctl is-active --quiet enigma-subpin; then
       PIN=$(openssl x509 -in "$D/pin.crt" -outform DER 2>/dev/null | sha256sum | cut -c1-64)
+      PINWHY=""
+    else
+      journalctl -u enigma-subpin -n 5 --no-pager 2>/dev/null | tr -cd '[:print:]\n' | sed 's/^/LOG: /'
+      [ -n "$PINWHY" ] || PINWHY=start
     fi
   fi
   [ -n "$PIN" ] || tail -n 3 /tmp/enigma-subpin.log 2>/dev/null | tr -cd '[:print:]\n' | sed 's/^/LOG: /'
@@ -725,7 +735,7 @@ if [ "$CERT" = "no" ] && [ -z "$WHY" ]; then
   elif printf '%s' "$J" | grep -qiE 'acme|challenge|obtain'; then WHY=acme
   fi
 fi
-echo "PULT_RESULT:$PORT|$CERT|$WHY|$PPORT|$PIN"
+echo "PULT_RESULT:$PORT|$CERT|$WHY|$PPORT|$PIN|$PINWHY"
 """
 
 
@@ -777,6 +787,8 @@ def parse_sub_full(result: str) -> tuple[int, bool, str]:
         raise VpsError("сервер ответил непонятно")
     if len(parts) > 4 and not re.fullmatch(r"(|[0-9a-f]{64})", parts[4]):
         raise VpsError("сервер ответил непонятно")
+    if len(parts) > 5 and parts[5] not in ("", "nocert", "config", "busy", "start"):
+        raise VpsError("сервер ответил непонятно")
     if not re.fullmatch(r"[0-9]{2,5}", port) or cert not in ("yes", "no") or \
             not re.fullmatch(r"(|closed80|ratelimit|acme|busy80:[A-Za-z0-9._-]{0,30})", why):
         raise VpsError("сервер ответил непонятно")
@@ -789,6 +801,16 @@ def parse_sub_pin(result: str) -> tuple[int, str]:
     if len(parts) < 5 or not re.fullmatch(r"[0-9]{2,5}", parts[3]) or not re.fullmatch(r"[0-9a-f]{64}", parts[4]):
         return 0, ""
     return int(parts[3]), pin_from_hex(parts[4])
+
+
+def sub_pin_why(result: str) -> str:
+    """Почему короткий ключ Enigma не появился — понятным текстом ("" — появился или неизвестно)."""
+    parts = (result or "").strip().split("|")
+    why = parts[5] if len(parts) > 5 else ""
+    return {"nocert": "на сервере не создался сертификат (нет программы openssl)",
+            "config": "Caddy не принял настройки ключа",
+            "busy": f"порт {SUB_PIN_PORT} на сервере занят другой программой",
+            "start": "служба ключа не запустилась"}.get(why, "")
 
 
 def pin_from_hex(sha_hex: str) -> str:

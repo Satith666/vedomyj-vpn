@@ -1754,9 +1754,10 @@ function vpsMethods(h, busyNow) {
     { k: "sub", on: !!h.sub, btn: h.sub ? `<button class="btn btn-small" data-vsubpush="${id}" ${dis}>${t("vm_update")}</button>`
         : `<button class="btn btn-small" data-vsub="${id}" ${dis}>${t("vm_install")}</button>`,
       note: h.sub ? (h.sub.stale ? t("vm_sub_stale") : "") : "",
-      extra: h.sub ? `${h.sub.key ? `<div class="vm-sub-l">${esc(t("vm_sub_key"))}</div><div class="vm-sub"><code>${esc(h.sub.key)}</code>
+      extra: h.sub ? `<div class="vm-sub-l">${esc(t("vm_sub_key"))}</div>${h.sub.key ? `<div class="vm-sub"><code>${esc(h.sub.key)}</code>
         <button class="btn btn-small" data-vsubcopy="${esc(h.sub.key)}">${icon("copy")}${t("copy")}</button>
-        ${!h.sub.cert ? `<button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button>` : ""}</div>` : ""}
+        ${!h.sub.cert ? `<button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button>` : ""}</div>`
+        : `<small>${esc(h.sub.key_why ? t("vm_sub_key_fail", { why: h.sub.key_why }) : t("vm_sub_key_none"))}</small>`}
         <div class="vm-sub-l">${esc(t("vm_sub_https"))}</div>
         ${h.sub.cert ? `<div class="vm-sub"><code>${esc(h.sub.url)}</code>
         <button class="btn btn-small" data-vsubcopy="${esc(h.sub.url)}">${icon("copy")}${t("copy")}</button>
