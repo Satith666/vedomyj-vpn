@@ -1428,6 +1428,7 @@ RULES: list[tuple[str, str]] = [
     (r"^Свой сервер «(.+?)»: выход снова напрямую\.$", r"Own server «\1»: exit is direct again."),
     (r"^Свой сервер: выход через WARP$", "Own server: exit via WARP"),
     (r"^Свой сервер: выход напрямую$", "Own server: direct exit"),
+    (r"^Свой сервер: AmneziaWG$", "Own server: AmneziaWG"),
     (r"^Подключаю сервер к WARP и проверяю его$", "Connecting the server to WARP and testing it"),
     (r"^Меняю выход сервера и перезапускаю Xray$", "Changing the server exit and restarting Xray"),
     (r"^Cloudflare не выдал WARP этому серверу \(сеть сервера не пускает к Cloudflare или лимит\) — попробуй позже\.$",
