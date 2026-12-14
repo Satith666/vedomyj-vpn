@@ -571,6 +571,7 @@ cat > "$D/Caddyfile" <<CADDY
 {
 	admin off
 	auto_https disable_redirects
+	default_sni __SNI__
 	storage file_system /var/lib/enigma-sub/data
 }
 https://$HOST:$PORT {
@@ -674,7 +675,7 @@ def sub_script(host: str, files: dict, port: int = SUB_PORT, install: bool = Fal
     block = "internal" if tls == "internal" else "{\n\t\tissuer acme {\n\t\t\tprofile shortlived\n\t\t}\n\t}"
     return (SUB_SCRIPT.replace("__PORT__", str(int(port))).replace("__HOST__", hp).replace("__TLSBLOCK__", block)
             .replace("__TLS__", tls).replace("__INSTALL__", "1" if install else "0")
-            .replace("__CURLK__", "-k" if tls == "internal" else "").replace("__PROBE__", probe or "x")
+            .replace("__CURLK__", "-k" if tls == "internal" else "").replace("__PROBE__", probe or "x").replace("__SNI__", host)
             .replace("__FILES__", "\n".join(lines)))
 
 
