@@ -76,6 +76,7 @@ static class Setup
         {
             CloseRunning(target);
             Directory.CreateDirectory(target);
+            CleanOld(target);
             if (update)
             {
                 // старые файлы программы убираем, чтобы не остались лишние модули; data и bin не трогаем
@@ -140,9 +141,59 @@ static class Setup
                     continue;
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                entry.ExtractToFile(path, true);
+                try
+                {
+                    entry.ExtractToFile(path, true);
+                }
+                catch (Exception e)
+                {
+                    if (!(e is IOException || e is UnauthorizedAccessException) || !File.Exists(path))
+                    {
+                        throw;
+                    }
+                    // 1.39.3: файл занят (его держит, например, помощник с правами администратора). Тот же файл —
+                    // просто оставляем; другой — занятый отодвигаем (Windows разрешает переименовать открытый
+                    // файл) и кладём новый. Отодвинутые удаляются при следующей установке.
+                    if (SameContent(entry, path))
+                    {
+                        continue;
+                    }
+                    File.Move(path, path + ".old-" + DateTime.Now.Ticks);
+                    entry.ExtractToFile(path, true);
+                }
             }
         }
+    }
+
+    static bool SameContent(ZipArchiveEntry entry, string path)
+    {
+        try
+        {
+            if (new FileInfo(path).Length != entry.Length) return false;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (Stream a = entry.Open())
+            using (Stream b = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                return Convert.ToBase64String(sha.ComputeHash(a)) == Convert.ToBase64String(sha.ComputeHash(b));
+            }
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /** Отодвинутые при прошлой установке занятые файлы (*.old-…) — удалить, если их уже отпустили. */
+    static void CleanOld(string target)
+    {
+        try
+        {
+            foreach (string f in Directory.GetFiles(target, "*.old-*", SearchOption.AllDirectories))
+            {
+                try { File.Delete(f); } catch (Exception) { }
+            }
+        }
+        catch (Exception) { }
     }
 
     static void Shortcut(string lnk, string exe, string dir)
