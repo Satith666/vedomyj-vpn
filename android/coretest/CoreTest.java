@@ -1117,6 +1117,26 @@ public class CoreTest {
             check(fake.lastConfig.contains("dns-query"), "шифрование DNS применилось перезапуском");
         });
 
+        test("1.39 Отладка: итог «где обрыв» и безопасный режим поверх настроек", () -> {
+            List<Object> items = new ArrayList<Object>();
+            items.add(Json.obj("step", "direct", "state", "ok", "title", "a", "fix", "", "action", ""));
+            items.add(Json.obj("step", "others", "state", "warn", "title", "b", "fix", "", "action", ""));
+            items.add(Json.obj("step", "server", "state", "error", "title", "Сервер недоступен", "fix", "x", "action", "reconnect"));
+            items.add(Json.obj("step", "vpn", "state", "error", "title", "d", "fix", "y", "action", "rescue_on"));
+            Map<String, Object> v = Engine.debugVerdict(items, false);
+            check("server".equals(Json.str(v, "broken")) && "reconnect".equals(Json.str(v, "action"))
+                    && Json.str(v, "verdict").contains("Сервер недоступен"), "обрыв — первое звено с ошибкой: " + v);
+            List<Object> good = new ArrayList<Object>();
+            good.add(Json.obj("step", "direct", "state", "ok", "title", "a"));
+            check(Json.str(Engine.debugVerdict(good, true), "broken").isEmpty()
+                    && Json.str(Engine.debugVerdict(good, true), "verdict").contains("безопасном"), "всё в порядке, в безопасном режиме");
+            e.settings.put("dns_encrypted", true);
+            e.rescueSet(true);
+            check(e.rescue && Boolean.FALSE.equals(e.settings.get("dns_encrypted")), "безопасный режим — поверх настроек");
+            e.rescueSet(false);
+            check(!e.rescue && Boolean.TRUE.equals(e.settings.get("dns_encrypted")), "выход возвращает настройки");
+            check(Json.bool(e.state(), "rescue", true) == false, "в состоянии окна");
+        });
         test("1.38.5 Российские приложения мимо VPN: по умолчанию, «вернул сам», выключатель", () -> {
             // чистая логика
             List<String> inst = Arrays.asList("ru.sberbankmobile", "com.vkontakte.android", "org.telegram.messenger", "ru.rostel");

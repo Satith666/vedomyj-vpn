@@ -7320,6 +7320,8 @@ public final class Engine {
             st.put("vps_awg_new", lastVpsAwgDev);
             st.put("net_public", netPublic);
             st.put("leaks", lastLeaks);
+            st.put("debug", lastDebug);
+            st.put("rescue", rescue);
             st.put("certs", lastCerts);
             Map<String, Object> dl = dataLast;
             boolean dataFresh = dl != null && "on".equals(status) && current != null && current.key().equals(Json.str(dl, "server"));
@@ -10236,6 +10238,258 @@ public final class Engine {
         log("Проверка утечек: проблем " + errors + ".", "Leak test: " + errors + " problems.");
         lastLeaks = Json.obj("items", items, "errors", errors, "at", System.currentTimeMillis());
         changed();
+    }
+
+    // ---------- 1.39: «Отладка» (где обрыв) и безопасный режим — как на ПК ----------
+
+    static final String DBG_PROBE_NAME = "http://www.gstatic.com/generate_204";
+    static final String DBG_PROBE_IP = "http://1.1.1.1/cdn-cgi/trace";
+    /** Безопасный режим: самый простой путь поверх настроек (overlay), «Выйти» убирает. Исключения приложений остаются. */
+    static final Object[] RESCUE = {"mode", "vpn", "block_quic", false, "dns_encrypted", false, "mask_auto", false,
+            "fp_auto", false, "engine_pick", "auto", "tg_route", false, "wl_priority", false, "dpi_enabled", false,
+            "dpi_main", "", "warp_fallback", false};
+    public volatile boolean rescue;
+    private volatile Map<String, Object> lastDebug;
+
+    public Map<String, Object> lastDebug() {
+        return lastDebug;
+    }
+
+    public boolean debugRun() {
+        return runTask(Text.t("Ищу, где обрыв", "Looking for the break"), "debug", new Runnable() {
+            @Override
+            public void run() {
+                debugFlow();
+            }
+        });
+    }
+
+    private static Map<String, Object> dbgItem(String step, String state, String title, String detail, String fix, String action) {
+        return Json.obj("step", step, "state", state, "title", title, "detail", detail, "fix", fix, "action", action);
+    }
+
+    private static String dbgGet(String url, int port, int timeoutMs) {
+        try {
+            Http.Response r = Http.request(url, null, timeoutMs, port, 65536);
+            return r.status == 200 || r.status == 204 ? "" : Text.t("ответ ", "answer ") + r.status;
+        } catch (Exception e) {
+            String h = Http.human(e);
+            return h == null || h.isEmpty() ? Text.t("нет ответа", "no answer") : h;
+        }
+    }
+
+    /** Имя → адрес через DNS телефона; ждём не дольше timeoutMs. */
+    static String dbgResolve(final String host, long timeoutMs) {
+        final String[] err = {Text.t("DNS не ответил", "DNS did not answer")};
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.net.InetAddress.getByName(host);
+                    err[0] = "";
+                } catch (Exception e) {
+                    err[0] = Http.human(e);
+                }
+            }
+        }, "dbg-dns");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(timeoutMs);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return err[0] == null ? "" : err[0];
+    }
+
+    /** Итог по списку звеньев: первое с ошибкой — «обрыв». Чистая функция — проверяется на компьютере. */
+    public static Map<String, Object> debugVerdict(List<Object> items, boolean rescueOn) {
+        Map<String, Object> broken = null;
+        boolean warn = false;
+        for (Object o : items) {
+            Map<String, Object> m = Json.map(o);
+            if (broken == null && "error".equals(Json.str(m, "state"))) {
+                broken = m;
+            }
+            warn |= "warn".equals(Json.str(m, "state"));
+        }
+        String verdict = broken != null ? Text.t("Обрыв: ", "Break: ") + Json.str(broken, "title")
+                : warn ? Text.t("Связь работает, но есть предупреждения", "The connection works, but there are warnings")
+                : Text.t("Всё в порядке на всех звеньях", "Everything is fine at every step");
+        if (rescueOn) {
+            verdict += Text.t(" (в безопасном режиме)", " (in safe mode)");
+        }
+        return Json.obj("items", items, "broken", broken == null ? "" : Json.str(broken, "step"), "verdict", verdict,
+                "fix", broken == null ? "" : Json.str(broken, "fix"), "action", broken == null ? "" : Json.str(broken, "action"),
+                "at", System.currentTimeMillis());
+    }
+
+    void debugFlow() {
+        List<Object> items = new ArrayList<Object>();
+        Map<String, Object> dev = p instanceof DeviceInfo ? ((DeviceInfo) p).deviceInfo() : new LinkedHashMap<String, Object>();
+        boolean on = isOn();
+        // 1–2. интернет без VPN: по адресу и по имени (своё приложение идёт мимо своего VPN)
+        String ipErr = dbgGet(DBG_PROBE_IP, 0, 8000);
+        String nameErr = dbgGet(DBG_PROBE_NAME, 0, 8000);
+        if (ipErr.isEmpty() && nameErr.isEmpty()) {
+            items.add(dbgItem("direct", "ok", Text.t("Интернет без VPN работает", "Internet without VPN works"), "", "", ""));
+        } else if (ipErr.isEmpty()) {
+            items.add(dbgItem("direct", "error", Text.t("Без VPN сайты по адресу открываются, по имени — нет",
+                    "Without VPN sites open by address but not by name"), nameErr,
+                    Text.t("Это DNS: смотри звено «DNS» ниже.", "That's DNS: see the «DNS» step below."), ""));
+        } else {
+            items.add(dbgItem("direct", "error", Text.t("Интернета нет даже без VPN", "No internet even without VPN"), ipErr,
+                    Text.t("Дело не в приложении: проверь Wi-Fi или мобильный интернет, баланс, режим полёта.",
+                            "It's not the app: check Wi-Fi or mobile data, your balance, airplane mode."), ""));
+        }
+        checkStop();
+        // 3. DNS
+        String dnsErr = dbgResolve("www.gstatic.com", 6000);
+        String priv = Json.str(dev, "private_dns");
+        if (dnsErr.isEmpty()) {
+            items.add(dbgItem("dns", "ok", Text.t("DNS телефона отвечает", "The phone's DNS answers"), "", "", ""));
+        } else {
+            items.add(dbgItem("dns", "error", Text.t("DNS телефона не отвечает", "The phone's DNS doesn't answer"), dnsErr,
+                    priv.contains(".") ? Text.t("Включён «Частный DNS» (" + priv + ") — выключи его в настройках Android (Сеть → Частный DNS).",
+                            "Private DNS is on (" + priv + ") — turn it off in Android settings (Network → Private DNS).")
+                            : Text.t("Переключи Wi-Fi ↔ мобильный интернет или включи и выключи режим полёта.",
+                            "Switch Wi-Fi ↔ mobile data or toggle airplane mode."), ""));
+        }
+        if (dnsErr.isEmpty() && priv.contains(".")) {
+            items.add(dbgItem("dns", "warn", Text.t("Включён «Частный DNS»: " + priv, "Private DNS is on: " + priv),
+                    Text.t("Он может мешать VPN: если сайты не открываются — выключи его.", "It may interfere with the VPN: if sites don't open, turn it off."), "", ""));
+        }
+        checkStop();
+        // 4. другие программы и ограничения Android
+        if (!on && Json.bool(dev, "other_vpn", false)) {
+            items.add(dbgItem("others", "error", Text.t("Включён другой VPN", "Another VPN is on"),
+                    Text.t("На телефоне может работать только один VPN.", "Only one VPN can run on a phone."),
+                    Text.t("Выключи другой VPN (и «Постоянный VPN» для него в настройках Android).",
+                            "Turn off the other VPN (and its «Always-on VPN» in Android settings)."), ""));
+        }
+        if (dev.containsKey("vpn_permission") && !Json.bool(dev, "vpn_permission", true)) {
+            items.add(dbgItem("others", "warn", Text.t("Нет разрешения на VPN", "No VPN permission"),
+                    Text.t("Android спросит его при включении. Если не спрашивает — у другой программы включён «Постоянный VPN».",
+                            "Android asks for it when you connect. If it doesn't, another app has «Always-on VPN»."), "", ""));
+        }
+        if (Json.bool(dev, "data_saver", false)) {
+            items.add(dbgItem("others", "warn", Text.t("Включена «Экономия трафика»", "Data saver is on"),
+                    Text.t("Android может обрывать VPN в фоне — добавь приложение в исключения.", "Android may cut the VPN in the background — add the app to exceptions."), "", ""));
+        }
+        if (Json.bool(dev, "battery_restricted", false)) {
+            items.add(dbgItem("others", "warn", Text.t("Экономия батареи ограничивает приложение", "Battery saving restricts the app"),
+                    Text.t("Телефон может выключать VPN в фоне. Разреши работу без ограничений.", "The phone may stop the VPN in the background. Allow unrestricted use."), "", ""));
+        }
+        boolean others = false;
+        for (Object o : items) {
+            others |= "others".equals(Json.str(Json.map(o), "step"));
+        }
+        if (!others) {
+            items.add(dbgItem("others", "ok", Text.t("Другие VPN и ограничения Android не мешают",
+                    "Other VPNs and Android restrictions don't interfere"), "", "", ""));
+        }
+        checkStop();
+        // 5. сервер
+        Server cur;
+        synchronized (lock) {
+            cur = current;
+        }
+        String ep = cur == null ? "" : cur.endpoint();
+        int colon = ep.lastIndexOf(':');
+        if (cur == null || colon <= 0) {
+            items.add(dbgItem("server", "skip", Text.t("Сервер не выбран", "No server selected"), "", "", ""));
+        } else {
+            String host = ep.substring(0, colon).replace("[", "").replace("]", "");
+            int port = 0;
+            try {
+                port = Integer.parseInt(ep.substring(colon + 1));
+            } catch (NumberFormatException ignored) {
+                port = 0;
+            }
+            boolean ok = false;
+            if (port > 0) {
+                try (java.net.Socket so = new java.net.Socket()) {
+                    so.connect(new java.net.InetSocketAddress(host, port), 6000);
+                    ok = true;
+                } catch (Exception ignored) {
+                    ok = false;
+                }
+            }
+            items.add(ok ? dbgItem("server", "ok", Text.t("Сервер доступен из этой сети", "The server is reachable from this network"), "", "", "")
+                    : dbgItem("server", "error", Text.t("Сервер недоступен из этой сети", "The server is unreachable from this network"),
+                    Text.t("Адрес могли заблокировать, или сервер выключен.", "The address may be blocked, or the server is down."),
+                    Text.t("Выбери другой сервер.", "Pick another server."), "reconnect"));
+        }
+        checkStop();
+        // 6–7. ядро и сайты через VPN
+        if (!on) {
+            items.add(dbgItem("core", "skip", Text.t("VPN выключен — звенья «ядро» и «через VPN» не проверялись",
+                    "VPN is off — the «core» and «through VPN» steps were not checked"), "", "", ""));
+        } else {
+            String vErr = dbgGet(DBG_PROBE_NAME, appPort, 10000);
+            if (vErr.isEmpty()) {
+                Map<String, Object> d = dataCheck(appPort);
+                items.add(Json.bool(d, "ok", false)
+                        ? dbgItem("vpn", "ok", Text.t("Через VPN сайты открываются полностью", "Sites open fully through the VPN"), "", "", "")
+                        : dbgItem("vpn", "error", Text.t("Через VPN сайт отвечает, но данные замирают", "Through the VPN the site answers, but data stalls"),
+                        Json.str(d, "error"), Text.t("Похоже на заморозку «16 КБ» — смени сервер или протокол.",
+                                "Looks like the «16 KB» freeze — switch the server or protocol."), "reconnect"));
+            } else {
+                items.add(dbgItem("vpn", "error", Text.t("Через VPN сайты не открываются", "Sites don't open through the VPN"), vErr,
+                        Text.t("Сервер не пропускает трафик. Попробуй другой сервер или «Безопасный режим».",
+                                "The server doesn't pass traffic. Try another server or «Safe mode»."), rescue ? "reconnect" : "rescue_on"));
+            }
+        }
+        Map<String, Object> res = debugVerdict(items, rescue);
+        lastDebug = res;
+        log(Json.str(res, "broken").isEmpty() ? "Отладка: всё в порядке или только предупреждения." : "Отладка: есть обрыв — подробности в разделе «Отладка».",
+                Json.str(res, "broken").isEmpty() ? "Debug: all fine or only warnings." : "Debug: there's a break — details in «Debug».");
+        changed();
+    }
+
+    public void rescueSet(boolean on) {
+        if (on == rescue) {
+            return;
+        }
+        synchronized (lock) {
+            for (int i = 0; i < RESCUE.length; i += 2) {
+                if (on) {
+                    settings.overlay.put((String) RESCUE[i], RESCUE[i + 1]);
+                } else {
+                    settings.overlay.remove(RESCUE[i]);
+                }
+            }
+            if (!on && safeMode) {  // безопасный запуск — его ключи остаются
+                for (String k : SAFE_OFF) {
+                    settings.overlay.put(k, false);
+                }
+            }
+            rescue = on;
+        }
+        log(on ? "Безопасный режим включён: без ускорения, своих маршрутов и хитростей. Твои настройки не менялись."
+                : "Безопасный режим выключен: снова твои настройки.",
+                on ? "Safe mode is on: no acceleration, custom routes or tricks. Your settings are unchanged."
+                : "Safe mode is off: your settings are back.");
+        changed();
+        restartIfOn();
+    }
+
+    public String debugReport() {
+        Map<String, Object> r = lastDebug;
+        if (r == null) {
+            throw new UserError(Text.t("Сначала нажми «Найти, где обрыв».", "First press «Find the break»."));
+        }
+        StringBuilder sb = new StringBuilder("Enigma Android\n").append(Json.str(r, "verdict"));
+        for (Object o : Json.list(r, "items")) {
+            Map<String, Object> m = Json.map(o);
+            String st = Json.str(m, "state");
+            sb.append("\n[").append("ok".equals(st) ? "OK  " : "warn".equals(st) ? "WARN" : "error".equals(st) ? "FAIL" : "SKIP")
+                    .append("] ").append(Json.str(m, "title"));
+            if (!Json.str(m, "detail").isEmpty()) {
+                sb.append(" — ").append(Json.str(m, "detail"));
+            }
+        }
+        return sb.toString();
     }
 
     public boolean speedTest() {

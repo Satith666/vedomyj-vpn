@@ -1066,6 +1066,7 @@
           ${sw("cert_watch", "s_certs", "s_certs_text")}</section>
         <section class="card">
           ${navRow('data-nav="status"', "shield", t("status_title"), healthVerdict().short)}
+          ${navRow('data-nav="debug"', "search", t("dbg_title_short"), S.rescue ? t("dbg_rescue_on_short") : t("dbg_more"))}
           ${navRow('data-nav="apps"', "apps", t("s_apps"), apps ? t("s_apps_n", { n: apps }) : t("s_apps_text"))}
           ${navRow('data-nav="dpi"', "swap", t("dpi_title"), t("s_dpi_text"))}
           ${navRow('data-nav="routes"', "list", t("routes_title"), t("s_routes_text"))}
@@ -1341,6 +1342,31 @@
   };
 
   // ---------- проверка программы ----------
+  /* 1.39: «Отладка» — где обрыв, безопасный режим (как на ПК) */
+  VIEWS.debug = {
+    title: "dbg_title_short",
+    render() { return `<div id="debugBox" class="stack"></div>`; },
+    update() {
+      const r = S.debug;
+      const running = S.busy && S.busy.kind === "debug";
+      const mark = { ok: "check", skip: "list", warn: "alert", error: "ban" };
+      const btn = (a) => a ? `<button class="btn small" data-act="dbg-do" data-v="${esc(a)}">${esc(t("dbg_do_" + a))}</button>` : "";
+      const list = r ? r.items.map((i) => `<div class="check-item ${esc(i.state === "skip" ? "info" : i.state)}">${icon(mark[i.state] || "check")}
+          <div class="main"><b>${esc(i.title)}</b>${i.detail ? `<span>${esc(i.detail)}</span>` : ""}${i.fix ? `<span>${esc(i.fix)}</span>` : ""}
+          ${btn(i.action)}</div></div>`).join("") : "";
+      const sum = r ? (r.broken ? "bad" : r.items.some((x) => x.state === "warn") ? "mid" : "good") : "";
+      setHtml("#debugBox", `<p class="hint">${esc(t("dbg_sub"))}</p>
+        ${running ? `<section class="card check-busy"><span class="spinner"></span><span class="main">${esc(S.busy.title)}…</span>
+            <button class="link-btn" data-act="stop">${esc(t("stop"))}</button></section>`
+          : `<button class="btn ${r ? "" : "primary "}wide" data-act="dbg-run">${icon("search")}${esc(t("dbg_run"))}</button>`}
+        ${r ? `<section class="card"><div class="check-sum ${sum}">${esc(r.verdict)}</div>${list}</section>
+          <button class="btn wide" data-act="dbg-copy">${icon("copy")}${esc(t("dbg_copy"))}</button>` : ""}
+        <section class="card"><div class="card-head"><h2>${esc(t("dbg_rescue"))}</h2></div>
+          <div class="card-body"><p class="hint">${esc(t(S.rescue ? "dbg_rescue_is_on" : "dbg_rescue_text"))}</p>
+          ${btn(S.rescue ? "rescue_off" : "rescue_on")}</div></section>`);
+    },
+  };
+
   VIEWS.check = {
     title: "check_title",
     render() { return `<div id="checkBox" class="stack"></div>`; },
@@ -1704,6 +1730,12 @@
     },
     "check-open"() { go("check"); },
     "check-run"() { act("check"); poll(); },
+    "dbg-run"() { if (act("debug_run", {}) !== undefined) poll(); },
+    "dbg-do"(el) { if (act("debug_action", { what: el.dataset.v }) !== undefined) poll(); },
+    "dbg-copy"() {
+      const r = act("debug_report", {});
+      if (r && r.text && act("copy", { text: r.text })) toast(t("dbg_copied"), "ok");
+    },
     "check-save"() {
       const text = act("check_text");
       if (text) act("save_file", { text, name: (S.check && S.check.file) || "vedomyj-check.txt", mime: "text/plain" });

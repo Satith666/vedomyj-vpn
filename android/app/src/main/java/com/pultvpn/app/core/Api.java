@@ -62,6 +62,21 @@ public final class Api {
                 return e.repairSite(Json.str(a, "host"));
             case "app_update_check":
                 return e.appUpdateCheck();
+            case "debug_run":
+                return e.debugRun();
+            case "debug_report":
+                return Json.obj("text", e.debugReport());
+            case "debug_action": {
+                String w = Json.str(a, "what");
+                if ("rescue_on".equals(w) || "rescue_off".equals(w)) {
+                    e.rescueSet("rescue_on".equals(w));
+                } else if ("reconnect".equals(w)) {
+                    e.restartIfOn();
+                } else {
+                    throw new Engine.UserError(Text.t("неизвестное действие", "unknown action"));
+                }
+                return true;
+            }
             case "leak_test":
                 return e.leakTest();
             case "speed_test":
