@@ -6892,12 +6892,20 @@ public final class Engine {
 
     /** Ставит AmneziaWG 2.0 на свой сервер и добавляет конфиг этого телефона в свои серверы. */
     public void vpsAwg(final String id, final String password) throws Vps.VpsError {
+        vpsAwg(id, password, false);
+    }
+
+    /** compat — AmneziaWG 2.0 без шифрования заголовков: для роутеров и старых приложений. */
+    public void vpsAwg(final String id, final String password, final boolean compat) throws Vps.VpsError {
         final Map<String, Object> h = vpsFind(id);
         needPassword(password);
         final String[] kp = Warp.keypair(null);
         final Map<String, Object> params = Vps.awgParams(Warp.SECURE);
+        if (compat) {
+            params.remove("HeaderProtectionKey");
+        }
         final String body = Vps.awgScript(kp[1], 30000 + new java.security.SecureRandom().nextInt(30000), params);
-        vpsTask("Свой сервер: AmneziaWG 2.0", "Own server: AmneziaWG 2.0", new Runnable() {
+        vpsTask("Свой сервер: AmneziaWG", "Own server: AmneziaWG", new Runnable() {
             @Override
             public void run() {
                 String result = vpsRun(h, password, body, "AmneziaWG не установился", "AmneziaWG was not installed");

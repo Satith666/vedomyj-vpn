@@ -436,6 +436,119 @@ def autosetup_round(folder: str, links: list[str]) -> bool:
         shutil.rmtree(app, ignore_errors=True)
 
 
+class BanGate:
+    """Вход сервера «через адрес, который забанят»: пересылает свой порт → сервер. ban() — как бан IP у ТСПУ:
+    новые соединения принимаются и молчат, текущие замирают (пакеты дропаются, а не отклоняются)."""
+
+    def __init__(self, target_host: str, target_port: int):
+        import threading
+        self.target = (target_host, target_port)
+        self.banned = False
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind((target_host, 0))  # не 127.0.0.1: такой адрес у «серверов-сообщений» провайдера
+        self.sock.listen(64)
+        self.port = self.sock.getsockname()[1]
+        self.conns: list = []
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _pipe(self, a, b) -> None:
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d:
+                    break
+                if self.banned:
+                    continue  # молча проглатываем
+                b.sendall(d)
+        except OSError:
+            pass
+
+    def _loop(self) -> None:
+        import threading
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            self.conns.append(c)
+            if self.banned:
+                continue  # соединение есть, ответа нет
+            try:
+                u = socket.create_connection(self.target, timeout=5)
+            except OSError:
+                c.close()
+                continue
+            self.conns.append(u)
+            threading.Thread(target=self._pipe, args=(c, u), daemon=True).start()
+            threading.Thread(target=self._pipe, args=(u, c), daemon=True).start()
+
+    def ban(self) -> None:
+        self.banned = True
+
+    def close(self) -> None:
+        self.sock.close()
+        for c in self.conns:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+
+def ipban_round(folder: str, srv: "Servers", limit: float = 60.0) -> bool:
+    """Этап 4 плана: адрес сервера банят посреди работы — программа сама уходит на другой путь (IPv6 того же
+    сервера, мост или другой сервер) меньше чем за минуту, без участия человека."""
+    say("\n=== Круг: бан адреса сервера посреди работы")
+    gate = BanGate(HOST, srv.p1)
+    main_link = srv.links()[0].replace(f"@{HOST}:{srv.p1}", f"@{HOST}:{gate.port}").replace("#E2E-Reality", "#E2E-Main")
+    alt_link = srv.links()[0].replace("#E2E-Reality", "#E2E-Alt")
+    e, app = make_engine(folder, [main_link, alt_link], "", True)
+    e.settings["autopilot"] = True
+    ok_round = False
+    try:
+        e.startup()
+        e.test_all()
+        first = next((x for x in e.servers if x.name == "E2E-Main"), None)
+        if not first:
+            say("ОШИБКА: нет основного сервера")
+            return False
+        e.connect(first)
+        port = e.settings["http_port"]
+        ok0, d0 = probe(port)
+        say(f"Подключено: {first.name}; запасной в ядре: {e._failover_tag or 'нет'}; сайт {'да' if ok0 else 'НЕТ (' + d0 + ')'}")
+        if not ok0:
+            return False
+        gate.ban()
+        t0 = time.monotonic()
+        back = None
+        while time.monotonic() - t0 < limit + 30:
+            ok, _d = probe(port)
+            if ok:
+                back = time.monotonic() - t0
+                break
+            time.sleep(2)
+        cur = e.current.name if e.current else "-"
+        if back is None:
+            say(f"ОШИБКА: за {limit + 30:.0f} с связь не вернулась; сейчас: {cur}")
+        else:
+            ok_round = back <= limit
+            say(f"Связь вернулась через {back:.0f} с (норма — до {limit:.0f} с); сейчас: {cur}; "
+                f"{'ПРОШЁЛ' if ok_round else 'СЛИШКОМ ДОЛГО'}")
+        for ln in [x for x in e.logs if re.search(r"переключ|запасн|не отвечает|умер|Автопилот", x, re.I)][-6:]:
+            say("    лог> " + ln[:220])
+        return ok_round
+    except Exception:
+        say("ОШИБКА: " + traceback.format_exc()[-800:])
+        return False
+    finally:
+        gate.close()
+        try:
+            e.shutdown()
+        except Exception:
+            pass
+        shutil.rmtree(app, ignore_errors=True)
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -465,6 +578,8 @@ def main() -> None:
             # (мгновенное переключение и ядро 26.10.31 вместо 26.11.9 в прошлых прогонах ничего не меняли)
             results[name + " без правила Discord"] = run_round(name, latest, srv.links(), seconds, discord=False)
         results["Автонастройка после WARP/AmneziaWG"] = autosetup_round(latest, srv.links())
+        if "--no-ipban" not in args:
+            results["Бан адреса: сам ушёл на другой путь"] = ipban_round(latest, srv)
     finally:
         srv.stop()
         say("\nСерверы: " + (srv.tail(8) or "без ошибок"))
@@ -474,7 +589,7 @@ def main() -> None:
         say(f"{'OK  ' if v else 'FAIL'} {k}")
     with open(os.path.join(ROOT, "e2e-report.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(REPORT) + "\n")
-    main_rounds = [k for k in results if k in rounds or k.startswith("Автонастройка")]
+    main_rounds = [k for k in results if k in rounds or k.startswith(("Автонастройка", "Бан адреса"))]
     sys.exit(0 if all(results[k] for k in main_rounds) else 1)
 
 

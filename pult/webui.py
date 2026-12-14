@@ -775,7 +775,7 @@ class UIServer:
             return task("Мост через российский сервер", e.vps_bridge, str(a.get("host", "")), a.get("port", 22),
                         str(a.get("user", "root")), str(a.get("via", "")), str(a.get("name", "")))
         if action == "vps_awg":
-            return task("Свой сервер: AmneziaWG 2.0", e.vps_awg, str(a.get("id", "")))
+            return task("Свой сервер: AmneziaWG", e.vps_awg, str(a.get("id", "")), bool(a.get("compat")))
         if action == "vps_proto":
             return task("Свой сервер: свой протокол", e.vps_proto, str(a.get("id", "")))
         if action == "vps_icmp":

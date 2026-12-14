@@ -5470,13 +5470,15 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     VPS_AWG_DEVICES_MAX = 20
 
-    def vps_awg(self, vps_id: str) -> str:
+    def vps_awg(self, vps_id: str, compat: bool = False) -> str:
         """Ставит AmneziaWG 2.0 на свой сервер (рядом с Xray) и добавляет конфиг этого компьютера в свои серверы.
         Ключ устройства создаётся здесь: на сервер уходит только открытый."""
         from . import warp
         h = self._vps_find(vps_id)
         priv, pub = warp.keypair()
         params = vps.awg_params()
+        if compat:  # 1.39.1: роутеры и старые приложения понимают только AmneziaWG 2.0
+            params.pop("HeaderProtectionKey", None)
         port = 30000 + secrets.randbelow(30000)
         result = self._vps_run(h, vps.awg_script(pub, port, params), "AmneziaWG не установился", timeout=1200.0)
         try:

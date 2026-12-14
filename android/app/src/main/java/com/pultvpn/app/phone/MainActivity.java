@@ -843,7 +843,7 @@ public final class MainActivity extends Activity {
                         Json.str(a, "name"));
                 return true;
             case "vps_awg":
-                e.vpsAwg(Json.str(a, "id"), Json.str(a, "password"));
+                e.vpsAwg(Json.str(a, "id"), Json.str(a, "password"), Boolean.TRUE.equals(a.get("compat")));
                 return true;
             case "vps_proto":
                 e.vpsProto(Json.str(a, "id"), Json.str(a, "password"));

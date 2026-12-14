@@ -1777,10 +1777,18 @@ function renderVpsBox() {
   }));
   box.querySelectorAll("[data-vfriend]").forEach(b => b.addEventListener("click", () => vpsFriendModal(b.dataset.vfriend)));
   box.querySelectorAll("[data-vbridge]").forEach(b => b.addEventListener("click", () => vpsBridgeModal(b.dataset.vbridge)));
-  box.querySelectorAll("[data-vawg]").forEach(b => b.addEventListener("click", async () => {
-    if (!await confirmModal(t("vps_awg_btn"), t("vps_awg_text"), t("vps_awg_go"), false)) return;
-    const r = await act("vps_awg", { id: b.dataset.vawg });
-    if (r.ok) toast(t("vw_started"), "info", 12000);
+  box.querySelectorAll("[data-vawg]").forEach(b => b.addEventListener("click", () => {
+    openModal(`<h2>${esc(t("vps_awg_btn"))}</h2><p class="modal-text">${esc(t("vps_awg_text"))}</p>
+      <label class="check-row"><input type="checkbox" id="mAwgCompat"> <span>${esc(t("vps_awg_compat"))}</span></label>
+      <div class="modal-actions"><button class="btn btn-ghost" data-close>${t("cancel")}</button>
+      <button class="btn btn-primary" id="mOk">${esc(t("vps_awg_go"))}</button></div>`, m => {
+      m.querySelector("#mOk").addEventListener("click", async () => {
+        const compat = m.querySelector("#mAwgCompat").checked;
+        closeModal();
+        const r = await act("vps_awg", { id: b.dataset.vawg, compat });
+        if (r.ok) toast(t("vw_started"), "info", 12000);
+      });
+    });
   }));
   box.querySelectorAll("[data-vawgdev]").forEach(b => b.addEventListener("click", () => vpsAwgDeviceModal(b.dataset.vawgdev)));
   box.querySelectorAll("[data-vsched]").forEach(b => b.addEventListener("click", () => vpsSchedModal(b.dataset.vsched, !!b.dataset.have)));

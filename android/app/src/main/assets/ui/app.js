@@ -1863,7 +1863,9 @@
     },
     "vps-awg"(el) {
       const id = el.dataset.id;
-      vpsPassSheet(t("vps_awg_btn"), t("vps_awg_text"), "", (pw) => act("vps_awg", { id, password: pw }));
+      vpsPassSheet(t("vps_awg_btn"), t("vps_awg_text"),
+        `<label class="check-row"><input type="checkbox" id="vaCompat"> <span>${esc(t("vps_awg_compat"))}</span></label>`,
+        (pw, sh) => act("vps_awg", { id, password: pw, compat: $("#vaCompat", sh).checked }));
     },
     "vps-awgdev"(el) {
       const id = el.dataset.id;

@@ -5059,6 +5059,9 @@ def t_vps_awg():
               and e.settings["vps_hosts"][0]["awg"]["params"]["HeaderProtectionKey"] == hpk.group(1),
               "1.39.1: AmneziaWG 3.1 — общий ключ заголовков у сервера и устройства")
         check(links.awg_generation(conf) == 2, "конфиг 2.0 узнаётся")
+        scenario["lines"] = ["PULT_STEP:awg", f"PULT_RESULT:{spub}|45123|2|2"]
+        e.vps_awg(vid, compat=True)
+        check("HeaderProtectionKey" not in scenario["bodies"][-1], "«совместимость с роутерами» — сервер сразу 2.0")
         check(any("AmneziaWG 3.1 установлен" in ln for ln in e.logs), "в журнале — версия 3.1")
         check(e.vps_view()[0]["awg"] and not e.vps_view()[0]["awg_devices"], "окно видит AmneziaWG на сервере")
         scenario["lines"] = [f"PULT_RESULT:{spub}|45123|3"]
