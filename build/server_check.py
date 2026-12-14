@@ -889,7 +889,8 @@ def sub_check(main_links: list[str]) -> None:
         out = subprocess.run(["bash", "-s"], input=body, capture_output=True, text=True, timeout=400)
         res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
         err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
-        return res, err or (out.stdout + out.stderr)[-300:]
+        logs = " / ".join(ln[5:] for ln in out.stdout.splitlines() if ln.startswith("LOG: "))
+        return res, (err + " " + logs).strip() or (out.stdout + out.stderr)[-300:]
     def get(tok: str) -> tuple[int, str]:
         ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
         try:
@@ -901,7 +902,7 @@ def sub_check(main_links: list[str]) -> None:
             return 0, str(exc)[:120]
     me, fr = vps.sub_token(), vps.sub_token()
     res, err = run(vps.sub_script("127.0.0.1", {me: main_links, fr: main_links[:1]}, install=True, tls="internal"))
-    ok(bool(res) and res.endswith("|yes"), "Подписка ставится на сервер и отвечает по HTTPS", res or err[-200:])
+    ok(bool(res) and res.endswith("|yes"), "Подписка ставится на сервер и отвечает по HTTPS", res or err[-600:])
     code, body = get(me)
     got = b64.b64decode(body).decode() if code == 200 else ""
     ok(code == 200 and got.splitlines() == main_links, "Ссылка подписки отдаёт все свои подключения", f"ответ {code}")

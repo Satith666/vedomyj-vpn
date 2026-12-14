@@ -570,6 +570,7 @@ fi
 cat > "$D/Caddyfile" <<CADDY
 {
 	admin off
+	auto_https disable_redirects
 	storage file_system /var/lib/enigma-sub/data
 }
 https://$HOST:$PORT {
@@ -578,6 +579,7 @@ https://$HOST:$PORT {
 	header Content-Type "text/plain; charset=utf-8"
 	header profile-update-interval "1"
 	header Cache-Control "no-store"
+	header -Server
 	@has file
 	handle @has {
 		file_server
@@ -626,10 +628,16 @@ UNIT
   systemctl daemon-reload
   systemctl enable enigma-sub >/dev/null 2>&1
 fi
-"$C" validate --config "$D/Caddyfile" --adapter caddyfile >/tmp/enigma-sub-validate.log 2>&1 || fail subrun
+if ! "$C" validate --config "$D/Caddyfile" --adapter caddyfile >/tmp/enigma-sub-validate.log 2>&1; then
+  tail -n 5 /tmp/enigma-sub-validate.log | tr -cd '[:print:]\n' | sed 's/^/LOG: /'
+  fail subrun
+fi
 systemctl restart enigma-sub
 sleep 2
-systemctl is-active --quiet enigma-sub || fail subrun
+if ! systemctl is-active --quiet enigma-sub; then
+  journalctl -u enigma-sub -n 8 --no-pager 2>/dev/null | tr -cd '[:print:]\n' | sed 's/^/LOG: /'
+  fail subrun
+fi
 say subcert
 CERT=no
 for i in $(seq 1 30); do

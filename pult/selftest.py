@@ -3536,7 +3536,7 @@ def t_vps_sub():
         e = make_engine(tmp)
         try:
             h = {"id": "s1", "host": "198.51.100.8", "port": 22, "user": "root", "name": "My", "status": "ok", "key": "k",
-                 "friends": [{"id": "f1", "name": "Друг", "links": ["vless://f1@198.51.100.8:443#Друг"]}]}
+                 "friends": [{"id": "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b", "name": "Друг", "links": ["vless://f1@198.51.100.8:443#Друг"]}]}
             e.settings["vps_hosts"] = [h]
             e.settings["manual_links"] = ["vless://me@198.51.100.8:443#My", "awg://x@198.51.100.8:1#My", "vless://z@192.0.2.1:443#Other"]
             sent = []
@@ -3548,8 +3548,8 @@ def t_vps_sub():
             check("vless://me@" in mine and "awg://" not in mine and "192.0.2.1" not in mine, "у тебя — свои подключения этого сервера")
             ftok = h["friends"][0]["sub"]
             check(files[ftok] == h["friends"][0]["links"] and "vless://me@" not in "".join(files[ftok]), "у друга — только его ключ")
-            check(e.share_text("friend:f1").endswith("/" + ftok), "QR для друга — его короткая ссылка")
-            e.vps_friend_remove("s1", "f1")
+            check(e.share_text("friend:0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b").endswith("/" + ftok), "QR для друга — его короткая ссылка")
+            e.vps_friend_remove("s1", "0c3f2a1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b")
             check(ftok not in sent[-1], "удалил друга — его ссылки больше нет на сервере")
             check(e.vps_view()[0]["sub"]["url"] == url, "окно показывает ссылку")
             check(not any(url in ln for ln in e.logs), "ссылка не попадает в журнал")

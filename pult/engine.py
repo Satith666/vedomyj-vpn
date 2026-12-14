@@ -5513,7 +5513,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         h["sub"].update({"cert": cert})
         h["sub"].pop("stale", None)
         self.save()
-        self.log(f"Свой сервер «{h.get('name', '')}»: подписка обновлена" + ("." if cert else " — но сертификата пока нет."))
+        self.log(f"Свой сервер «{h.get('name', '')}»: подписка обновлена." if cert else
+                 f"Свой сервер «{h.get('name', '')}»: подписка обновлена — но сертификата пока нет.")
         self.notify("vps")
 
     def vps_relink(self, vps_id: str) -> int:
