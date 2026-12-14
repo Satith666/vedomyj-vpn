@@ -115,7 +115,7 @@ def awg_check() -> None:
                          timeout=1500)
     res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
     err = next((ln[11:] for ln in out.stdout.splitlines() if ln.startswith("PULT_ERROR:")), "")
-    ok(bool(res), "AmneziaWG 2.0 установлен скриптом программы", vps.ERRORS.get(err, err) or out.stderr[-300:])
+    ok(bool(res), "AmneziaWG установлен скриптом программы", vps.ERRORS.get(err, err) or out.stderr[-300:])
     if not res:
         print(f"       ядро: {os.uname().release}, шаг: {err or '?'}")
         for ln in out.stdout.splitlines():
@@ -123,8 +123,14 @@ def awg_check() -> None:
                 print("       | " + ln[9:][:200])
         return
     spub, port, n = vps.parse_awg_result(res)
+    gen = vps.awg_result_gen(res)  # 1.39.1: как в программе — сервер без 3.1 сам остался на 2.0
+    if gen < 3:
+        params.pop("HeaderProtectionKey", None)
+    ver = "3.1" if gen >= 3 else "2.0"
+    print(f"[INFO] AmneziaWG на этом сервере: {ver}"
+          + (" (модуль или утилиты из репозитория Amnezia ещё без 3.1 — откат сработал)" if gen < 3 else ""))
     conf = vps.awg_client_conf("203.0.113.1", port, spub, priv, n, params, warp.DNS_YANDEX_I1)
-    ok(awg_client(1, conf), "Устройство 1 (этот компьютер) видит сервер через AmneziaWG 2.0")
+    ok(awg_client(1, conf), f"Устройство 1 (этот компьютер) видит сервер через AmneziaWG {ver}")
     priv2, pub2 = warp.keypair()
     out = subprocess.run(["bash", "-s"], input=vps.awg_peer_script(pub2), capture_output=True, text=True, timeout=120)
     res = next((ln[12:] for ln in out.stdout.splitlines() if ln.startswith("PULT_RESULT:")), "")
