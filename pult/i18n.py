@@ -1715,6 +1715,8 @@ RULES: list[tuple[str, str]] = [
     (r"Это не файл настроек Enigma\.", "This is not an Enigma settings file."),
     (r"слишком длинный текст для QR-кода", "the text is too long for a QR code"),
     # --- обход замедлений: zapret и ByeDPI ---
+    (r"Авто с поддельным пакетом", "Auto with fake packet"),
+    (r"Поддельный пакет и разделение", "Fake packet and split"),
     (r"Перестановка с поддельным пакетом", "Disorder with fake packet"),
     (r"Поддельный пакет и запись TLS", "Fake packet and TLS record"),
     (r"Поддельный пакет, короткий TTL", "Fake packet, short TTL"),

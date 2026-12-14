@@ -1795,6 +1795,55 @@ public class CoreTest {
             ed.shutdown();
         });
 
+        test("Обход замедлений (1.39.3): Discord заблокирован — способ для YouTube всё равно подбирается, Discord — через VPN", () -> {
+            String[][] dcOld = Dpi.CHECKS.get("discord");
+            boolean fo = foreignOpen;
+            foreignOpen = false;
+            Dpi.CHECKS.put("discord", new String[][]{{subUrl().replace("/sub", "/foreign"), "1"}});
+            Fake fd = new Fake(tmpDir());
+            Engine ed = engine(fd);
+            try {
+                ed.addServers(link("fast1.example.com", "Быстрый"));
+                waitIdle(ed);
+                Map<String, Object> eco = new HashMap<String, Object>();
+                eco.put("mode", "smart");
+                ed.setSettings(eco);
+                waitIdle(ed);
+                ed.connect();
+                waitIdle(ed);
+                fd.dpiWorks.add("tls_10");
+                check(ed.dpiPick(), "подбор запущен");
+                waitIdle(ed);
+                check("tls_10".equals(Json.str(ed.settings, "dpi_strategy")) && Json.bool(ed.settings, "dpi_ok", false),
+                        "YouTube работает — способ подобран: " + Json.str(ed.settings, "dpi_strategy"));
+                check(!Json.bool(ed.settings, "dpi_discord_ok", true), "Discord отмечен как неработающий");
+                waitIdle(ed);
+                List<String> via = Dpi.domains(ed.settings);
+                check(via.contains("googlevideo.com") && !via.contains("discord.com") && fd.lastConfig.contains("\"outboundTag\":\"dpi\""),
+                        "YouTube — через обход, Discord — нет (идёт через VPN): " + via);
+            } finally {
+                Dpi.CHECKS.put("discord", dcOld);
+                foreignOpen = fo;
+                ed.shutdown();
+            }
+        });
+
+        test("Подключение (1.39.3): движок «Xray» при серверах Hysteria 2 — не тупик, программа сама берёт «Авто»", () -> {
+            Fake fw = new Fake(tmpDir());
+            Engine ew = engine(fw);
+            try {
+                ew.addServers(link("fast1.example.com", "Быстрый"));
+                waitIdle(ew);
+                ew.settings.put("engine_pick", "hy2");
+                ew.connect();
+                waitIdle(ew);
+                check("auto".equals(Json.str(ew.settings, "engine_pick", "")), "движок вернулся на «Авто»");
+                check(ew.isOn(), "подключилось");
+            } finally {
+                ew.shutdown();
+            }
+        });
+
         test("Свой AmneziaWG на телефоне: включается внутри программы, один VPN за раз, «Выключить»", () -> {
             AwgFake fa = new AwgFake(tmpDir());
             Engine ea = engine(fa);

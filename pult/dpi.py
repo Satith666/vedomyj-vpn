@@ -54,6 +54,8 @@ BYEDPI_STRATEGIES = [
     ("Авто: при сбросе соединения", "--disorder 1 --auto=torst --tlsrec 1+s"),
     ("Поддельный пакет, короткий TTL", "--fake -1 --ttl 5"),
     ("Разделение SNI", "--split 1+h --disorder 1+h"),
+    ("Поддельный пакет и разделение", "--fake -1 --ttl 6 --split 1+s --tlsrec 1+s"),
+    ("Авто с поддельным пакетом", "--disorder 1 --auto=torst,redirect,ssl_err --fake -1 --ttl 8 --tlsrec 1+s"),
 ]
 
 

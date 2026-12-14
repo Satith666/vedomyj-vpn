@@ -3354,6 +3354,9 @@ public final class Engine {
                         "No servers. Add a subscription or a server link."));
             }
             if (!inPick) {
+                inPick = widenPool();  // 1.39.3: не тупик с непонятным «движком», а сами берём то, что есть
+            }
+            if (!inPick) {
                 throw new UserError(Text.t("Для выбранного движка нет серверов. Добавь их или выбери движок «Авто».",
                         "The chosen engine has no servers. Add some or pick the “Auto” engine."));
             }
@@ -3996,6 +3999,46 @@ public final class Engine {
     public static final List<String> ENGINE_PICKS = java.util.Arrays.asList("auto", "xray", "hy2", "awg");
 
     /** Сервер выбранного движка. «Авто» и «AmneziaWG» (он включается в своём приложении) — все, что работают здесь. */
+    /** Серверы есть, но ни один не попал в отбор: стоит движок «Xray»/«Hysteria 2», а серверы другие, или есть только
+     *  DNS-туннель / свой протокол, а пробные функции выключены (так бывает после переноса ключей с ПК). Включаем
+     *  нужное сами и пишем об этом в журнал. true — теперь есть чем подключаться. */
+    boolean widenPool() {
+        boolean xdns = false, vproto = false;
+        synchronized (lock) {
+            for (Server s : servers) {
+                if (s.usable()) {
+                    xdns |= Links.isXdns(s);
+                    vproto |= Dialect.isVproto(s);
+                }
+            }
+            String pick = Json.str(settings, "engine_pick", "auto");
+            if (pick.equals("xray") || pick.equals("hy2")) {
+                settings.put("engine_pick", "auto");
+            }
+            if (xdns) {
+                settings.put("exp_xdns", true);
+            }
+            if (vproto) {
+                settings.put("exp_proto", true);
+            }
+        }
+        saveSettings();
+        boolean in = false;
+        synchronized (lock) {
+            for (Server s : servers) {
+                in |= inPool(s);
+            }
+        }
+        if (in) {
+            log("Подключение: выбранный движок не подходил к твоим серверам — включил «Авто"
+                            + (xdns ? "», «DNS-туннель" : "") + (vproto ? "», «Свой протокол" : "") + "».",
+                    "Connecting: the chosen engine didn't fit your servers — switched on “Auto"
+                            + (xdns ? "”, “DNS tunnel" : "") + (vproto ? "”, “Own protocol" : "") + "”.");
+            changed();
+        }
+        return in;
+    }
+
     public boolean inPool(Server s) {
         if (!s.usable()) {
             return false;
@@ -8930,6 +8973,8 @@ public final class Engine {
         List<Object> results = new ArrayList<Object>();
         Dpi.Strategy best = null;
         long bestKbps = -1;
+        int bestCount = 0;
+        boolean bestDiscord = true;
         int i = 0;
         List<Dpi.Strategy> all = Dpi.available(byedpiAvailable());
         for (Dpi.Strategy s : all) {
@@ -8950,9 +8995,14 @@ public final class Engine {
             }
             results.add(Json.obj("id", s.id, "ok", ok, "kbps", kbps, "detail", why.toString()));
             // при равной пользе ByeDPI лучше дробления ядра: приёмов больше, переживает смену оборудования провайдера
-            if (ok && (best == null || kbps > bestKbps * (s.isByeDpi() && !best.isByeDpi() ? 0.8 : 1.0))) {
+            int count = Dpi.okCount(res);
+            if (ok && (best == null || count > bestCount
+                    || (count == bestCount && kbps > bestKbps * (s.isByeDpi() && !best.isByeDpi() ? 0.8 : 1.0)))) {
                 best = s;
                 bestKbps = kbps;
+                bestCount = count;
+                Map<String, Object> dc = Json.map(res, "discord");
+                bestDiscord = dc == null || Json.bool(dc, "ok", false);
             }
         }
         boolean was = dpiActive();
@@ -8963,6 +9013,7 @@ public final class Engine {
             settings.put("dpi_ok", best != null);
             if (best != null) {
                 settings.put("dpi_strategy", best.id);
+                settings.put("dpi_discord_ok", bestDiscord);
             }
         }
         lastDpiCheck = System.currentTimeMillis();

@@ -76,7 +76,9 @@ public final class Dpi {
             Strategy.bye("bd_oob_tls", "ByeDPI: внеполосные данные и запись TLS", "ByeDPI: OOB and TLS record", "--oob 1 --tlsrec 1+s"),
             Strategy.bye("bd_auto", "ByeDPI: авто при сбросе соединения", "ByeDPI: auto on reset", "--disorder 1 --auto=torst --tlsrec 1+s"),
             Strategy.bye("bd_fake_ttl5", "ByeDPI: поддельный пакет, короткий TTL", "ByeDPI: fake packet, short TTL", "--fake -1 --ttl 5"),
-            Strategy.bye("bd_split_sni", "ByeDPI: разделение SNI", "ByeDPI: split SNI", "--split 1+h --disorder 1+h")));
+            Strategy.bye("bd_split_sni", "ByeDPI: разделение SNI", "ByeDPI: split SNI", "--split 1+h --disorder 1+h"),
+            Strategy.bye("bd_fake_split", "ByeDPI: поддельный пакет и разделение", "ByeDPI: fake packet and split", "--fake -1 --ttl 6 --split 1+s --tlsrec 1+s"),
+            Strategy.bye("bd_auto_fake", "ByeDPI: авто с поддельным пакетом", "ByeDPI: auto with fake packet", "--disorder 1 --auto=torst,redirect,ssl_err --fake -1 --ttl 8 --tlsrec 1+s")));
 
     /** Способы, которые есть в этой сборке: способы ByeDPI — только если ByeDPI в ней есть. */
     public static List<Strategy> available(boolean byedpi) {
@@ -206,16 +208,28 @@ public final class Dpi {
         return out;
     }
 
+    /** 1.39.3: способ годится, если работает YouTube (а если YouTube не выбран — Discord). Раньше нужно было, чтобы
+     *  работало всё сразу: Discord в России заблокирован по адресам, и ни один способ не «подбирался» даже там,
+     *  где YouTube через него летал. Discord, который этим способом не открылся, просто идёт через VPN. */
     public static boolean allOk(Map<String, Object> res) {
         if (res == null || res.isEmpty()) {
             return false;
         }
-        for (Object v : res.values()) {
-            if (!Json.bool(Json.map(v), "ok", false)) {
-                return false;
+        Map<String, Object> main = Json.map(res, res.containsKey("youtube") ? "youtube" : res.keySet().iterator().next());
+        return main != null && Json.bool(main, "ok", false);
+    }
+
+    /** Сколько сервисов открылось — чем больше, тем лучше способ (как score на ПК). */
+    public static int okCount(Map<String, Object> res) {
+        int n = 0;
+        if (res != null) {
+            for (Object v : res.values()) {
+                if (Json.bool(Json.map(v), "ok", false)) {
+                    n++;
+                }
             }
         }
-        return true;
+        return n;
     }
 
     /** Что проверять: YouTube и/или Discord по настройкам (хотя бы YouTube). */
@@ -239,8 +253,8 @@ public final class Dpi {
         if (Json.bool(settings, "dpi_youtube", true)) {
             out.addAll(Services.YOUTUBE_DOMAINS);
         }
-        if (Json.bool(settings, "dpi_discord", true)) {
-            out.addAll(Services.DISCORD_DOMAINS);
+        if (Json.bool(settings, "dpi_discord", true) && Json.bool(settings, "dpi_discord_ok", true)) {
+            out.addAll(Services.DISCORD_DOMAINS);  // Discord не открылся обходом — пусть идёт через VPN
         }
         List<List<String>> own = Routing.splitEntries(Json.str(settings, "dpi_custom"));
         for (String d : own.get(0)) {
