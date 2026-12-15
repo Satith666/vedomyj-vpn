@@ -8583,6 +8583,27 @@ def t_warp():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("Xray 26 без proxySettings (1.39.3): цепочка из чужого конфига переносится в dialerProxy, WARP после VPN — через dialerProxy")
+def t_no_proxy_settings():
+    from pult import xray as xr
+    srv = links.parse_link("vless://11111111-2222-3333-4444-555555555555@chain.example:443?security=none&type=tcp#Цепочка")
+    srv.outbound["proxySettings"] = {"tag": "front"}
+    srv.extra_outbounds = [{"tag": "front", "protocol": "freedom", "proxySettings": {"tag": "front2"}},
+                           {"tag": "front2", "protocol": "freedom"}]
+    obs = xr.tagged_outbounds(srv, "proxy")
+    dumped = json.dumps(obs)
+    check("proxySettings" not in dumped, "proxySettings не уходит в ядро")
+    check(obs[0]["streamSettings"]["sockopt"]["dialerProxy"] == "front@proxy"
+          and obs[1]["streamSettings"]["sockopt"]["dialerProxy"] == "front2@proxy", "цепочка — через dialerProxy с новыми тегами")
+    ob = {"tag": "x", "protocol": "vless", "streamSettings": {"sockopt": {"dialerProxy": "keep"}}, "proxySettings": {"tag": "y"}}
+    check(xr.migrate_proxy_settings(ob)["streamSettings"]["sockopt"]["dialerProxy"] == "keep" and "proxySettings" not in ob,
+          "свой dialerProxy важнее старого proxySettings")
+    import ast as _ast
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "field_check.py"), encoding="utf-8").read()
+    _ast.parse(src)
+    check('ob["proxySettings"]' not in src and "dialerProxy" in src, "проверка на ПК не строит конфиг с proxySettings")
+
+
 @case("WARP во встроенном ядре: шум вместо обманок, запасной путь «Авто», WARP после VPN, QR-код")
 def t_warp_xray():
     from pult import qr, warp, warpauto
