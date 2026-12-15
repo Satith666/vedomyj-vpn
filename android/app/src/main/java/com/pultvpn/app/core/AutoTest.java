@@ -172,42 +172,66 @@ public final class AutoTest {
                     d.append("в этой сборке нет своего AmneziaWG\n");
                     state = "warn";
                 } else {
-                    try {
-                        e.awgConnect(w.key());
-                        waitIdle(e, 60_000);
-                        boolean up = !e.awgOn().isEmpty();
-                        String trace = "";
-                        if (up) {
-                            Thread.sleep(1500);
-                            for (int i = 0; i < 3 && !trace.contains("warp="); i++) {
-                                try {
-                                    Http.Response r = Http.request("https://www.cloudflare.com/cdn-cgi/trace", null, 15000, 0, 8192);
-                                    trace = new String(r.body, "UTF-8");
-                                } catch (Exception ex) {
-                                    trace = Http.human(ex);
-                                    Thread.sleep(2000);
+                    final Engine fe = e;
+                    final Server fw = w;
+                    final StringBuilder fd = new StringBuilder();
+                    final String[] fstate = {state};
+                    final boolean fpicked = picked != null;
+                    Thread wt = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                fe.awgConnect(fw.key());
+                                waitIdle(fe, 60_000);
+                                boolean up = !fe.awgOn().isEmpty();
+                                String trace = "";
+                                if (up) {
+                                    Thread.sleep(1500);
+                                    for (int i = 0; i < 3 && !trace.contains("warp="); i++) {
+                                        try {
+                                            Http.Response r = Http.request("https://www.cloudflare.com/cdn-cgi/trace", null, 15000, 0, 8192);
+                                            trace = new String(r.body, "UTF-8");
+                                        } catch (Exception ex) {
+                                            trace = Http.human(ex);
+                                            Thread.sleep(2000);
+                                        }
+                                    }
                                 }
+                                boolean warpOn = trace.contains("warp=on") || trace.contains("warp=plus");
+                                fd.append(!up ? "WARP (AmneziaWG в приложении) не включился\n" : warpOn
+                                        ? "WARP включён в приложении: трафик идёт через Cloudflare (warp=on)\n"
+                                        : "WARP включён, но трафик не через Cloudflare: " + Text.shorten(trace.replace('\n', ' '), 200) + "\n");
+                                if (!warpOn) {
+                                    fstate[0] = fpicked ? "warn" : "error";
+                                }
+                            } catch (Exception ex) {
+                                fd.append("включение WARP: ").append(Http.human(ex)).append("\n");
+                                fstate[0] = fpicked ? "warn" : "error";
                             }
                         }
-                        boolean warpOn = trace.contains("warp=on") || trace.contains("warp=plus");
-                        d.append(!up ? "WARP (AmneziaWG в приложении) не включился\n" : warpOn
-                                ? "WARP включён в приложении: трафик идёт через Cloudflare (warp=on)\n"
-                                : "WARP включён, но трафик не через Cloudflare: " + Text.shorten(trace.replace('\n', ' '), 200) + "\n");
-                        if (!warpOn) {
-                            state = picked != null ? "warn" : "error";
+                    }, "autotest-warp");
+                    wt.setDaemon(true);
+                    wt.start();
+                    wt.join(150_000);
+                    if (wt.isAlive()) {
+                        // завис — показываем, где именно (это и есть причина), и идём дальше
+                        StringBuilder st = new StringBuilder();
+                        for (StackTraceElement el : wt.getStackTrace()) {
+                            st.append("  at ").append(el).append("\n");
                         }
-                    } catch (Exception ex) {
-                        d.append("включение WARP: ").append(Http.human(ex)).append("\n");
-                        state = picked != null ? "warn" : "error";
-                    } finally {
-                        try {
-                            e.awgDisconnect();
-                            if (was) {
-                                e.connectFlow();
-                            }
-                        } catch (Exception ignored) {
-                            // вернуть как было — по возможности
+                        fd.append("ЗАВИС больше 2,5 минут при включении WARP внутри приложения. Где:\n").append(Text.shorten(st.toString(), 2500));
+                        fstate[0] = "error";
+                        wt.interrupt();
+                    }
+                    d.append(fd);
+                    state = fstate[0];
+                    try {
+                        e.awgDisconnect();
+                        if (was) {
+                            e.connectFlow();
                         }
+                    } catch (Exception ignored) {
+                        // вернуть как было — по возможности
                     }
                 }
                 if (picked == null && "ok".equals(state)) {

@@ -16,10 +16,14 @@ FILES = f"/sdcard/Android/data/{PKG}/files"
 OUT = os.environ.get("EMU_OUT", "/tmp/emu-out")
 
 
-def adb(*args: str, timeout: float = 300) -> str:
-    r = subprocess.run(["adb", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=timeout)
-    return (r.stdout or "") + (r.stderr or "")
+def adb(*args: str, timeout: float = 30) -> str:
+    """adb с коротким ожиданием: если эмулятор завис (например, весь его трафик ушёл в туннель), не ждём час."""
+    try:
+        r = subprocess.run(["adb", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
+        return (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired:
+        return "ADB_TIMEOUT"
 
 
 def pick_apk() -> str:
@@ -39,7 +43,7 @@ def main() -> int:
         print("Нет APK в apk/")
         return 1
     print("APK:", os.path.basename(apk))
-    out = adb("install", "-r", "-g", apk, timeout=600)
+    out = adb("install", "-r", "-g", apk, timeout=300)
     if "Success" not in out:
         print("APK не встал:", out[-500:])
         return 1
@@ -58,9 +62,18 @@ def main() -> int:
     print(adb("push", "/tmp/autotest.json", f"{FILES}/autotest.json").strip()[-200:])
     adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-n", ACTIVITY)
-    last, started, restarts = "", time.time(), 0
-    while time.time() - started < 2400:
+    last, started, restarts, stuck = "", time.time(), 0, 0
+    while time.time() - started < 1800:
         prog = adb("shell", "cat", f"{FILES}/autotest-progress.txt").strip()
+        if prog == "ADB_TIMEOUT":
+            stuck += 1
+            print(f"   [{int(time.time() - started)} с] эмулятор не отвечает adb ({stuck})", flush=True)
+            if stuck >= 8:
+                print("   ЭМУЛЯТОР ЗАВИС — прерываю", flush=True)
+                break
+            time.sleep(5)
+            continue
+        stuck = 0
         if prog and prog != last and "No such file" not in prog:
             print(f"   [{int(time.time() - started)} с] {prog}", flush=True)
             last = prog
@@ -75,9 +88,9 @@ def main() -> int:
         time.sleep(4)
     report = adb("shell", "cat", f"{FILES}/autotest-report.txt")
     rep_json = adb("shell", "cat", f"{FILES}/autotest-report.json")
-    crash = adb("logcat", "-d", "-b", "crash")
+    crash = adb("logcat", "-d", "-b", "crash", timeout=60)
     applog = adb("logcat", "-d", "-v", "time", "--pid", adb("shell", "pidof", PKG).strip() or "0")
-    full = adb("logcat", "-d", "-v", "time", "-b", "main,system")
+    full = adb("logcat", "-d", "-v", "time", "-b", "main,system", timeout=60)
     for name, text in (("report.txt", report), ("report.json", rep_json), ("crash.txt", crash),
                        ("app-logcat.txt", applog), ("logcat.txt", full)):
         with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
@@ -97,6 +110,8 @@ def main() -> int:
         bad.append("вылет приложения")
     if restarts:
         bad.append(f"приложение закрывалось {restarts} раз")
+    if stuck >= 8:
+        bad.append("эмулятор завис")
     print("\nИтог:", "всё в порядке" if not bad else "ОШИБКИ: " + "; ".join(bad))
     return 1 if bad else 0
 
