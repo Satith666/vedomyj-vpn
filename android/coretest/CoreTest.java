@@ -1965,6 +1965,66 @@ public class CoreTest {
             }
         });
 
+        test("Свой WARP в приложении (1.39.3): обманки подбирает ядро, туннель включается один раз, без опроса библиотеки", () -> {
+            final int[] starts = {0};
+            AwgFake fa = new AwgFake(tmpDir()) {
+                @Override
+                public void awgStart(String c) {
+                    starts[0]++;
+                    super.awgStart(c);
+                }
+
+                @Override
+                public long awgHandshake() {
+                    throw new AssertionError("опрос библиотеки туннеля при включении (из-за него падало приложение)");
+                }
+
+                @Override
+                public String awgStats() {
+                    throw new AssertionError("опрос библиотеки туннеля при включении");
+                }
+            };
+            Engine ea = engine(fa);
+            String priv = Warp.keypair(null)[0];
+            Map<String, Object> acct = Json.obj("private_key", priv, "peer", Warp.PEER_KEY, "v4", "172.16.0.2", "v6", "2606:4700:110:8a36::1");
+            ea.addServers(Links.awgLink(Warp.buildConf(acct, Warp.preset(0)), Warp.NAME));
+            waitIdle(ea);
+            Engine.WARP_PROBE = s -> Json.str(Json.map(Json.list(Json.map(s.outbound, "settings"), "peers").get(0)), "endpoint")
+                    .equals(Warp.PRESETS[3][0]);
+            Engine.WARP_TRACE = () -> fa.up && fa.conf.contains(Warp.PRESETS[3][0]);
+            try {
+                check(ea.ownWarp() != null, "свой WARP есть");
+                ea.awgConnect(ea.ownWarp().key());
+                waitIdle(ea);
+                check(fa.up && starts[0] == 1 && fa.conf.contains("Endpoint = " + Warp.PRESETS[3][0]),
+                        "включён один раз, с обманками, которые пропустили данные: " + starts[0] + "\n" + fa.conf);
+                String logs = String.join("\n", ea.logLines());
+                check(logs.contains("warp=on") && !logs.contains(priv), "в журнале — «данные идут», ключа нет");
+                ea.awgDisconnect();
+                // обманки запомнены для сети / только что подобраны — второй раз без перебора
+                Engine.WARP_PROBE = s -> { throw new AssertionError("повторный подбор"); };
+                ea.awgConnect(ea.ownWarp().key());
+                waitIdle(ea);
+                check(fa.up && starts[0] == 2 && fa.conf.contains(Warp.PRESETS[3][0]), "второе включение — те же обманки");
+                // Cloudflare не отвечает — туннель не дёргается, человеку понятная подсказка
+                ea.awgDisconnect();
+                Engine.WARP_TRACE = () -> false;
+                ea.awgConnect(ea.ownWarp().key());
+                waitIdle(ea);
+                check(starts[0] == 3 && String.join("\n", ea.logLines()).contains("Другие обманки"), "подсказка «Другие обманки»");
+                // «Другие обманки» — включается именно выбранный набор, а не запомненный
+                ea.awgDisconnect();
+                Map<String, Object> nx = ea.warpNext(ea.ownWarp().key());
+                ea.awgConnect(Json.str(nx, "key"));
+                waitIdle(ea);
+                check(fa.conf.equals(Json.str(nx, "conf")), "«Другие обманки» включают выбранный набор");
+            } finally {
+                Engine.WARP_PROBE = null;
+                Engine.WARP_TRACE = null;
+                ea.shutdown();
+            }
+        });
+
         test("Свой AmneziaWG на телефоне: включается внутри программы, один VPN за раз, «Выключить»", () -> {
             AwgFake fa = new AwgFake(tmpDir());
             Engine ea = engine(fa);

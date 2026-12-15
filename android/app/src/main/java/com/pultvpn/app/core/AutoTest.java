@@ -267,7 +267,6 @@ public final class AutoTest {
                                     }
                                 }
                                 boolean warpOn = trace.contains("warp=on") || trace.contains("warp=plus");
-                                fd.append("туннель: ").append(fe.awgStatsText()).append("\n");
                                 fd.append(!up ? "WARP (AmneziaWG в приложении) не включился\n" : warpOn
                                         ? "WARP включён в приложении: трафик идёт через Cloudflare (warp=on)\n"
                                         : "WARP включён, но трафик не через Cloudflare: " + Text.shorten(trace.replace('\n', ' '), 200) + "\n");

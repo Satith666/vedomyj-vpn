@@ -110,63 +110,37 @@ public final class Engine {
         }
     }
 
-    boolean awgStopGuarded(long maxMs) {
-        Thread t = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                ((AwgTunnel) p).awgStop();
-            }
-        }, "awg-stop");
-        t.setDaemon(true);
-        t.start();
-        try {
-            t.join(maxMs);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-        }
-        return !t.isAlive();
+    public String awgStatsText() {
+        return p instanceof AwgTunnel ? ((AwgTunnel) p).awgStats() : "";
     }
 
-    /** Включить туннель AmneziaWG с пределом времени: "" — включился, иначе причина (зависание — тоже). */
-    String awgStartGuarded(final String conf, long maxMs) {
-        final Exception[] err = {null};
-        Thread st = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    ((AwgTunnel) p).awgStart(conf);
-                } catch (Exception e) {
-                    err[0] = e;
-                }
-            }
-        }, "awg-start");
-        st.setDaemon(true);
-        st.start();
-        try {
-            st.join(maxMs);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-        }
-        if (st.isAlive()) {
-            return Text.t("туннель не ответил за " + (maxMs / 1000) + " с", "the tunnel didn't answer in " + (maxMs / 1000) + " s");
-        }
-        return err[0] == null ? "" : String.valueOf(err[0].getMessage());
-    }
+    /** Для тестов: проверка «трафик через Cloudflare» без сети. */
+    public static java.util.concurrent.Callable<Boolean> WARP_TRACE;
 
-    /** Ждём рукопожатия туннеля до maxMs; true — было (или библиотека не умеет сказать). */
-    boolean awgHandshakeWithin(long maxMs) {
-        if (!(p instanceof AwgTunnel)) {
-            return true;
-        }
+    /** Страница Cloudflare «trace» отвечает warp=on (через включённый туннель) за maxMs. */
+    boolean warpTraceOk(long maxMs) {
         long until = System.currentTimeMillis() + maxMs;
+        String[] urls = {"https://www.cloudflare.com/cdn-cgi/trace", "https://1.1.1.1/cdn-cgi/trace"};
+        int i = 0;
         while (System.currentTimeMillis() < until) {
-            long hs = ((AwgTunnel) p).awgHandshake();
-            if (hs != 0) {
-                return true;
+            try {
+                if (WARP_TRACE != null) {
+                    if (Boolean.TRUE.equals(WARP_TRACE.call())) {
+                        return true;
+                    }
+                } else {
+                    Http.Response r = Http.request(urls[i++ % urls.length], null, 5000, 0, 8192);
+                    String t = new String(r.body, "UTF-8");
+                    if (t.contains("warp=on") || t.contains("warp=plus")) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {
+                // туннель ещё поднимается или обманки не подошли — следующая попытка
             }
             try {
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
+                Thread.sleep(1000);
+            } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return false;
             }
@@ -174,9 +148,33 @@ public final class Engine {
         return false;
     }
 
-    public String awgStatsText() {
-        return p instanceof AwgTunnel ? ((AwgTunnel) p).awgStats() : "";
+    /** Обманки WARP для включения туннеля: запомненные для этой сети, иначе — подбор встроенным ядром. */
+    Map<String, Object> warpParamsForStart() {
+        if (warpUseConf) {
+            return null;  // человек сам выбрал «Другие обманки» — включаем ровно их
+        }
+        Map<String, Object> saved = warpSaved();
+        if (saved != null) {
+            return saved;
+        }
+        if (warpPicked != null && System.currentTimeMillis() - warpPickedAt < 120_000) {
+            return warpPicked;  // только что подобрали (например, проверка WARP перед включением)
+        }
+        warpPicked = null;
+        try {
+            warpPick();
+        } catch (Cancelled c) {
+            throw c;
+        } catch (RuntimeException e) {
+            log("WARP: подбор обманок не удался (" + e.getMessage() + ") — включаю с теми, что в конфиге.",
+                    "WARP: decoy pick failed (" + e.getMessage() + ") — turning on with the config's ones.");
+        }
+        return warpPicked;
     }
+
+    private volatile Map<String, Object> warpPicked;
+    private volatile long warpPickedAt;
+    private volatile boolean warpUseConf;
 
     private volatile String awgOnKey = "";
 
@@ -208,6 +206,13 @@ public final class Engine {
                 String conf = Json.str(info, "conf");
                 if (k.isEmpty() || conf.isEmpty()) {
                     throw new UserError(Text.t("Нет конфига AmneziaWG.", "No AmneziaWG config."));
+                }
+                if (Json.bool(info, "warp", false)) {
+                    // 1.39.3: обманки для этой сети — заранее, встроенным ядром (безопасно, без туннеля)
+                    Map<String, Object> pick = warpParamsForStart();
+                    if (pick != null) {
+                        conf = Warp.variant(conf, pick);
+                    }
                 }
                 if (!"off".equals(status())) { // одновременно работает только один VPN
                     disconnect();
@@ -251,30 +256,16 @@ public final class Engine {
                     log("AmneziaWG не включился: " + e.getMessage(), "AmneziaWG did not turn on: " + e.getMessage());
                     throw new UserError(Text.t("AmneziaWG не включился: ", "AmneziaWG did not turn on: ") + e.getMessage());
                 }
-                // 1.39.3: свой WARP — если Cloudflare не ответил на рукопожатие с этими обманками, сами пробуем
-                // следующие наборы (раньше туннель «включался», но данные не шли, и человек не понимал почему)
+                // 1.39.3: свой WARP — проверка без вызовов в библиотеку туннеля: страница Cloudflare «trace» через
+                // туннель. Раньше перебор обманок включал/выключал туннель и опрашивал его статистику — библиотека
+                // (Go) от этого падала вместе с приложением (SIGSEGV/SIGABRT). Обманки теперь подбираются заранее
+                // встроенным ядром (warpPick), а туннель включается один раз.
                 if (Json.bool(info, "warp", false)) {
-                    String wk = k;
-                    for (int tries = 0; tries < Warp.PRESETS.length && !awgHandshakeWithin(9000); tries++) {
-                        checkStop();
-                        if (!awgStopGuarded(15_000)) {
-                            break;  // туннель не выключился — второй поверх него не запускаем
-                        }
-                        Map<String, Object> next = warpNext(wk);
-                        wk = Json.str(next, "key");
-                        progress(Text.t("WARP: Cloudflare не ответил — пробую другие обманки: ", "WARP: Cloudflare didn't answer — trying other decoys: ")
-                                + Json.str(next, "label"));
-                        String why = awgStartGuarded(Json.str(next, "conf"), 30_000);
-                        if (!why.isEmpty()) {
-                            log("WARP: обманки «" + Json.str(next, "label") + "» не запустились: " + why,
-                                    "WARP: decoys “" + Json.str(next, "label") + "” did not start: " + why);
-                            break;
-                        }
-                    }
-                    k = wk;
-                    if (((AwgTunnel) p).awgHandshake() == 0) {
-                        log("WARP: Cloudflare не ответил ни с одним набором обманок — в этой сети WARP, похоже, закрыт.",
-                                "WARP: Cloudflare didn't answer with any decoy set — WARP seems blocked in this network.");
+                    if (warpTraceOk(12_000)) {
+                        log("WARP: данные идут через Cloudflare (warp=on).", "WARP: data goes through Cloudflare (warp=on).");
+                    } else {
+                        log("WARP: туннель включён, но Cloudflare не отвечает с этими обманками — нажми «Другие обманки» или проверь WARP в «Отладке».",
+                                "WARP: the tunnel is on, but Cloudflare doesn't answer with these decoys — press “Other decoys” or check WARP in “Debug”.");
                     }
                 }
                 awgOnKey = k;
@@ -5085,6 +5076,9 @@ public final class Engine {
             }
             if (ok) {
                 Map<String, Object> p = params != null ? params : Warp.currentParams(own.awgConf);
+                warpPicked = params;
+                warpPickedAt = System.currentTimeMillis();
+                warpUseConf = false;
                 String net = Json.bool(settings, "net_memory", true) ? netIdCached() : "";
                 if (!net.isEmpty() && p != null) {
                     synchronized (lock) {
@@ -5401,6 +5395,7 @@ public final class Engine {
         }
         saveSettings();
         saveServers();
+        warpUseConf = true;
         log("WARP: другие обманки — «" + Json.str(p, "label") + "».", "WARP: other decoys — “" + Json.str(p, "label") + "”.");
         changed();
         Map<String, Object> info = awgInfo(fresh.key());
