@@ -167,6 +167,12 @@ def main() -> int:
         print("\n=========== ВЫЛЕТЫ ===========")
         print(crash[-6000:])
         bad.append("вылет приложения")
+        # что сказала библиотека туннеля перед вылетом (Go пишет panic в журнал Android)
+        import re as _re
+        hits = [ln for ln in full.splitlines() if _re.search(
+            r"panic|fatal error|goroutine |AmneziaWG|GoBackend|awg|wireguard|libwg|UAPI|SIGABRT|tunnel", ln, _re.I)]
+        print("\n=========== ЖУРНАЛ ТУННЕЛЯ ПЕРЕД ВЫЛЕТОМ ===========")
+        print("\n".join(hits[-120:]))
     if restarts:
         bad.append(f"приложение закрывалось {restarts} раз")
     if stuck >= 8:
