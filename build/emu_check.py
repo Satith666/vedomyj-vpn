@@ -45,30 +45,13 @@ def pick_apk() -> str:
     return apks[0] if apks else ""
 
 
-def main() -> int:
-    os.makedirs(OUT, exist_ok=True)
-    apk = pick_apk()
-    if not apk:
-        print("Нет APK в apk/")
-        return 1
-    print("APK:", os.path.basename(apk))
-    out = adb("install", "-r", "-g", apk, timeout=300)
-    if "Success" not in out:
-        print("APK не встал:", out[-500:])
-        return 1
-    adb("shell", "appops", "set", PKG, "ACTIVATE_VPN", "allow")
-    adb("logcat", "-b", "all", "-c")
-    srv = json.load(open("/tmp/emu_server.json", encoding="utf-8"))
-    req = {"key": srv.get("key", ""), "links": "" if srv.get("key") else "\n".join(srv.get("links", [])),
-           "steps": []}
-    adb("shell", "am", "start", "-n", ACTIVITY)
-    for _ in range(40):
-        if "No such file" not in adb("shell", "ls", FILES):
-            break
-        time.sleep(1)
+def run_pass(req: dict, tag: str) -> tuple[str, str, int, int]:
+    """Один проход автопроверки: заказ → приложение → отчёт. → (отчёт текстом, JSON, перезапусков, зависаний adb)."""
+    adb("shell", "rm", "-f", f"{FILES}/autotest-report.txt", f"{FILES}/autotest-report.json",
+        f"{FILES}/autotest-progress.txt")
     with open("/tmp/autotest.json", "w", encoding="utf-8") as f:
         json.dump(req, f)
-    print(adb("push", "/tmp/autotest.json", f"{FILES}/autotest.json").strip()[-200:])
+    print(f"[{tag}]", adb("push", "/tmp/autotest.json", f"{FILES}/autotest.json").strip()[-200:])
     adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-n", ACTIVITY)
     last, started, restarts, stuck = "", time.time(), 0, 0
@@ -101,22 +84,82 @@ def main() -> int:
         time.sleep(4)
     report = adb("shell", "cat", f"{FILES}/autotest-report.txt")
     rep_json = adb("shell", "cat", f"{FILES}/autotest-report.json")
+    return report, rep_json, restarts, stuck
+
+
+def error_steps(rep_json: str) -> list[str]:
+    try:
+        return [s.get("title", "?") for s in json.loads(rep_json).get("steps", []) if s.get("state") == "error"]
+    except ValueError:
+        return ["отчёта нет — приложение не дописало его"]
+
+
+# 1.39.3: «как в России» — 1.1.1.1 и Google (вместе с их DNS) молча не отвечают, наружу DNS (порт 53) — только до
+# DNS Яндекса; свой DNS машины GitHub (168.63.129.16) и локальный — как DNS провайдера, он работает
+RU_RULES = [
+    "OUTPUT -d 1.1.1.1 -j DROP",
+    "OUTPUT -d 1.0.0.1 -j DROP",
+    "OUTPUT -d 8.8.8.8 -j DROP",
+    "OUTPUT -d 8.8.4.4 -j DROP",
+    "OUTPUT -p udp --dport 53 ! -d 77.88.8.8 -m addrtype ! --dst-type LOCAL -m iprange ! --dst-range 168.63.129.16-168.63.129.16 -j DROP",
+    "OUTPUT -p tcp --dport 53 ! -d 77.88.8.8 -m addrtype ! --dst-type LOCAL -m iprange ! --dst-range 168.63.129.16-168.63.129.16 -j DROP",
+]
+
+
+def ru_rules(on: bool) -> None:
+    for rule in RU_RULES:
+        subprocess.run(["sudo", "iptables", "-I" if on else "-D", *rule.split()], capture_output=True)
+
+
+def main() -> int:
+    os.makedirs(OUT, exist_ok=True)
+    apk = pick_apk()
+    if not apk:
+        print("Нет APK в apk/")
+        return 1
+    print("APK:", os.path.basename(apk))
+    out = adb("install", "-r", "-g", apk, timeout=300)
+    if "Success" not in out:
+        print("APK не встал:", out[-500:])
+        return 1
+    adb("shell", "appops", "set", PKG, "ACTIVATE_VPN", "allow")
+    adb("logcat", "-b", "all", "-c")
+    srv = json.load(open("/tmp/emu_server.json", encoding="utf-8"))
+    req = {"key": srv.get("key", ""), "links": "" if srv.get("key") else "\n".join(srv.get("links", [])),
+           "steps": []}
+    adb("shell", "am", "start", "-n", ACTIVITY)
+    for _ in range(40):
+        if "No such file" not in adb("shell", "ls", FILES):
+            break
+        time.sleep(1)
+    report, rep_json, restarts, stuck = run_pass(req, "обычная сеть")
+    bad = error_steps(rep_json)
+    print("\n=========== ОТЧЁТ ПРИЛОЖЕНИЯ ===========")
+    print(report)
+    # 2-й проход: сеть «как в России» — приложение не должно говорить «интернета нет», когда он есть
+    ru_report, ru_json = "", ""
+    if stuck < 8 and os.environ.get("EMU_RU", "1") == "1":
+        print("\n=========== ПРОХОД «КАК В РОССИИ» (закрыты 1.1.1.1, Google, чужой DNS) ===========", flush=True)
+        ru_rules(True)
+        try:
+            ru_report, ru_json, r2, s2 = run_pass({"steps": ["full", "dpi"]}, "как в России")
+        finally:
+            ru_rules(False)
+        restarts += r2
+        stuck = max(stuck, s2)
+        print(ru_report)
+        low = ru_report.lower()
+        for phrase in ("интернета нет даже без vpn", "no internet even without vpn", "dns телефона не отвечает",
+                       "the phone's dns doesn't answer", "ядро проверки не выходит в интернет напрямую"):
+            if phrase in low:
+                bad.append(f"«как в России»: приложение ошибочно пишет «{phrase}»")
     crash = adb("logcat", "-d", "-b", "crash", timeout=60)
     applog = adb("logcat", "-d", "-v", "time", "--pid", adb("shell", "pidof", PKG).strip() or "0")
     full = adb("logcat", "-d", "-v", "time", "-b", "main,system", timeout=60)
-    for name, text in (("report.txt", report), ("report.json", rep_json), ("crash.txt", crash),
-                       ("app-logcat.txt", applog), ("logcat.txt", full)):
+    for name, text in (("report.txt", report), ("report.json", rep_json), ("report-ru.txt", ru_report),
+                       ("report-ru.json", ru_json), ("crash.txt", crash), ("app-logcat.txt", applog), ("logcat.txt", full)):
         with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
             f.write(text)
-    print("\n=========== ОТЧЁТ ПРИЛОЖЕНИЯ ===========")
-    print(report)
-    bad = []
-    try:
-        for s in json.loads(rep_json).get("steps", []):
-            if s.get("state") == "error":
-                bad.append(s.get("title", "?"))
-    except ValueError:
-        bad.append("отчёта нет — приложение не дописало его")
     if crash.strip() and (PKG in crash or "FATAL" in crash):
         print("\n=========== ВЫЛЕТЫ ===========")
         print(crash[-6000:])

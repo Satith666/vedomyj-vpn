@@ -3421,6 +3421,16 @@ def t_debug_chain():
             debugchain._get = lambda url, port, timeout=8.0: (True, "")
             r = e.debug_run()
             check(not r["broken"] and r["items"][0]["state"] == "ok", f"всё в порядке: {r['verdict']}")
+            # 1.39.3: как в России — 1.1.1.1, Google и DNS Google закрыты, Яндекс и ВК открываются: интернет есть
+            debugchain._get = lambda url, port, timeout=8.0: ("1.1.1.1" not in url and "gstatic" not in url, "нет ответа")
+            debugchain._tcp = lambda h, p, timeout=6.0: (h != "8.8.8.8", 10)
+            debugchain.resolve_system = lambda h, timeout=6.0: (h == "ya.ru", "" if h == "ya.ru" else "нет ответа")
+            r = e.debug_run()
+            direct = next(x for x in r["items"] if x["step"] == "direct")
+            dns = next(x for x in r["items"] if x["step"] == "dns")
+            check(direct["state"] == "ok" and "ya.ru" in direct["detail"] and dns["state"] == "ok"
+                  and "www.gstatic.com" in dns["detail"], f"закрыты 1.1.1.1 и Google — интернет и DNS всё равно есть: {direct} {dns}")
+            debugchain._tcp = lambda h, p, timeout=6.0: (True, 10)
             # интернет по адресу есть, по имени нет — обрыв на DNS
             debugchain.resolve_system = lambda h, timeout=6.0: (False, "нет ответа")
             debugchain._get = lambda url, port, timeout=8.0: (url == debugchain.PROBE_IP, "" if url == debugchain.PROBE_IP else "DNS")

@@ -1870,6 +1870,28 @@ public class CoreTest {
             }
         });
 
+        test("Отладка (1.39.3): «интернета нет» — только если не ответил ни один адрес, DNS — два имени сразу", () -> {
+            String ok = subUrl().replace("/sub", "/site-ok");
+            String[] names = Engine.DBG_PROBE_NAMES;
+            String[][] tcp = Engine.DBG_PROBE_TCP;
+            String[] dns = Engine.DBG_DNS_HOSTS;
+            try {
+                Engine.DBG_PROBE_NAMES = new String[]{"http://127.0.0.1:1/closed", ok};
+                Engine.DBG_PROBE_TCP = new String[][]{{"127.0.0.1", "1"}};
+                Engine.DBG_DNS_HOSTS = new String[]{"localhost", "nothing.invalid"};
+                String[] n = Engine.dbgDirectName();
+                check(!n[0].isEmpty() && n[1].contains("127.0.0.1:1"), "один адрес закрыт, другой ответил: " + Arrays.toString(n));
+                String[] d = Engine.dbgDns();
+                check(d[0].equals("localhost") && d[1].contains("nothing.invalid"), "DNS: какие имена узнались: " + Arrays.toString(d));
+                Engine.DBG_PROBE_NAMES = new String[]{"http://127.0.0.1:1/closed"};
+                check(Engine.dbgDirectName()[0].isEmpty(), "ни один не ответил — «нет»");
+            } finally {
+                Engine.DBG_PROBE_NAMES = names;
+                Engine.DBG_PROBE_TCP = tcp;
+                Engine.DBG_DNS_HOSTS = dns;
+            }
+        });
+
         test("Короткий ключ Enigma (1.39.3): «+» узнаёт его как подписку, адрес — https с отпечатком", () -> {
             String key = "enigma://203.0.113.9:2097/AbCdEfGh23456789#q6urq6urq6urq6urq6urqw";
             check("subscription".equals(Share.kind(key)), "вид: " + Share.kind(key));
