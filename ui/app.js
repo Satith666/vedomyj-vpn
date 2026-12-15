@@ -4084,14 +4084,25 @@ const ACTIONS = {
   }),
   leak_test: () => act("leak_test"),
   debug_run: () => act("debug_run"),
-  async full_check_open() { const r = await act("full_check_open"); if (r.ok && r.text) toast(r.text, "ok", 5000); },
+  // 1.39.3: ответ действия лежит в r.result (раньше читали r.text — «Скопировать итог» и кнопки молчали)
+  async full_check_open() { const r = await act("full_check_open"); const x = (r.result || {}).text; if (r.ok && x) toast(x, "ok", 5000); },
   async debug_do(el) {
-    const r = await act("debug_action", { what: el.dataset.what });
-    if (r.ok && r.text) toast(r.text, "ok", 4000);
+    const what = el.dataset.what;
+    el.disabled = true;
+    const r = await act("debug_action", { what });
+    const x = (r.result || {}).text;
+    if (r.ok) {
+      toast(x || t("dbg_doing_" + what), "ok", 5000);
+      // через несколько секунд — снова по звеньям, чтобы было видно, помогло ли
+      setTimeout(() => act("debug_run", {}, { quiet: true }), what === "flush_dns" || what === "proxy_fix" ? 1500 : 9000);
+    } else {
+      el.disabled = false;
+    }
   },
   async debug_copy() {
     const r = await act("debug_report");
-    if (r.ok && r.text) { try { await navigator.clipboard.writeText(r.text); toast(t("dbg_copied"), "ok", 3000); } catch (_) { toast(r.text, "info", 15000); } }
+    const x = (r.result || {}).text;
+    if (r.ok && x) await copy(x, t("dbg_copied"));
   },
   app_update_check: () => act("app_update_check"),
   app_update_file: () => act("app_update_file"),
