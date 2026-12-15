@@ -4206,9 +4206,6 @@ def t_accel_warp():
             ok = works["warp"]  # вход ядра: YouTube уходит в WARP
         else:
             ok = e.zapret.running_name in works["zapret"] and e.zapret.alive()
-            if not ok and e.zapret.running_name in once and targets[0] == "youtube":
-                once.discard(e.zapret.running_name)  # 1.39.3: «через раз» — сработала один раз
-                ok = True
         return {t: {"ok": ok, "kbps": 900 if ok else 3, "detail": ""} for t in targets}
 
     def fake_probe(paths, servers, stop_event=None, exe=None, mask=None):
@@ -4352,6 +4349,9 @@ def t_dpi():
             ok = " ".join(e.byedpi.args) in works["byedpi"] and e.byedpi.alive()
         else:
             ok = e.zapret.running_name in works["zapret"] and e.zapret.alive()
+            if not ok and e.zapret.running_name in once:
+                once.discard(e.zapret.running_name)  # 1.39.3: «через раз» — сработала один раз
+                ok = True
         return {t: {"ok": ok, "kbps": 900 if ok else 3, "detail": "" if ok else "очень медленно — похоже на замедление"}
                 for t in targets}
 
