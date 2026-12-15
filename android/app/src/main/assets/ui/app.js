@@ -897,7 +897,11 @@
         const pass = $("#vpPass", sh);
         const r = go(pass.value, sh);
         pass.value = "";
-        if (r !== undefined) closeSheet();
+        if (r !== undefined) {
+          closeSheet();
+          // 1.39.3: видно, что нажатие принято — дальше ход работы в журнале и на карточке сервера
+          if (r !== false) toast(t("vps_started"), "info");
+        }
       });
       const first = $("input", sh);
       if (first) first.focus();
@@ -1748,7 +1752,15 @@
     },
     "dbg-run"() { if (act("debug_run", {}) !== undefined) poll(); },
     "dbg-full"() { if (act("debug_full", {}) !== undefined) poll(); },
-    "dbg-do"(el) { if (act("debug_action", { what: el.dataset.v }) !== undefined) poll(); },
+    "dbg-do"(el) {
+      const what = el.dataset.v;
+      if (act("debug_action", { what }) === undefined) return;
+      el.disabled = true;
+      toast(t("dbg_doing_" + what), "info");
+      // через несколько секунд — снова по звеньям, чтобы было видно, помогло ли
+      setTimeout(() => { act("debug_run", {}); poll(); }, 9000);
+      poll();
+    },
     "dbg-copy"() {
       const r = act("debug_report", {});
       if (r && r.text && act("copy", { text: r.text })) toast(t("dbg_copied"), "ok");
@@ -2018,8 +2030,8 @@
       poll();
     },
     "speed-test"() { act("speed_test"); poll(); },
-    "upload-pick"() { act("upload_pick"); poll(); },
-    "dpi-choose"(el) { act("dpi_set", { values: { dpi_strategy: el.dataset.id } }); poll(); },
+    "upload-pick"() { if (act("upload_pick")) toast(t("up_pick_started"), "info"); poll(); },
+    "dpi-choose"(el) { if (act("dpi_set", { values: { dpi_strategy: el.dataset.id } }) !== undefined) toast(t("dpi_chosen"), "ok"); poll(); },
     "dpi-save"() { if (act("dpi_set", { values: { dpi_custom: $("#dpiCustom").value } }) !== undefined) toast(t("saved_ok"), "ok"); },
     "log-refresh"() { VIEWS.log.load(); },
     "log-copy"() { if (act("copy", { text: $("#logBox").textContent })) toast(t("copied")); },
