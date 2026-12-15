@@ -55,7 +55,7 @@ def run_pass(req: dict, tag: str) -> tuple[str, str, int, int]:
     adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-n", ACTIVITY)
     last, started, restarts, stuck = "", time.time(), 0, 0
-    beat = started
+    beat = beat_change = started
     while time.time() - started < 1800:
         prog = adb("shell", "cat", f"{FILES}/autotest-progress.txt").strip()
         if prog == "ADB_TIMEOUT":
@@ -69,7 +69,10 @@ def run_pass(req: dict, tag: str) -> tuple[str, str, int, int]:
         stuck = 0
         if prog and prog != last and "No such file" not in prog:
             print(f"   [{int(time.time() - started)} с] {prog}", flush=True)
-            last, beat = prog, time.time()
+            last, beat, beat_change = prog, time.time(), time.time()
+        elif time.time() - beat_change > 420:
+            print(f"   [{int(time.time() - started)} с] шаг «{last}» идёт больше 7 минут — забираю отчёт (в нём стеки)", flush=True)
+            break
         elif time.time() - beat > 60:
             print(f"   [{int(time.time() - started)} с] …всё ещё: {last}", flush=True)
             beat = time.time()

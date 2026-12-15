@@ -110,6 +110,48 @@ public final class Engine {
         }
     }
 
+    void awgStopGuarded(long maxMs) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ((AwgTunnel) p).awgStop();
+            }
+        }, "awg-stop");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(maxMs);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Включить туннель AmneziaWG с пределом времени: "" — включился, иначе причина (зависание — тоже). */
+    String awgStartGuarded(final String conf, long maxMs) {
+        final Exception[] err = {null};
+        Thread st = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ((AwgTunnel) p).awgStart(conf);
+                } catch (Exception e) {
+                    err[0] = e;
+                }
+            }
+        }, "awg-start");
+        st.setDaemon(true);
+        st.start();
+        try {
+            st.join(maxMs);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+        if (st.isAlive()) {
+            return Text.t("туннель не ответил за " + (maxMs / 1000) + " с", "the tunnel didn't answer in " + (maxMs / 1000) + " s");
+        }
+        return err[0] == null ? "" : String.valueOf(err[0].getMessage());
+    }
+
     /** Ждём рукопожатия туннеля до maxMs; true — было (или библиотека не умеет сказать). */
     boolean awgHandshakeWithin(long maxMs) {
         if (!(p instanceof AwgTunnel)) {
@@ -214,16 +256,16 @@ public final class Engine {
                     String wk = k;
                     for (int tries = 0; tries < Warp.PRESETS.length && !awgHandshakeWithin(9000); tries++) {
                         checkStop();
-                        ((AwgTunnel) p).awgStop();
+                        awgStopGuarded(10_000);
                         Map<String, Object> next = warpNext(wk);
                         wk = Json.str(next, "key");
                         progress(Text.t("WARP: Cloudflare не ответил — пробую другие обманки: ", "WARP: Cloudflare didn't answer — trying other decoys: ")
                                 + Json.str(next, "label"));
-                        try {
-                            ((AwgTunnel) p).awgStart(Json.str(next, "conf"));
-                        } catch (Exception e) {
-                            log("WARP: обманки «" + Json.str(next, "label") + "» не запустились: " + e.getMessage(),
-                                    "WARP: decoys “" + Json.str(next, "label") + "” did not start: " + e.getMessage());
+                        String why = awgStartGuarded(Json.str(next, "conf"), 30_000);
+                        if (!why.isEmpty()) {
+                            log("WARP: обманки «" + Json.str(next, "label") + "» не запустились: " + why,
+                                    "WARP: decoys “" + Json.str(next, "label") + "” did not start: " + why);
+                            break;
                         }
                     }
                     k = wk;

@@ -40,6 +40,59 @@ public final class AutoTest {
         };
         out.put("started", System.currentTimeMillis());
         out.put("steps", steps);
+        // сторож: если шаг идёт дольше 5 минут — в отчёт стеки всех потоков приложения (где именно зависло)
+        final long[] stepAt = {System.currentTimeMillis()};
+        final String[] stepName = {""};
+        final List<Object> fsteps = steps;
+        final Progress inner = progress;
+        progress = new Progress() {
+            @Override
+            public void step(String text) {
+                stepAt[0] = System.currentTimeMillis();
+                stepName[0] = text;
+                inner.step(text);
+            }
+
+            @Override
+            public void partial(Map<String, Object> report) {
+                inner.partial(report);
+            }
+        };
+        final Thread watch = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean dumped = false;
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        Thread.sleep(10_000);
+                    } catch (InterruptedException ie) {
+                        return;
+                    }
+                    if (!dumped && System.currentTimeMillis() - stepAt[0] > 300_000) {
+                        dumped = true;
+                        StringBuilder b = new StringBuilder();
+                        for (Map.Entry<Thread, StackTraceElement[]> t : Thread.getAllStackTraces().entrySet()) {
+                            StackTraceElement[] st = t.getValue();
+                            boolean ours = false;
+                            for (StackTraceElement el : st) {
+                                ours |= el.getClassName().startsWith("com.pultvpn") || el.getClassName().startsWith("org.amnezia");
+                            }
+                            if (!ours) {
+                                continue;
+                            }
+                            b.append("== ").append(t.getKey().getName()).append(" (").append(t.getKey().getState()).append(")\n");
+                            for (int i = 0; i < Math.min(st.length, 25); i++) {
+                                b.append("  at ").append(st[i]).append("\n");
+                            }
+                        }
+                        fsteps.add(item("hang", "error", "ЗАВИСЛО на шаге «" + stepName[0] + "» больше 5 минут",
+                                Text.shorten(b.toString(), 12000), stepAt[0]));
+                    }
+                }
+            }
+        }, "autotest-watch");
+        watch.setDaemon(true);
+        watch.start();
         String key = Json.str(req, "key").trim();
         String links = Json.str(req, "links").trim();
         List<Object> only = Json.list(req, "steps");
@@ -198,7 +251,7 @@ public final class AutoTest {
                         public void run() {
                             try {
                                 fe.awgConnect(fw.key());
-                                waitIdle(fe, 60_000);
+                                waitIdle(fe, 180_000);  // с перебором обманок включение идёт дольше
                                 boolean up = !fe.awgOn().isEmpty();
                                 String trace = "";
                                 if (up) {
@@ -229,7 +282,7 @@ public final class AutoTest {
                     }, "autotest-warp");
                     wt.setDaemon(true);
                     wt.start();
-                    wt.join(150_000);
+                    wt.join(240_000);
                     if (wt.isAlive()) {
                         // завис — показываем, где именно (это и есть причина), и идём дальше
                         StringBuilder st = new StringBuilder();
@@ -331,6 +384,7 @@ public final class AutoTest {
         List<String> log = e.logLines();
         out.put("log", new ArrayList<Object>(log.subList(Math.max(0, log.size() - 150), log.size())));
         out.put("finished", System.currentTimeMillis());
+        watch.interrupt();
         return out;
     }
 
