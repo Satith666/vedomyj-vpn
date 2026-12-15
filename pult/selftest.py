@@ -1626,6 +1626,8 @@ def t_stop_preempt():
 @case("1.35.1: адаптер TUN остался от прошлого раза — помощник убирает его, TUN включается со второй попытки")
 def t_tun_adapter_taken():
     from pult import tun as tunmod, admin_helper
+    check(tunmod.adapter_taken("Xray TUN: app/proxyman/inbound: failed to start proxy > proxy/tun: unable to set ips > The object already exists."),
+          "1.39.3: адрес TUN занят старым адаптером — тоже убрать и включить заново")
     check(tunmod.adapter_taken("Xray TUN: app/proxyman/inbound: failed to start proxy > Cannot create a file when that file already exists."),
           "ошибка Wintun узнаётся")
     check(tunmod.adapter_taken("Failed to setup adapter (problem code: 0x1F, ntstatus: 0xC0000035)") and not tunmod.adapter_taken("timeout"),

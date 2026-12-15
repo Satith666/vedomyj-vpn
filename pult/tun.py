@@ -43,8 +43,10 @@ ADAPTER = "VedomyjVPN"
 def adapter_taken(error: str) -> bool:
     """1.35.1: адаптер с таким именем уже есть (остался от прошлого запуска) — Wintun не может создать новый."""
     low = (error or "").lower()
+    # 1.39.3: «unable to set ips > The object already exists» — адрес 172.19.0.1 остался у старого адаптера
     return any(x in low for x in ("cannot create a file when that file already exists", "0x000000b7", "0xc0000035",
-                                  "failed to setup adapter", "уже существует"))
+                                  "failed to setup adapter", "уже существует", "the object already exists",
+                                  "unable to set ips", "0x00001392"))
 # адаптеры туннелей (свой TUN, WireGuard/AmneziaWG, OpenVPN, другие VPN) — не «настоящая» сеть для zapret
 TUNNEL_RX = "Wintun|WireGuard|AmneziaWG|TAP-Windows|OpenVPN|sing-box|Tunnel"
 V4_ADDR = "172.19.0.1/30"

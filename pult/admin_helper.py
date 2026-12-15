@@ -37,7 +37,11 @@ TUN_CLEANUP_PS = (
     "$ids += (Get-PnpDevice -Class Net | Where-Object { -not $_.Present -and $_.InstanceId -like 'SWD\\WINTUN\\*' "
     "-and $_.FriendlyName -match 'Enigma|VEDOMYJ|Vedomyj|Xray|sing-box|tun2proxy|Wintun' }).InstanceId; "
     "$ids | Where-Object { $_ } | Sort-Object -Unique | ForEach-Object { & pnputil.exe /remove-device \"$_\" | Out-Null; "
-    "Write-Output $_ }")
+    "Write-Output $_ }; "
+    # 1.39.3: адреса TUN (постоянные константы программы), оставшиеся у старого или чужого адаптера, —
+    # иначе новый адаптер не получает адрес: «unable to set ips > The object already exists»
+    "Get-NetIPAddress -IPAddress '172.19.0.1','fdfe:dcba:9876::1' | ForEach-Object { "
+    "Remove-NetIPAddress -InputObject $_ -Confirm:$false; Write-Output ('ROOT\\IP\\' + $_.InterfaceAlias) }")
 
 
 def pid_alive(pid: int) -> bool:
