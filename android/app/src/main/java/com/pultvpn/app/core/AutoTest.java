@@ -199,14 +199,29 @@ public final class AutoTest {
                     {"Google", "https://www.google.com/generate_204"}};
             int ok = 0;
             StringBuilder d = new StringBuilder();
+            waitIdle(e, 60_000);  // фоновые задачи после подключения (проверка серверов) — не мешают замеру
             for (String[] site : sites) {
-                try {
-                    Http.Response r = Http.request(site[1], null, 15000, e.appPortForTest(), 1 << 20);
-                    boolean good = r.status > 0 && r.status < 500;
-                    ok += good ? 1 : 0;
-                    d.append(good ? "✓ " : "✗ ").append(site[0]).append(" — ответ ").append(r.status).append("\n");
-                } catch (Exception ex) {
-                    d.append("✗ ").append(site[0]).append(" — ").append(Http.human(ex)).append("\n");
+                String why = "";
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        Http.Response r = Http.request(site[1], null, 15000, e.appPortForTest(), 1 << 20);
+                        boolean good = r.status > 0 && r.status < 500;
+                        ok += good ? 1 : 0;
+                        why = "";
+                        d.append(good ? "✓ " : "✗ ").append(site[0]).append(" — ответ ").append(r.status)
+                                .append(attempt > 0 ? " (со 2-й попытки)" : "").append("\n");
+                        break;
+                    } catch (Exception ex) {
+                        why = Http.human(ex) + " [VPN: " + Json.str(e.state(), "status") + "]";
+                        try {
+                            Thread.sleep(2000);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+                if (!why.isEmpty()) {
+                    d.append("✗ ").append(site[0]).append(" — ").append(why).append("\n");
                 }
             }
             steps.add(item("sites", ok == sites.length ? "ok" : ok == 0 ? "error" : "warn",
