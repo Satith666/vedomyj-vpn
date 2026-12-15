@@ -53,6 +53,11 @@ def main() -> int:
     if pres:
         r = vps.parse_proto_result(pres)
         links += [ln for _k, ln in vps.make_proto_links(EMU_HOST, r, uid, dial, pw, "CI · Свой протокол")]
+        # только для CI: эмулятор приходит на эту машину через lo, мимо PREROUTING внешнего интерфейса, где сервер
+        # перенаправляет блок «прыжков» UDP на свой порт, — повторяем перенаправление для локальных пакетов
+        if r.get("hop") and r.get("udp"):
+            sh(f"iptables -t nat -I OUTPUT -o lo -p udp --dport {r['hop']}:{r['hop'] + 999} "
+               f"-j REDIRECT --to-ports {r['udp']}")
         print("Свой протокол: ok")
     else:
         print("Свой протокол не поставился:", perr)
