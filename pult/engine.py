@@ -4333,6 +4333,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             servers += self.ranked_pool()[:limit]
         except Exception:
             pass
+        # 1.39.3: и AmneziaWG/WARP (их нет в пуле «Авто») — чтобы zapret не трогал их UDP рядом с туннелем
+        servers += [s for s in self.servers if s.engine == "awg"][:limit]
         ips, names = set(), set()
         for srv in servers:
             h = (srv.address or "").strip("[]")
