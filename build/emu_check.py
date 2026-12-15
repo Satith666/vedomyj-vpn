@@ -145,12 +145,13 @@ def main() -> int:
         print("\n=========== ПРОХОД «КАК В РОССИИ» (закрыты 1.1.1.1, Google, чужой DNS) ===========", flush=True)
         ru_rules(True)
         try:
-            ru_report, ru_json, r2, s2 = run_pass({"steps": ["full", "dpi"]}, "как в России")
+            ru_report, ru_json, r2, s2 = run_pass({"steps": ["connect", "sites", "full", "dpi"]}, "как в России")
         finally:
             ru_rules(False)
         restarts += r2
         stuck = max(stuck, s2)
         print(ru_report)
+        bad += [f"«как в России»: {t}" for t in error_steps(ru_json)]
         low = ru_report.lower()
         for phrase in ("интернета нет даже без vpn", "no internet even without vpn", "dns телефона не отвечает",
                        "the phone's dns doesn't answer", "ядро проверки не выходит в интернет напрямую"):
