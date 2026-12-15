@@ -103,6 +103,32 @@ public final class Engine {
         default String awgStats() {
             return "";
         }
+
+        /** Время последнего рукопожатия (мс от 1970), 0 — не было, -1 — неизвестно (старая библиотека). */
+        default long awgHandshake() {
+            return -1;
+        }
+    }
+
+    /** Ждём рукопожатия туннеля до maxMs; true — было (или библиотека не умеет сказать). */
+    boolean awgHandshakeWithin(long maxMs) {
+        if (!(p instanceof AwgTunnel)) {
+            return true;
+        }
+        long until = System.currentTimeMillis() + maxMs;
+        while (System.currentTimeMillis() < until) {
+            long hs = ((AwgTunnel) p).awgHandshake();
+            if (hs != 0) {
+                return true;
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
     }
 
     public String awgStatsText() {
@@ -181,6 +207,30 @@ public final class Engine {
                     awgOnKey = "";
                     log("AmneziaWG не включился: " + e.getMessage(), "AmneziaWG did not turn on: " + e.getMessage());
                     throw new UserError(Text.t("AmneziaWG не включился: ", "AmneziaWG did not turn on: ") + e.getMessage());
+                }
+                // 1.39.3: свой WARP — если Cloudflare не ответил на рукопожатие с этими обманками, сами пробуем
+                // следующие наборы (раньше туннель «включался», но данные не шли, и человек не понимал почему)
+                if (Json.bool(info, "warp", false)) {
+                    String wk = k;
+                    for (int tries = 0; tries < Warp.PRESETS.length && !awgHandshakeWithin(9000); tries++) {
+                        checkStop();
+                        ((AwgTunnel) p).awgStop();
+                        Map<String, Object> next = warpNext(wk);
+                        wk = Json.str(next, "key");
+                        progress(Text.t("WARP: Cloudflare не ответил — пробую другие обманки: ", "WARP: Cloudflare didn't answer — trying other decoys: ")
+                                + Json.str(next, "label"));
+                        try {
+                            ((AwgTunnel) p).awgStart(Json.str(next, "conf"));
+                        } catch (Exception e) {
+                            log("WARP: обманки «" + Json.str(next, "label") + "» не запустились: " + e.getMessage(),
+                                    "WARP: decoys “" + Json.str(next, "label") + "” did not start: " + e.getMessage());
+                        }
+                    }
+                    k = wk;
+                    if (((AwgTunnel) p).awgHandshake() == 0) {
+                        log("WARP: Cloudflare не ответил ни с одним набором обманок — в этой сети WARP, похоже, закрыт.",
+                                "WARP: Cloudflare didn't answer with any decoy set — WARP seems blocked in this network.");
+                    }
                 }
                 awgOnKey = k;
                 synchronized (lock) {

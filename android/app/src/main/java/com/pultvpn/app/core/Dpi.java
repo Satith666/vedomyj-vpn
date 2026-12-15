@@ -223,8 +223,10 @@ public final class Dpi {
         return m;
     }
 
-    /** Медленнее этого (кбит/с) большая страница — «замедлено». */
-    public static final long MIN_KBPS = 1500;
+    /** Медленнее этого (кбит/с) большая страница — «замедлено». 1.39.3: было 1500 — в замер входят соединение и ответ
+     *  сервера, и страница YouTube из обычной сети (без всякого замедления) качалась на 1–1,4 Мбит/с: годные способы
+     *  отбрасывались. Замедление ТСПУ — это десятки кбит/с или обрыв. */
+    public static final long MIN_KBPS = 400;
 
     /** Открываются ли сервисы через вход 127.0.0.1:proxyPort: {"youtube": {ok, kbps, detail}, …}. */
     public static Map<String, Object> check(int proxyPort, List<String> targets, int timeoutMs) {

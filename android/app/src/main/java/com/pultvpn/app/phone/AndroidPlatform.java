@@ -134,6 +134,30 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
     }
 
     @Override
+    public long awgHandshake() {
+        org.amnezia.awg.backend.GoBackend b = awgBackend;
+        if (b == null) {
+            return 0;
+        }
+        try {
+            Object st = b.getStatistics(awgTunnel);
+            Object pr = st.getClass().getMethod("peers").invoke(st);
+            Object[] peers = pr instanceof Object[] ? (Object[]) pr
+                    : pr instanceof java.util.Collection ? ((java.util.Collection<?>) pr).toArray() : new Object[0];
+            long hs = 0;
+            for (Object key : peers) {
+                Object ps = st.getClass().getMethod("peer", key.getClass()).invoke(st, key);
+                if (ps != null) {
+                    hs = Math.max(hs, (Long) ps.getClass().getMethod("latestHandshakeEpochMillis").invoke(ps));
+                }
+            }
+            return hs;
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    @Override
     public String awgStats() {
         org.amnezia.awg.backend.GoBackend b = awgBackend;
         if (b == null) {
