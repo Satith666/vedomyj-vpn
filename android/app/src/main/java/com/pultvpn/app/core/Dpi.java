@@ -119,7 +119,7 @@ public final class Dpi {
         if (s.isByeDpi()) {
             // 1.39.3: адрес сайта узнаёт ядро своим DNS (targetStrategy) и отдаёт ByeDPI готовый IP —
             // отдельной программе ByeDPI на Android узнать имя сайта не у кого
-            return Json.obj("tag", tag, "protocol", "socks", "targetStrategy", "UseIPv4", "settings", Json.obj("servers",
+            return Json.obj("tag", tag, "protocol", "socks", "settings", Json.obj("servers",
                     Json.arr(Json.obj("address", "127.0.0.1", "port", (long) byedpiPort))));
         }
         return outbound(s, tag, coreVersion);
@@ -131,7 +131,7 @@ public final class Dpi {
             ob.put("settings", Json.obj());
             // 1.39.3: в Xray 26 адрес для freedom узнаётся по sockopt.domainStrategy (settings.domainStrategy
             // устарел); без этого на Android ядро спрашивает системный DNS, которого у него нет, — «время вышло»
-            ob.put("streamSettings", Json.obj("sockopt", Json.obj("TcpNoDelay", true, "domainStrategy", "UseIPv4"), "finalmask",
+            ob.put("streamSettings", Json.obj("sockopt", Json.obj("TcpNoDelay", true), "finalmask",
                     Json.obj("tcp", Json.arr(Json.obj("type", "fragment", "settings", Json.obj("packets", s.packets,
                             "lengths", Json.arr(s.length), "delays", Json.arr(s.interval)))))));
         } else {
@@ -147,8 +147,7 @@ public final class Dpi {
 
     /** Простой выход «напрямую, без хитростей» — для контрольной проверки. */
     public static Map<String, Object> plainOutbound() {
-        return Json.obj("tag", "out", "protocol", "freedom", "settings", Json.obj("domainStrategy", "UseIPv4"),
-                "streamSettings", Json.obj("sockopt", Json.obj("domainStrategy", "UseIPv4")));
+        return Json.obj("tag", "out", "protocol", "freedom", "settings", Json.obj());
     }
 
     /** Временное ядро для проверки: вход HTTP 127.0.0.1:port → этот выход. 1.39.3: адреса сайтов ядро узнаёт
@@ -161,13 +160,18 @@ public final class Dpi {
     public static Map<String, Object> testConfig(Map<String, Object> out, int port, Map<String, Object> hosts) {
         Map<String, Object> ob = Json.copy(out);
         ob.put("tag", "out");
+        // 1.39.3: только во временном ядре проверки (основное подключение не трогаем): адрес сайта ядро узнаёт само —
+        // у freedom через sockopt.domainStrategy (Xray 26), у socks к ByeDPI через targetStrategy
         if ("freedom".equals(Json.str(ob, "protocol"))) {
-            Map<String, Object> st = Json.map(ob, "settings");
-            st = st == null ? new LinkedHashMap<String, Object>() : Json.copy(st);
-            if (!st.containsKey("domainStrategy")) {
-                st.put("domainStrategy", "UseIPv4");
-            }
-            ob.put("settings", st);
+            Map<String, Object> ss = Json.map(ob, "streamSettings");
+            ss = ss == null ? new LinkedHashMap<String, Object>() : Json.copy(ss);
+            Map<String, Object> so = Json.map(ss, "sockopt");
+            so = so == null ? new LinkedHashMap<String, Object>() : Json.copy(so);
+            so.put("domainStrategy", "UseIPv4");
+            ss.put("sockopt", so);
+            ob.put("streamSettings", ss);
+        } else if ("socks".equals(Json.str(ob, "protocol"))) {
+            ob.put("targetStrategy", "UseIPv4");
         }
         return Json.obj("log", Json.obj("loglevel", "none"),
                 "dns", hosts == null || hosts.isEmpty()
