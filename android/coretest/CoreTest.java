@@ -542,10 +542,10 @@ public class CoreTest {
     }
 
     static void waitIdle(Engine e) throws Exception {
-        long end = System.currentTimeMillis() + 20000;
+        long end = System.currentTimeMillis() + 60000;  // на машинах GitHub фоновые проверки идут дольше
         Thread.sleep(30);
         while (e.busy()) {
-            if (System.currentTimeMillis() > end) throw new AssertionError("задача не закончилась за 20 с");
+            if (System.currentTimeMillis() > end) throw new AssertionError("задача не закончилась за 60 с");
             Thread.sleep(20);
         }
     }
