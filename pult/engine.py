@@ -4558,7 +4558,15 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self.settings["zapret_tested_at"] = time.time()
                 self.save()
                 self.notify("dpi")
-        best = results[0] if results and dpi.score(results[0])[0] > 0 else None
+        def _zapret_once(st: dict) -> dict:
+            try:
+                self._start_zapret(st["name"])
+                time.sleep(1.5)
+                return self._check_dpi_path(None)
+            finally:
+                self.zapret.stop()
+
+        best = self._dpi_confirm(results, _zapret_once, "zapret")
         if not best:
             self.log("Ни одна стратегия zapret не помогла — YouTube и Discord пойдут через VPN.")
             if was:
@@ -4603,7 +4611,13 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                 self.settings["byedpi_tested_at"] = time.time()
                 self.save()
                 self.notify("dpi")
-        best = results[0] if results and dpi.score(results[0])[0] > 0 else None
+        def _byedpi_once(st: dict) -> dict:
+            try:
+                return self._check_dpi_path(self.byedpi.start(st["args"]))
+            finally:
+                self.byedpi.stop()
+
+        best = self._dpi_confirm(results, _byedpi_once, "ByeDPI")
         if best:
             self.settings["byedpi_strategy"] = best["args"]
             if self.settings.get("byedpi_role") == "off":
@@ -4615,6 +4629,25 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log("Ни одна стратегия ByeDPI не помогла.")
         self.start_dpi()
         return best
+
+    def _dpi_confirm(self, results: list, once, what: str) -> dict | None:
+        """1.39.3: лучшую стратегию проверяем ещё раз — у провайдера способ часто срабатывает через раз,
+        и выбранный «на удачу» потом не работает. Не подтвердилась — следующая (до 4); ни одна — лучшая из
+        первого круга, как раньше."""
+        good = [r for r in results if dpi.score(r)[0] > 0]
+        for r in good[:4]:
+            self.check_stop()
+            self.progress(f"Подбираю стратегию {what}: перепроверяю «{r['name']}»")
+            try:
+                again = once(r)
+            except dpi.DpiAdminError:
+                raise
+            except dpi.DpiError:
+                again = {}
+            if again and dpi.score({"name": r["name"], **again})[0] > 0:
+                return r
+            self.log(f"Стратегия {what} «{r['name']}» сработала только раз из двух — пропускаю.")
+        return good[0] if good else None
 
     def _remember_network(self, which: str, value: str) -> None:
         key = self._net_id()  # 1.29: по роутеру, а не по внешнему IP (он менялся — стратегии «забывались»)

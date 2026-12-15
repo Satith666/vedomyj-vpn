@@ -9259,8 +9259,8 @@ public final class Engine {
         List<Object> results = new ArrayList<Object>();
         Dpi.Strategy best = null;
         long bestKbps = -1;
-        int bestCount = 0;
         boolean bestDiscord = true;
+        List<Object[]> cands = new ArrayList<Object[]>();
         int i = 0;
         List<Dpi.Strategy> all = Dpi.available(byedpiAvailable());
         for (Dpi.Strategy s : all) {
@@ -9280,16 +9280,47 @@ public final class Engine {
                 }
             }
             results.add(Json.obj("id", s.id, "ok", ok, "kbps", kbps, "detail", why.toString()));
-            // при равной пользе ByeDPI лучше дробления ядра: приёмов больше, переживает смену оборудования провайдера
-            int count = Dpi.okCount(res);
-            if (ok && (best == null || count > bestCount
-                    || (count == bestCount && kbps > bestKbps * (s.isByeDpi() && !best.isByeDpi() ? 0.8 : 1.0)))) {
-                best = s;
-                bestKbps = kbps;
-                bestCount = count;
+            if (ok) {
                 Map<String, Object> dc = Json.map(res, "discord");
-                bestDiscord = dc == null || Json.bool(dc, "ok", false);
+                cands.add(new Object[]{s, kbps, Dpi.okCount(res), dc == null || Json.bool(dc, "ok", false)});
             }
+        }
+        // при равной пользе ByeDPI лучше дробления ядра: приёмов больше, переживает смену оборудования провайдера
+        Collections.sort(cands, new Comparator<Object[]>() {
+            @Override
+            public int compare(Object[] a, Object[] b) {
+                int ca = (Integer) a[2], cb = (Integer) b[2];
+                if (ca != cb) {
+                    return cb - ca;
+                }
+                double ka = (Long) a[1] * (((Dpi.Strategy) a[0]).isByeDpi() ? 1.25 : 1.0);
+                double kb = (Long) b[1] * (((Dpi.Strategy) b[0]).isByeDpi() ? 1.25 : 1.0);
+                return Double.compare(kb, ka);
+            }
+        });
+        // 1.39.3: проверка победителя ещё раз — у провайдера способ часто срабатывает через раз, а выбранный
+        // «на удачу» потом не работает (в проверке на эмуляторе так и было); не подтвердился — следующий
+        for (int c = 0; c < cands.size() && c < 4 && best == null; c++) {
+            checkStop();
+            Dpi.Strategy s = (Dpi.Strategy) cands.get(c)[0];
+            progress(Text.t("Подбираю обход замедления: перепроверяю «", "Finding a throttling bypass: re-checking “") + s.title()
+                    + Text.t("»", "”"));
+            Map<String, Object> again = dpiTest(s, 8000);
+            if (Dpi.allOk(again)) {
+                best = s;
+                long k2 = Json.num(Json.map(again, "youtube"), "kbps", -1);
+                long k1 = (Long) cands.get(c)[1];
+                bestKbps = k1 > 0 && k2 > 0 ? Math.min(k1, k2) : Math.max(k1, k2);
+                bestDiscord = (Boolean) cands.get(c)[3];
+            } else {
+                log("Обход замедления: «" + s.ru + "» сработал только раз из двух — пропускаю.",
+                        "Throttling bypass: “" + s.en + "” worked only once in two tries — skipping.");
+            }
+        }
+        if (best == null && !cands.isEmpty()) { // ни один не подтвердился — лучший из первого круга (как раньше)
+            best = (Dpi.Strategy) cands.get(0)[0];
+            bestKbps = (Long) cands.get(0)[1];
+            bestDiscord = (Boolean) cands.get(0)[3];
         }
         boolean was = dpiActive();
         String old = Json.str(settings, "dpi_strategy");
@@ -10980,6 +11011,15 @@ public final class Engine {
                     "VPN is off — the «core» and «through VPN» steps were not checked"), "", "", ""));
         } else {
             String vErr = dbgGet(DBG_PROBE_NAME, appPort, 10000);
+            if (!vErr.isEmpty() && isOn()) {
+                // ядро могло как раз перезапускаться (новый способ обхода, список сайтов) — ещё раз через пару секунд
+                try {
+                    Thread.sleep(2500);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+                vErr = dbgGet(DBG_PROBE_NAME, appPort, 10000);
+            }
             if (vErr.isEmpty()) {
                 Map<String, Object> d = dataCheck(appPort);
                 items.add(Json.bool(d, "ok", false)
@@ -11078,6 +11118,11 @@ public final class Engine {
             Map<String, Object> res = dpiTest(dpiStrategy(), 8000);
             Map<String, Object> yt = Json.map(res, "youtube");
             boolean ok = yt != null && Json.bool(yt, "ok", false);
+            if (!ok) { // способ может срабатывать через раз — вторая попытка, чтобы не пугать зря
+                res = dpiTest(dpiStrategy(), 8000);
+                yt = Json.map(res, "youtube");
+                ok = yt != null && Json.bool(yt, "ok", false);
+            }
             items.add(dbgItem("dpi", ok ? "ok" : "warn", ok ? Text.t("YouTube без VPN: работает («" + dpiStrategy().ru + "»)",
                             "YouTube without VPN: works (“" + dpiStrategy().en + "”)")
                             : Text.t("YouTube без VPN не открывается", "YouTube without VPN doesn't open"),

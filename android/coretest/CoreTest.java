@@ -345,6 +345,7 @@ public class CoreTest {
         public boolean vpnAlive() { return alive; }
 
         final Set<String> dpiWorks = Collections.synchronizedSet(new HashSet<String>()); // какие способы обхода «помогают»
+        final Set<String> dpiOnce = Collections.synchronizedSet(new HashSet<String>()); // помогают только один раз («через раз»)
         final Set<String> deadProxies = Collections.synchronizedSet(new HashSet<String>());
         volatile boolean plainBlocked;
         final List<String> testCores = new CopyOnWriteArrayList<String>();
@@ -372,7 +373,7 @@ public class CoreTest {
                     if (Json.str(Json.map(Json.map(ob, "settings"), "fragment"), "length").equals(len)) id = st.id;
                 }
                 if (!"plain".equals(what)) {
-                    works = dpiWorks.contains(id);
+                    works = dpiWorks.contains(id) || dpiOnce.remove(id);
                     what = "dpi:" + id;
                 }
             } else {
@@ -1785,10 +1786,12 @@ public class CoreTest {
             ed.connect();
             waitIdle(ed);
             fd.dpiWorks.add("tls_10");
+            fd.dpiOnce.addAll(Arrays.asList("tls_100", "tls_1", "tls_slow"));  // срабатывают только раз
             check(ed.dpiPick(), "подбор запущен");
             waitIdle(ed);
             check("tls_10".equals(Json.str(ed.settings, "dpi_strategy")) && Json.bool(ed.settings, "dpi_ok", false),
-                    "подобран рабочий способ: " + Json.str(ed.settings, "dpi_strategy"));
+                    "подобран рабочий способ, а не сработавший «через раз»: " + Json.str(ed.settings, "dpi_strategy"));
+            fd.dpiOnce.clear();
             check(Json.list(ed.settings, "dpi_results").size() == Dpi.available(false).size(), "проверены все способы (ByeDPI в этой сборке нет)");
             waitIdle(ed);
             String cfg = fd.lastConfig;

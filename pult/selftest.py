@@ -4206,6 +4206,9 @@ def t_accel_warp():
             ok = works["warp"]  # вход ядра: YouTube уходит в WARP
         else:
             ok = e.zapret.running_name in works["zapret"] and e.zapret.alive()
+            if not ok and e.zapret.running_name in once and targets[0] == "youtube":
+                once.discard(e.zapret.running_name)  # 1.39.3: «через раз» — сработала один раз
+                ok = True
         return {t: {"ok": ok, "kbps": 900 if ok else 3, "detail": ""} for t in targets}
 
     def fake_probe(paths, servers, stop_event=None, exe=None, mask=None):
@@ -4340,6 +4343,7 @@ def t_dpi():
     orig_check = engmod.dpi.check_targets
     orig_release, orig_dl_z, orig_dl_b = dpi.latest_release, dpi.download_zapret, dpi.download_byedpi
     works = {"zapret": {"general (ALT2)"}, "byedpi": {"--split 1+s --tlsrec 1+s"}}
+    once = {"general"}
 
     def fake_check(socks_port=None, targets=("youtube", "discord"), timeout=8.0, checks=None):
         if socks_port:
@@ -4361,7 +4365,8 @@ def t_dpi():
         check(names == ["general", "general (ALT)", "general (ALT2)"], f"список стратегий zapret: {names}")
 
         best = e.pick_zapret()
-        check(best and best["name"] == "general (ALT2)", f"подбор zapret выбрал не ту стратегию: {best}")
+        check(best and best["name"] == "general (ALT2)" and not once,
+              f"подбор zapret выбрал не ту стратегию (или сработавшую «через раз»): {best}")
         check(e.dpi_mode == "zapret" and e.zapret.alive(), "после подбора zapret должен работать")
         with open(e.dpi_paths.winws + ".args", encoding="utf-8") as f:
             check("--mark=general_(ALT2)" in f.read(), "winws запущен не с той стратегией")
