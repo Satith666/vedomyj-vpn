@@ -2000,6 +2000,13 @@ public class CoreTest {
                         "включён один раз, с обманками, которые пропустили данные: " + starts[0] + "\n" + fa.conf);
                 String logs = String.join("\n", ea.logLines());
                 check(logs.contains("warp=on") && !logs.contains(priv), "в журнале — «данные идут», ключа нет");
+                boolean threw = false;
+                try {
+                    ea.dpiPickFlow(false);
+                } catch (Engine.UserError ex) {
+                    threw = ex.getMessage().contains("AmneziaWG");
+                }
+                check(threw, "подбор обхода при включённом AmneziaWG — понятный отказ (иначе замер шёл бы через туннель)");
                 ea.awgDisconnect();
                 // обманки запомнены для сети / только что подобраны — второй раз без перебора
                 Engine.WARP_PROBE = s -> { throw new AssertionError("повторный подбор"); };

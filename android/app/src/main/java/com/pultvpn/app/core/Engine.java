@@ -9227,7 +9227,22 @@ public final class Engine {
         }
     }
 
+    /** 1.39.3: подбор обхода и замеры «напрямую» не имеют смысла, пока трафик приложения забирает туннель AmneziaWG. */
+    private boolean awgBlocks(boolean quiet, String ru, String en) {
+        if (awgOn().isEmpty()) {
+            return false;
+        }
+        if (quiet) {
+            return true;
+        }
+        throw new UserError(Text.t(ru + " Сейчас включён AmneziaWG/WARP внутри приложения — весь трафик идёт через него, и замер покажет не то. Выключи его и запусти снова.",
+                en + " AmneziaWG/WARP is on inside the app — all traffic goes through it, so the result would be wrong. Turn it off and run again."));
+    }
+
     public void dpiPickFlow(boolean quiet) {
+        if (awgBlocks(quiet, "Подбор обхода не начат.", "Bypass tuning not started.")) {
+            return;
+        }
         progress(Text.t("Подбираю обход замедления: проверяю, открываются ли обычные сайты", "Finding a bypass: checking that ordinary sites open"));
         String control = dpiControl();
         if (!control.isEmpty()) {
@@ -10852,6 +10867,13 @@ public final class Engine {
         List<Object> items = new ArrayList<Object>();
         Map<String, Object> dev = p instanceof DeviceInfo ? ((DeviceInfo) p).deviceInfo() : new LinkedHashMap<String, Object>();
         boolean on = isOn();
+        if (!awgOn().isEmpty()) {
+            // 1.39.3: туннель AmneziaWG/WARP внутри приложения забирает и трафик самого приложения
+            items.add(dbgItem("awg", "warn", Text.t("Включён AmneziaWG/WARP внутри приложения", "AmneziaWG/WARP is on inside the app"),
+                    Text.t("Проверки «без VPN» сейчас идут через этот туннель — их итог про туннель, а не про сеть.",
+                            "The “without VPN” checks now go through this tunnel — their result is about the tunnel, not the network."),
+                    Text.t("Для проверки сети выключи AmneziaWG и запусти снова.", "To check the network, turn AmneziaWG off and run again."), ""));
+        }
         // 1–2. интернет без VPN: по адресу и по имени (своё приложение идёт мимо своего VPN)
         String[] ipR = dbgDirectIp();
         String[] nameR = dbgDirectName();
@@ -11250,6 +11272,7 @@ public final class Engine {
     }
 
     void uploadPickFlow(double seconds) {
+        awgBlocks(false, "Замер выгрузки не начат.", "Upload test not started.");
         List<Server> top = new ArrayList<Server>();
         for (Server s : ranked()) {
             if (top.size() < UPLOAD_PICK_COUNT) {
