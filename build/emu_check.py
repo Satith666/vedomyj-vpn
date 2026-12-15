@@ -17,13 +17,22 @@ OUT = os.environ.get("EMU_OUT", "/tmp/emu-out")
 
 
 def adb(*args: str, timeout: float = 30) -> str:
-    """adb с коротким ожиданием: если эмулятор завис (например, весь его трафик ушёл в туннель), не ждём час."""
-    try:
-        r = subprocess.run(["adb", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout)
-        return (r.stdout or "") + (r.stderr or "")
-    except subprocess.TimeoutExpired:
-        return "ADB_TIMEOUT"
+    """adb с коротким ожиданием: если эмулятор завис, не ждём час. Вывод — во временный файл, а не в канал:
+    сервер adb, запущенный этим вызовом, держит канал открытым, и subprocess.run ждал бы его вечно."""
+    import tempfile
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen(["adb", *args], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, 9)
+            except OSError:
+                p.kill()
+            return "ADB_TIMEOUT"
+        out.seek(0)
+        return out.read().decode("utf-8", "replace")
 
 
 def pick_apk() -> str:

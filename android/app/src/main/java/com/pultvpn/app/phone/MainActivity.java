@@ -399,6 +399,12 @@ public final class MainActivity extends Activity {
                                 public void step(String text) {
                                     write(progF, text);
                                 }
+
+                                @Override
+                                public void partial(java.util.Map<String, Object> rep) {
+                                    write(new java.io.File(dir, "autotest-report.txt"), "(отчёт не закончен — проверка ещё шла)\n\n"
+                                            + com.pultvpn.app.core.AutoTest.text(rep));
+                                }
                             });
                     rep.put("app", BuildConfig.VERSION_NAME);
                     rep.put("android", android.os.Build.VERSION.RELEASE);

@@ -17,11 +17,27 @@ public final class AutoTest {
 
     public interface Progress {
         void step(String text);
+
+        /** Отчёт после каждого шага — если дальше всё зависнет, уже сделанное не пропадёт. */
+        default void partial(Map<String, Object> report) {
+        }
     }
 
     public static Map<String, Object> run(Engine e, Map<String, Object> req, Progress progress) {
-        List<Object> steps = new ArrayList<Object>();
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        final Map<String, Object> out = new LinkedHashMap<String, Object>();
+        final Progress prog = progress;
+        List<Object> steps = new ArrayList<Object>() {
+            @Override
+            public boolean add(Object o) {
+                boolean r = super.add(o);
+                try {
+                    prog.partial(out);
+                } catch (RuntimeException ignored) {
+                    // отчёт — помощник
+                }
+                return r;
+            }
+        };
         out.put("started", System.currentTimeMillis());
         out.put("steps", steps);
         String key = Json.str(req, "key").trim();
