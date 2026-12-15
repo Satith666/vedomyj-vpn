@@ -173,10 +173,13 @@ public final class Dpi {
         } else if ("socks".equals(Json.str(ob, "protocol"))) {
             ob.put("targetStrategy", "UseIPv4");
         }
+        // DNS ядра: обычный (UDP 53), а если его режут или перехватывают — DoH по адресу напрямую (https+local)
+        List<Object> dnsServers = Json.arr("77.88.8.8", "1.1.1.1", "https+local://1.1.1.1/dns-query",
+                "https+local://8.8.8.8/dns-query", "https+local://77.88.8.8/dns-query");
         return Json.obj("log", Json.obj("loglevel", "none"),
                 "dns", hosts == null || hosts.isEmpty()
-                        ? Json.obj("queryStrategy", "UseIPv4", "servers", Json.arr("77.88.8.8", "1.1.1.1", "8.8.8.8"))
-                        : Json.obj("queryStrategy", "UseIPv4", "hosts", hosts, "servers", Json.arr("77.88.8.8", "1.1.1.1", "8.8.8.8")),
+                        ? Json.obj("queryStrategy", "UseIPv4", "servers", dnsServers)
+                        : Json.obj("queryStrategy", "UseIPv4", "hosts", hosts, "servers", dnsServers),
                 "inbounds", Json.arr(Json.obj("tag", "in", "listen", "127.0.0.1", "port", port, "protocol", "http",
                         "settings", Json.obj())),
                 "outbounds", Json.arr(ob),

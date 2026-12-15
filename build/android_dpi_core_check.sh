@@ -13,6 +13,9 @@ $J Dump dpitest 20804 tls_10 hosts > /tmp/dpi_tls_hosts.json
 sudo cp -L /etc/resolv.conf /tmp/resolv.bak
 sudo rm -f /etc/resolv.conf
 echo "nameserver 127.0.0.2" | sudo tee /etc/resolv.conf >/dev/null
+# и обычный DNS (порт 53) наружу закрыт — как у провайдеров, которые его режут: остаётся только DoH ядра
+sudo iptables -I OUTPUT -p udp --dport 53 ! -d 127.0.0.0/8 -j REJECT
+sudo iptables -I OUTPUT -p tcp --dport 53 ! -d 127.0.0.0/8 -j REJECT
 fail=0
 for n in plain_nohosts:20801 plain_hosts:20802 tls_nohosts:20803 tls_hosts:20804; do
   name=${n%%:*}; port=${n##*:}
@@ -28,5 +31,7 @@ for n in plain_nohosts:20801 plain_hosts:20802 tls_nohosts:20803 tls_hosts:20804
   fi
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
 done
+sudo iptables -D OUTPUT -p udp --dport 53 ! -d 127.0.0.0/8 -j REJECT
+sudo iptables -D OUTPUT -p tcp --dport 53 ! -d 127.0.0.0/8 -j REJECT
 sudo rm -f /etc/resolv.conf; sudo cp /tmp/resolv.bak /etc/resolv.conf
 exit $fail
