@@ -165,30 +165,49 @@ public final class AutoTest {
                 }
                 d.append(picked != null ? "обманки подобраны — данные через WARP (ядро Xray) идут\n"
                         : "ни один набор обманок не пропустил данные (ядро Xray)\n");
-                // включение WARP самим приложением (AmneziaWG внутри приложения)
+                // включение WARP самим приложением (AmneziaWG внутри приложения): трафик телефона идёт в туннель,
+                // проверка — страница Cloudflare «trace» должна сказать warp=on
                 boolean was = e.isOn();
-                String method = Json.str(e.settings, "conn_method", "auto");
-                try {
-                    e.setMethod("awg");
-                    e.connectFlow();
-                    Map<String, Object> dc = e.isOn() ? e.dataNow() : null;
-                    boolean data = dc != null && Json.bool(dc, "ok", false);
-                    d.append(data ? "подключение через WARP: данные идут (" + Json.num(dc, "ms", 0) + " мс)\n"
-                            : "подключение через WARP: " + (dc == null ? "не подключилось" : "данные не идут — " + Json.str(dc, "error")) + "\n");
-                    if (!data) {
-                        state = picked != null ? "warn" : "error";
-                    }
-                } catch (Exception ex) {
-                    d.append("подключение через WARP: ").append(Http.human(ex)).append("\n");
-                    state = picked != null ? "warn" : "error";
-                } finally {
+                if (!e.awgInApp()) {
+                    d.append("в этой сборке нет своего AmneziaWG\n");
+                    state = "warn";
+                } else {
                     try {
-                        e.setMethod(method.isEmpty() ? "auto" : method);
-                        if (was) {
-                            e.connectFlow();
+                        e.awgConnect(w.key());
+                        waitIdle(e, 60_000);
+                        boolean up = !e.awgOn().isEmpty();
+                        String trace = "";
+                        if (up) {
+                            Thread.sleep(1500);
+                            for (int i = 0; i < 3 && !trace.contains("warp="); i++) {
+                                try {
+                                    Http.Response r = Http.request("https://www.cloudflare.com/cdn-cgi/trace", null, 15000, 0, 8192);
+                                    trace = new String(r.body, "UTF-8");
+                                } catch (Exception ex) {
+                                    trace = Http.human(ex);
+                                    Thread.sleep(2000);
+                                }
+                            }
                         }
-                    } catch (Exception ignored) {
-                        // вернуть как было — по возможности
+                        boolean warpOn = trace.contains("warp=on") || trace.contains("warp=plus");
+                        d.append(!up ? "WARP (AmneziaWG в приложении) не включился\n" : warpOn
+                                ? "WARP включён в приложении: трафик идёт через Cloudflare (warp=on)\n"
+                                : "WARP включён, но трафик не через Cloudflare: " + Text.shorten(trace.replace('\n', ' '), 200) + "\n");
+                        if (!warpOn) {
+                            state = picked != null ? "warn" : "error";
+                        }
+                    } catch (Exception ex) {
+                        d.append("включение WARP: ").append(Http.human(ex)).append("\n");
+                        state = picked != null ? "warn" : "error";
+                    } finally {
+                        try {
+                            e.awgDisconnect();
+                            if (was) {
+                                e.connectFlow();
+                            }
+                        } catch (Exception ignored) {
+                            // вернуть как было — по возможности
+                        }
                     }
                 }
                 if (picked == null && "ok".equals(state)) {
