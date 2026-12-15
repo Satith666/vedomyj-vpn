@@ -362,6 +362,29 @@ def crashes(env: dict) -> str:
     return out.strip() if PKG in out or "FATAL" in out else ""
 
 
+def pc_note() -> str:
+    """1.39.3: что на самом компьютере может исказить проверку: эмулятор ходит в интернет через сеть ПК, поэтому
+    включённый VPN компьютера (свой TUN, Twingate и т.п.) меняет итог прямых проверок «без VPN»."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from pult import conflicts
+        names = sorted({conflicts.VPN_EXES[p["name"]] for p in conflicts.processes(tuple(conflicts.VPN_EXES))})
+        own = conflicts._ps("Get-NetAdapter -Name 'VedomyjVPN' -ErrorAction SilentlyContinue | "
+                            "Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.Name }").strip()
+        other = conflicts.vpn_adapters()
+    except Exception:  # noqa: BLE001 — заметка необязательна
+        return ""
+    lines = []
+    if own:
+        lines.append("Enigma на этом ПК включена в режиме TUN — интернет эмулятора шёл через VPN компьютера.")
+    if names or other:
+        lines.append("На этом ПК работают другие VPN или похожие программы: " + ", ".join(names or other) + ".")
+    if not lines:
+        return ""
+    return ("ВНИМАНИЕ (компьютер):\n" + "\n".join("  " + x for x in lines)
+            + "\n  Проверки «без VPN» в отчёте — про сеть компьютера с ними. Для честной проверки сети выключи их и запусти снова.\n\n")
+
+
 def main(argv: list[str]) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -400,7 +423,7 @@ def main(argv: list[str]) -> int:
         adb(env, "logcat", "-b", "crash", "-c")
         report = autotest(env, key)
         crash = crashes(env)
-        text = report + ("\n\n--- вылеты приложения (Android) ---\n" + crash if crash else "\n\nВылетов приложения не было.")
+        text = pc_note() + report + ("\n\n--- вылеты приложения (Android) ---\n" + crash if crash else "\n\nВылетов приложения не было.")
         if key:
             text = text.replace(key, "<ключ>")
         desk = os.path.join(os.path.expanduser("~"), "Desktop")
