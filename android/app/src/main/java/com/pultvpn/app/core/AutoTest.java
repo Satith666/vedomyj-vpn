@@ -228,6 +228,41 @@ public final class AutoTest {
                     "Сайты через VPN: " + ok + " из " + sites.length, d.toString().trim(), t0));
         }
 
+        // 3б2. 1.39.3: каждый сервер по очереди (основной вход, XHTTP, свой протокол TCP/HTTP/HTTPS/UDP/QUIC) —
+        // переключение на ходу и данные через него; затем снова автовыбор
+        if (want(only, "each") && e.isOn()) {
+            progress.step("Переключаю серверы по очереди");
+            long t0 = System.currentTimeMillis();
+            StringBuilder d = new StringBuilder();
+            int ok = 0;
+            int n = 0;
+            for (Object o : servers(e)) {
+                Map<String, Object> srv = Json.map(o);
+                String sk = Json.str(srv, "key");
+                String proto = (Json.str(srv, "protocol") + " " + Json.str(srv, "kind")).toLowerCase();
+                if (sk.isEmpty() || proto.contains("awg") || proto.contains("amnezia") || proto.contains("wireguard")
+                        || Json.str(srv, "name").contains("WARP") || !Json.bool(srv, "usable", true)) {
+                    continue;
+                }
+                n++;
+                e.select(sk);
+                waitIdle(e, 60_000);
+                boolean cur = false;
+                for (Object x : servers(e)) {
+                    cur |= sk.equals(Json.str(Json.map(x), "key")) && Json.bool(Json.map(x), "current", false);
+                }
+                Map<String, Object> dc = e.isOn() ? e.dataNow() : Json.obj("ok", false, "error", "VPN выключился");
+                boolean good = cur && Json.bool(dc, "ok", false);
+                ok += good ? 1 : 0;
+                d.append(good ? "✓ " : "✗ ").append(Json.str(srv, "name")).append(good ? " — " + Json.num(dc, "ms", 0) + " мс"
+                        : " — " + (cur ? Json.str(dc, "error") : "не переключился")).append("\n");
+            }
+            e.select("");
+            waitIdle(e, 60_000);
+            steps.add(item("each", n == 0 ? "skip" : ok == n ? "ok" : ok == 0 ? "error" : "warn",
+                    "Каждый сервер по очереди: данные идут через " + ok + " из " + n, d.toString().trim(), t0));
+        }
+
         // 3в. WARP: создать (если нет), подобрать обманки, подключиться через WARP и проверить данные
         if (want(only, "warp")) {
             progress.step("WARP: создаю и проверяю");
@@ -347,7 +382,29 @@ public final class AutoTest {
                         d.append(Json.bool(r, "ok", false) ? "✓ " : "✗ ").append(Json.str(r, "id")).append(" — ")
                                 .append(Json.str(r, "detail")).append("\n");
                     }
-                    steps.add(item("dpi", ok ? "ok" : "warn", ok ? "Обход подобран: " + Json.str(e.settings, "dpi_strategy")
+                    String state = ok ? "ok" : "warn";
+                    if (ok && e.isOn() && Json.bool(e.dataNow(), "ok", false)) {
+                        // 1.39.3: обход вместе с VPN — YouTube идёт через выход «обход», остальное через сервер; оба
+                        // должны открываться (ядро после подбора перезапускается — ждём)
+                        waitIdle(e, 60_000);
+                        for (String[] site : new String[][]{{"YouTube", "https://www.youtube.com/"}, {"Telegram", "https://telegram.org/"}}) {
+                            String r = "";
+                            for (int a = 0; a < 2 && !r.startsWith("ответ"); a++) {
+                                try {
+                                    r = "ответ " + Http.request(site[1], null, 15000, e.appPortForTest(), 1 << 20).status;
+                                } catch (Exception ex) {
+                                    r = Http.human(ex);
+                                    Thread.sleep(2000);
+                                }
+                            }
+                            boolean good = r.startsWith("ответ");
+                            d.append(good ? "✓ " : "✗ ").append("вместе с VPN: ").append(site[0]).append(" — ").append(r).append("\n");
+                            if (!good) {
+                                state = "error";
+                            }
+                        }
+                    }
+                    steps.add(item("dpi", state, ok ? "Обход подобран: " + Json.str(e.settings, "dpi_strategy")
                             : "Ни один способ обхода не помог", d.toString().trim(), t0));
                 }
             } catch (Exception ex) {

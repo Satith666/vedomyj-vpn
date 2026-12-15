@@ -1912,7 +1912,7 @@ public class CoreTest {
                 fa.dpiWorks.add("tls_10");
                 Map<String, Object> req = new HashMap<String, Object>();
                 req.put("links", link("fast1.example.com", "Первый") + "\n" + link("fast2.example.com", "Второй"));
-                req.put("steps", new ArrayList<Object>(Arrays.asList("import", "servers", "connect", "dpi")));
+                req.put("steps", new ArrayList<Object>(Arrays.asList("import", "servers", "connect", "each", "dpi")));
                 final List<String> prog = new ArrayList<String>();
                 final List<String> parts = new ArrayList<String>();
                 Map<String, Object> rep = AutoTest.run(ea, req, new AutoTest.Progress() {
@@ -1936,6 +1936,9 @@ public class CoreTest {
                 check(states.toString().contains("import=ok") && states.toString().contains("servers=ok")
                         && txt.contains("VPN подключён") && states.toString().contains("dpi=ok"), states + "\n" + txt);
                 check(prog.size() >= 4 && txt.contains("[ OK ] Серверы отвечают: 2 из 2"), txt);
+                check(txt.contains("Каждый сервер по очереди: данные идут через") && txt.contains("из 2")
+                        && txt.contains("✗ Второй") || txt.contains("✓ Второй"), txt);  // данные в имитации не идут — важно, что перебрал оба
+                check(Json.bool(ea.settings, "autopilot", false), "после перебора — снова автовыбор");
             } finally {
                 ea.shutdown();
             }
