@@ -77,7 +77,7 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
     /** Какая сеть под VPN: Wi-Fi (и открытый ли он — Android 12+), мобильная или другая. */
     // ---------- 1.30: свой AmneziaWG — официальная библиотека туннеля Amnezia (собрана из исходников) ----------
 
-    private org.amnezia.awg.backend.GoBackend awgBackend;
+    private volatile org.amnezia.awg.backend.GoBackend awgBackend;
     private final org.amnezia.awg.backend.Tunnel awgTunnel = new org.amnezia.awg.backend.Tunnel() {
         @Override
         public String getName() {
@@ -100,31 +100,51 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
         }
     }
 
+    // 1.39.3: туннель AmneziaWG — под своим замком, а «работает ли» — без замка (флаг). Раньше всё было под замком
+    // всего AndroidPlatform: если включение зависало внутри библиотеки, на этом же замке вставали опрос состояния
+    // из окна (окно «лагало», Android закрывал приложение как «не отвечает») и выключение.
+    private final Object awgLock = new Object();
+    private volatile boolean awgUp;
+
     @Override
-    public synchronized void awgStart(String conf) throws Exception {
-        if (awgBackend == null) {
-            awgBackend = new org.amnezia.awg.backend.GoBackend(ctx);
+    public void awgStart(String conf) throws Exception {
+        synchronized (awgLock) {
+            if (awgBackend == null) {
+                awgBackend = new org.amnezia.awg.backend.GoBackend(ctx);
+            }
+            org.amnezia.awg.config.Config c = org.amnezia.awg.config.Config.parse(
+                    new java.io.ByteArrayInputStream(conf.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.UP, c);
+            awgUp = true;
         }
-        org.amnezia.awg.config.Config c = org.amnezia.awg.config.Config.parse(
-                new java.io.ByteArrayInputStream(conf.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.UP, c);
     }
 
     @Override
-    public synchronized void awgStop() {
-        if (awgBackend != null) {
-            try {
-                awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.DOWN, null);
-            } catch (Exception ignored) {
-                // уже выключен
+    public void awgStop() {
+        awgUp = false;
+        synchronized (awgLock) {
+            if (awgBackend != null) {
+                try {
+                    awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.DOWN, null);
+                } catch (Exception ignored) {
+                    // уже выключен
+                }
             }
         }
     }
 
     @Override
-    public synchronized boolean awgRunning() {
+    public boolean awgRunning() {
+        org.amnezia.awg.backend.GoBackend b = awgBackend;
+        if (!awgUp || b == null) {
+            return false;
+        }
         try {
-            return awgBackend != null && awgBackend.getState(awgTunnel) == org.amnezia.awg.backend.Tunnel.State.UP;
+            boolean up = b.getState(awgTunnel) == org.amnezia.awg.backend.Tunnel.State.UP;
+            if (!up) {
+                awgUp = false;
+            }
+            return up;
         } catch (Exception e) {
             return false;
         }

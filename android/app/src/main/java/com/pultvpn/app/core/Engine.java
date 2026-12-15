@@ -134,9 +134,41 @@ public final class Engine {
                 if (!"off".equals(status())) { // одновременно работает только один VPN
                     disconnect();
                 }
+                // 1.39.3: включение — в отдельном потоке с пределом 40 с: если библиотека туннеля зависнет, программа
+                // не встанет вместе с ней (раньше: «лагает» и закрывается как «не отвечает»)
+                final Exception[] err = {null};
+                final String fconf = conf;
+                Thread st = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            ((AwgTunnel) p).awgStart(fconf);
+                        } catch (Exception e) {
+                            err[0] = e;
+                        }
+                    }
+                }, "awg-start");
+                st.setDaemon(true);
+                st.start();
                 try {
-                    ((AwgTunnel) p).awgStart(conf);
-                } catch (Exception e) {
+                    st.join(40_000);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+                if (st.isAlive()) {
+                    awgOnKey = "";
+                    StringBuilder where = new StringBuilder();
+                    for (StackTraceElement el : st.getStackTrace()) {
+                        where.append(el).append(" ← ");
+                    }
+                    errors().record("bug", "AmneziaWG: включение зависло дольше 40 с", "", where.toString(), "awgStart");
+                    log("AmneziaWG не включился: библиотека туннеля зависла больше 40 с.",
+                            "AmneziaWG did not turn on: the tunnel library hung for more than 40 s.");
+                    throw new UserError(Text.t("AmneziaWG не включился: туннель не ответил за 40 секунд. Попробуй ещё раз или другой сервер.",
+                            "AmneziaWG did not turn on: the tunnel didn't answer in 40 seconds. Try again or another server."));
+                }
+                if (err[0] != null) {
+                    Exception e = err[0];
                     awgOnKey = "";
                     log("AmneziaWG не включился: " + e.getMessage(), "AmneziaWG did not turn on: " + e.getMessage());
                     throw new UserError(Text.t("AmneziaWG не включился: ", "AmneziaWG did not turn on: ") + e.getMessage());
@@ -155,8 +187,22 @@ public final class Engine {
 
     public void awgDisconnect() {
         if (p instanceof AwgTunnel && !awgOnKey.isEmpty()) {
-            ((AwgTunnel) p).awgStop();
-            log("AmneziaWG выключен.", "AmneziaWG is off.");
+            // выключение — тоже с пределом: зависшая библиотека не должна держать программу
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    ((AwgTunnel) p).awgStop();
+                }
+            }, "awg-stop");
+            t.setDaemon(true);
+            t.start();
+            try {
+                t.join(15_000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            log(t.isAlive() ? "AmneziaWG: выключение не ответило за 15 с." : "AmneziaWG выключен.",
+                    t.isAlive() ? "AmneziaWG: turning off didn't answer in 15 s." : "AmneziaWG is off.");
         }
         awgOnKey = "";
         changed();

@@ -72,6 +72,7 @@ def main() -> int:
     adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-n", ACTIVITY)
     last, started, restarts, stuck = "", time.time(), 0, 0
+    beat = started
     while time.time() - started < 1800:
         prog = adb("shell", "cat", f"{FILES}/autotest-progress.txt").strip()
         if prog == "ADB_TIMEOUT":
@@ -85,7 +86,10 @@ def main() -> int:
         stuck = 0
         if prog and prog != last and "No such file" not in prog:
             print(f"   [{int(time.time() - started)} с] {prog}", flush=True)
-            last = prog
+            last, beat = prog, time.time()
+        elif time.time() - beat > 60:
+            print(f"   [{int(time.time() - started)} с] …всё ещё: {last}", flush=True)
+            beat = time.time()
         if prog == "Готово":
             break
         if not adb("shell", "pidof", PKG).strip() and time.time() - started > 30:
