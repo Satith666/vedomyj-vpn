@@ -110,8 +110,12 @@ RU_RULES = [
 
 
 def ru_rules(on: bool) -> None:
+    # только для эмулятора (он работает от этого пользователя): «заграничный» сервер на той же машине работает от
+    # root и должен ходить в интернет как раньше — иначе он сам не узнаёт адреса сайтов, и проверка серверов врёт
+    owner = ["-m", "owner", "--uid-owner", str(os.getuid())]
     for rule in RU_RULES:
-        subprocess.run(["sudo", "iptables", "-I" if on else "-D", *rule.split()], capture_output=True)
+        parts = rule.split()
+        subprocess.run(["sudo", "iptables", "-I" if on else "-D", parts[0], *owner, *parts[1:]], capture_output=True)
 
 
 def main() -> int:
