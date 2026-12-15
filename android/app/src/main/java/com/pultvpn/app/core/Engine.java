@@ -10547,6 +10547,136 @@ public final class Engine {
 
     static final String DBG_PROBE_NAME = "http://www.gstatic.com/generate_204";
     static final String DBG_PROBE_IP = "http://1.1.1.1/cdn-cgi/trace";
+    // 1.39.3: в России 1.1.1.1 и Google бывают закрыты — «интернета нет» говорим, только если не ответил НИ ОДИН адрес:
+    // российские и зарубежные, по имени и по адресу (адрес — соединение TCP с DNS Яндекса и Google). В самопроверке подменяются.
+    public static String[] DBG_PROBE_NAMES = {"http://ya.ru/", DBG_PROBE_NAME, "http://vk.com/"};
+    public static String[][] DBG_PROBE_TCP = {{"77.88.8.8", "53"}, {"8.8.8.8", "53"}};
+    public static String[] DBG_DNS_HOSTS = {"ya.ru", "www.gstatic.com"};
+
+    /** Одна из параллельных проверок: "" — прошла, иначе ошибка. */
+    interface DbgProbe {
+        String run();
+    }
+
+    /** Несколько проверок сразу. → {кто ответил (через запятую), ошибки остальных}; пусто в [0] — никто. */
+    static String[] dbgFirst(final String[] names, final DbgProbe[] probes, long timeoutMs) {
+        final String[] res = new String[probes.length];
+        List<Thread> ts = new ArrayList<Thread>();
+        for (int i = 0; i < probes.length; i++) {
+            final int k = i;
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        res[k] = probes[k].run();
+                    } catch (RuntimeException e) {
+                        res[k] = String.valueOf(e.getMessage());
+                    }
+                }
+            }, "dbg-probe");
+            t.setDaemon(true);
+            t.start();
+            ts.add(t);
+        }
+        long until = System.currentTimeMillis() + timeoutMs;
+        for (Thread t : ts) {
+            try {
+                t.join(Math.max(1, until - System.currentTimeMillis()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        StringBuilder ok = new StringBuilder();
+        StringBuilder bad = new StringBuilder();
+        for (int i = 0; i < probes.length; i++) {
+            String r = res[i] == null ? Text.t("нет ответа", "no answer") : res[i];
+            if (r.isEmpty()) {
+                ok.append(ok.length() > 0 ? ", " : "").append(names[i]);
+            } else {
+                bad.append(bad.length() > 0 ? "; " : "").append(names[i]).append(": ").append(r);
+            }
+        }
+        return new String[]{ok.toString(), bad.toString()};
+    }
+
+    static String dbgHost(String url) {
+        String h = url.contains("://") ? url.substring(url.indexOf("://") + 3) : url;
+        return h.contains("/") ? h.substring(0, h.indexOf('/')) : h;
+    }
+
+    static String dbgTcp(String host, int port, int timeoutMs) {
+        java.net.Socket so = new java.net.Socket();
+        try {
+            so.connect(new java.net.InetSocketAddress(host, port), timeoutMs);
+            return "";
+        } catch (IOException e) {
+            String h = Http.human(e);
+            return h == null || h.isEmpty() ? Text.t("нет соединения", "no connection") : h;
+        } finally {
+            try {
+                so.close();
+            } catch (IOException ignored) {
+                // уже закрыт
+            }
+        }
+    }
+
+    /** Интернет без VPN по адресу: {кто, ошибки}. */
+    public static String[] dbgDirectIp() {
+        List<String> names = new ArrayList<String>();
+        List<DbgProbe> probes = new ArrayList<DbgProbe>();
+        names.add(dbgHost(DBG_PROBE_IP));
+        probes.add(new DbgProbe() {
+            @Override
+            public String run() {
+                return dbgGet(DBG_PROBE_IP, 0, 8000);
+            }
+        });
+        for (final String[] hp : DBG_PROBE_TCP) {
+            names.add(hp[0] + ":" + hp[1]);
+            probes.add(new DbgProbe() {
+                @Override
+                public String run() {
+                    return dbgTcp(hp[0], Integer.parseInt(hp[1]), 6000);
+                }
+            });
+        }
+        return dbgFirst(names.toArray(new String[0]), probes.toArray(new DbgProbe[0]), 9000);
+    }
+
+    /** Интернет без VPN по имени: {кто, ошибки}. */
+    public static String[] dbgDirectName() {
+        String[] names = new String[DBG_PROBE_NAMES.length];
+        DbgProbe[] probes = new DbgProbe[DBG_PROBE_NAMES.length];
+        for (int i = 0; i < DBG_PROBE_NAMES.length; i++) {
+            final String u = DBG_PROBE_NAMES[i];
+            names[i] = dbgHost(u);
+            probes[i] = new DbgProbe() {
+                @Override
+                public String run() {
+                    return dbgGet(u, 0, 8000);
+                }
+            };
+        }
+        return dbgFirst(names, probes, 9000);
+    }
+
+    /** DNS: российское и зарубежное имя сразу. {какие узнались, что не узналось}. */
+    public static String[] dbgDns() {
+        String[] names = DBG_DNS_HOSTS.clone();
+        DbgProbe[] probes = new DbgProbe[names.length];
+        for (int i = 0; i < names.length; i++) {
+            final String h = names[i];
+            probes[i] = new DbgProbe() {
+                @Override
+                public String run() {
+                    return dbgResolve(h, 6000);
+                }
+            };
+        }
+        return dbgFirst(names, probes, 7000);
+    }
     /** Безопасный режим: самый простой путь поверх настроек (overlay), «Выйти» убирает. Исключения приложений остаются. */
     static final Object[] RESCUE = {"mode", "vpn", "block_quic", false, "dns_encrypted", false, "mask_auto", false,
             "fp_auto", false, "engine_pick", "auto", "tg_route", false, "wl_priority", false, "dpi_enabled", false,
@@ -10633,10 +10763,14 @@ public final class Engine {
         Map<String, Object> dev = p instanceof DeviceInfo ? ((DeviceInfo) p).deviceInfo() : new LinkedHashMap<String, Object>();
         boolean on = isOn();
         // 1–2. интернет без VPN: по адресу и по имени (своё приложение идёт мимо своего VPN)
-        String ipErr = dbgGet(DBG_PROBE_IP, 0, 8000);
-        String nameErr = dbgGet(DBG_PROBE_NAME, 0, 8000);
-        if (ipErr.isEmpty() && nameErr.isEmpty()) {
-            items.add(dbgItem("direct", "ok", Text.t("Интернет без VPN работает", "Internet without VPN works"), "", "", ""));
+        String[] ipR = dbgDirectIp();
+        String[] nameR = dbgDirectName();
+        String ipErr = ipR[0].isEmpty() ? ipR[1] : "";
+        String nameErr = nameR[0].isEmpty() ? nameR[1] : "";
+        if (nameErr.isEmpty()) { // по имени открывается — интернет есть (часть адресов может быть закрыта провайдером)
+            items.add(dbgItem("direct", "ok", Text.t("Интернет без VPN работает", "Internet without VPN works"),
+                    Text.t("ответили: ", "answered: ") + nameR[0] + (ipErr.isEmpty() ? ""
+                            : Text.t("; по адресу не ответили: ", "; by address no answer: ") + ipErr), "", ""));
         } else if (ipErr.isEmpty()) {
             items.add(dbgItem("direct", "error", Text.t("Без VPN сайты по адресу открываются, по имени — нет",
                     "Without VPN sites open by address but not by name"), nameErr,
@@ -10648,10 +10782,13 @@ public final class Engine {
         }
         checkStop();
         // 3. DNS
-        String dnsErr = dbgResolve("www.gstatic.com", 6000);
+        String[] dnsR = dbgDns();
+        String dnsErr = dnsR[0].isEmpty() ? dnsR[1] : "";
         String priv = Json.str(dev, "private_dns");
         if (dnsErr.isEmpty()) {
-            items.add(dbgItem("dns", "ok", Text.t("DNS телефона отвечает", "The phone's DNS answers"), "", "", ""));
+            items.add(dbgItem("dns", "ok", Text.t("DNS телефона отвечает", "The phone's DNS answers"),
+                    Text.t("узнались: ", "resolved: ") + dnsR[0] + (dnsR[1].isEmpty() ? ""
+                            : Text.t("; не узнались: ", "; not resolved: ") + dnsR[1]), "", ""));
         } else {
             items.add(dbgItem("dns", "error", Text.t("DNS телефона не отвечает", "The phone's DNS doesn't answer"), dnsErr,
                     priv.contains(".") ? Text.t("Включён «Частный DNS» (" + priv + ") — выключи его в настройках Android (Сеть → Частный DNS).",

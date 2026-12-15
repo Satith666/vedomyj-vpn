@@ -6,7 +6,8 @@
 
 Звенья:
   1. Сеть компьютера — есть ли адрес в сети, не просит ли сеть войти (Wi-Fi в кафе).
-  2. Интернет без VPN — по адресу (1.1.1.1) и по имени. По адресу да, по имени нет — сломан DNS.
+  2. Интернет без VPN — по адресу и по имени, каждый несколькими адресами (российскими и зарубежными). По адресу да,
+     по имени нет — сломан DNS. «Интернета нет» — только если не ответил ни один.
   3. DNS — отвечает ли DNS Windows, кто его назначил (чужой VPN забирает DNS себе — случай Twingate).
   4. Чужие программы — другие VPN, их адаптеры, чужой системный прокси, чужой обход замедлений.
   5. Сервер — открывается ли соединение с сервером из этой сети.
@@ -33,6 +34,11 @@ IS_WINDOWS = os.name == "nt"
 PROBE_NAME = "http://www.gstatic.com/generate_204"
 PROBE_IP = "http://1.1.1.1/cdn-cgi/trace"
 DNS_TEST_HOST = "www.gstatic.com"
+# 1.39.3: в России 1.1.1.1 и Google бывают закрыты или придушены — «интернета нет» говорим, только если не ответил
+# НИ ОДИН адрес: российские (Яндекс, ВК) и зарубежные, по имени и по адресу (адрес — соединение TCP с DNS Яндекса/Google)
+PROBE_NAMES = ("http://ya.ru/", PROBE_NAME, "http://vk.com/")
+PROBE_TCP = (("77.88.8.8", 53), ("8.8.8.8", 53))
+DNS_TEST_HOSTS = ("ya.ru", DNS_TEST_HOST)
 
 DNS_TAKERS = conflicts.DNS_TAKERS
 # сеть 100.64.0.0/10 — общий адресный блок (CGNAT): в нём живут Twingate, Tailscale и NetBird
@@ -70,12 +76,51 @@ def resolve_system(host: str, timeout: float = 6.0) -> tuple[bool, str]:
         ex.shutdown(wait=False)
 
 
+OK_CODES = (200, 204, 301, 302, 307, 308)  # переадресация — тоже ответ сайта: связь есть
+
+
 def _get(url: str, port, timeout: float = 8.0) -> tuple[bool, str]:
     try:
         code, _h, _b = netutil.http_get(url, proxy_port=port, timeout=timeout, max_bytes=65536)
-        return code in (200, 204), "" if code in (200, 204) else L("ответ %d" % code, "answer %d" % code)
+        return code in OK_CODES, "" if code in OK_CODES else L("ответ %d" % code, "answer %d" % code)
     except Exception as exc:
         return False, netutil.human_error(exc)
+
+
+def _host(url: str) -> str:
+    return url.split("://", 1)[-1].split("/", 1)[0]
+
+
+def _first(calls: list) -> tuple[bool, str, str]:
+    """Несколько проверок сразу: (имя, функция → (ok, ошибка)). → (хоть одна прошла, кто ответил, ошибки остальных)."""
+    if not calls:
+        return False, "", ""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(calls)) as ex:
+        futs = {ex.submit(fn): name for name, fn in calls}
+        res = {}
+        for f in concurrent.futures.as_completed(futs):
+            try:
+                res[futs[f]] = f.result()
+            except Exception as exc:  # проверка не должна ронять отладку
+                res[futs[f]] = (False, str(exc)[:120])
+    good = [n for n, _x in calls if res.get(n, (False,))[0]]
+    errs = "; ".join(f"{n}: {res[n][1]}" for n, _x in calls if n in res and not res[n][0])
+    return bool(good), ", ".join(good), errs
+
+
+def probe_direct(direct) -> tuple[tuple, tuple]:
+    """Интернет без VPN: по адресу и по имени, каждый — несколькими адресами сразу."""
+    by_ip = [(_host(PROBE_IP), lambda: _get(PROBE_IP, direct))]
+    if direct is None:  # в режиме TUN прямой выход — только через вход ядра, соединения TCP туда не отправить
+        by_ip += [(f"{h}:{p}", (lambda h=h, p=p: (_tcp(h, p)[0], L("нет соединения", "no connection"))))
+                  for h, p in PROBE_TCP]
+    by_name = [(_host(u), (lambda u=u: _get(u, direct))) for u in PROBE_NAMES]
+    return _first(by_ip), _first(by_name)
+
+
+def resolve_any(timeout: float = 6.0) -> tuple[bool, str, str]:
+    """DNS: российское и зарубежное имя сразу. → (хоть одно узналось, какие узнались, что не узналось)."""
+    return _first([(h, (lambda h=h: resolve_system(h, timeout))) for h in DNS_TEST_HOSTS])
 
 
 def dns_servers() -> list[dict]:
@@ -162,10 +207,14 @@ def run(e, progress=None, stop=None) -> dict:
         items.append(_item("direct", SKIP, L("Интернет без VPN — не проверить в режиме TUN", "Internet without VPN — can't check in TUN mode")))
         ip_ok = name_ok = None
     else:
-        ip_ok, ip_err = _get(PROBE_IP, direct)
-        name_ok, name_err = _get(PROBE_NAME, direct)
+        (ip_ok, ip_who, ip_err), (name_ok, name_who, name_err) = probe_direct(direct)
         if ip_ok and name_ok:
-            items.append(_item("direct", OK, L("Интернет без VPN работает", "Internet without VPN works")))
+            items.append(_item("direct", OK, L("Интернет без VPN работает", "Internet without VPN works"),
+                               L(f"ответили: {name_who}", f"answered: {name_who}")))
+        elif name_ok:  # по имени открывается — интернет есть, просто часть адресов закрыта провайдером
+            items.append(_item("direct", OK, L("Интернет без VPN работает", "Internet without VPN works"),
+                               L(f"ответили: {name_who}; по адресу не ответили: {ip_err}",
+                                 f"answered: {name_who}; by address no answer: {ip_err}")))
         elif ip_ok:
             items.append(_item("direct", ERROR, L("Без VPN сайты по адресу открываются, по имени — нет",
                                                   "Without VPN sites open by address but not by name"),
@@ -178,14 +227,16 @@ def run(e, progress=None, stop=None) -> dict:
 
     # 3. DNS
     say(L("Отладка: DNS", "Debug: DNS"))
-    sys_ok, sys_err = resolve_system(DNS_TEST_HOST)
+    sys_ok, dns_who, sys_err = resolve_any()
     takers = dns_takers()
     servers = dns_servers()
     grabbed = foreign_dns(servers)
     nrpt = nrpt_rules()
     who = ", ".join(takers or grabbed)
     if sys_ok:
-        items.append(_item("dns", OK, L("DNS Windows отвечает", "Windows DNS answers")))
+        items.append(_item("dns", OK, L("DNS Windows отвечает", "Windows DNS answers"),
+                           L(f"узнались: {dns_who}" + (f"; не узнались: {sys_err}" if sys_err else ""),
+                             f"resolved: {dns_who}" + (f"; not resolved: {sys_err}" if sys_err else ""))))
     elif who and tun:
         items.append(_item("dns", ERROR, L(f"DNS не отвечает: его забрал {who}", f"DNS doesn't answer: {who} took it over"),
                            L(f"{who} ставит свой DNS, а защита от утечек в режиме TUN не пускает его запросы наружу. "
