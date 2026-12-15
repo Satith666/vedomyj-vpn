@@ -83,7 +83,7 @@ def fetch(port: int, path: str, timeout: int) -> tuple[str, float, int]:
     return parts[0], time.time() - t0, int(float(parts[1])) if len(parts) > 1 else 0
 
 
-def case(title: str, uid: str, pw: str, mtu: int, port: int, dgram: bool = False) -> None:
+def case(title: str, uid: str, pw: str, mtu: int, port: int, dgram: bool = False, expect: bool = True) -> None:
     out = {"outbounds": [{"protocol": "vless", "settings": {"vnext": [{"address": SRV_IP, "port": 4444,
             "users": [{"id": uid, "encryption": "none"}]}]},
             "streamSettings": {"network": "kcp", "kcpSettings": kcp(mtu), "finalmask": mask(pw, dgram)}}],
@@ -93,7 +93,12 @@ def case(title: str, uid: str, pw: str, mtu: int, port: int, dgram: bool = False
     dump = subprocess.Popen(["tcpdump", "-ni", "vic0", "-c", "12", "icmp"], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     try:
-        code, sec, _ = fetch(port, "/small", 25)
+        code, sec, _ = fetch(port, "/small", 25 if expect else 10)
+        if not expect:
+            dump.terminate()
+            say(f"[{'OK]  ' if code != '200' else 'FAIL]'} {title}: " + ("не открывается — так и надо" if code != "200"
+                                                                        else "ОТКРЫЛАСЬ — чужой пароль принят!"))
+            return
         if code != "200":
             say(f"[FAIL] {title}: страница не открылась (код {code}, {sec:.1f} с)")
             dump.terminate()
@@ -143,7 +148,7 @@ def main() -> int:
                 case(f"ICMP-туннель, MTU 1200, {tag}", uid, pw, 1200, 22001 + ignore * 10)
                 if ignore:
                     case(f"ICMP-туннель, MTU 500, {tag}", uid, pw, 500, 22002)
-                    case(f"ICMP-туннель с чужим паролем, {tag}", uid, uuidmod.uuid4().hex, 1200, 22003)
+                    case(f"ICMP-туннель с чужим паролем, {tag}", uid, uuidmod.uuid4().hex, 1200, 22003, expect=False)
                     case("ICMP-туннель, клиент без сырых сокетов (dgram, как без прав)", uid, pw, 1200, 22004, dgram=True)
             finally:
                 s.terminate()
