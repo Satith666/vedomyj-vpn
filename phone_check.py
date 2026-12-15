@@ -224,14 +224,49 @@ def ensure_avd(env: dict) -> None:
         fail("не создался виртуальный телефон.")
 
 
+AEHD_PKG = "extras;google;Android_Emulator_Hypervisor_Driver"
+
+
+def accel_check(env: dict) -> subprocess.CompletedProcess:
+    return subprocess.run([tool("emulator", "emulator"), "-accel-check"], env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def install_aehd(env: dict) -> bool:
+    """Драйвер виртуализации для эмулятора от Google (AEHD): скачать через sdkmanager и поставить с правами
+    администратора (Windows спросит разрешение). True — поставился."""
+    say("")
+    say("Эмулятору нужен драйвер виртуализации от Google. Ставлю его — Windows спросит разрешение (нажми «Да»).")
+    sdkm = os.path.join(SDK, "cmdline-tools", "latest", "bin", "sdkmanager.bat")
+    p = subprocess.Popen(bat_cmd([sdkm, f"--sdk_root={SDK}", AEHD_PKG]), env=env, stdin=subprocess.PIPE, text=True)
+    p.communicate("y\n" * 10, timeout=1800)
+    inst = os.path.join(SDK, "extras", "google", "Android_Emulator_Hypervisor_Driver", "silent_install.bat")
+    if not os.path.isfile(inst):
+        say("Драйвер не скачался.")
+        return False
+    d = os.path.dirname(inst).replace("'", "''")
+    ps = ("$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c cd /d \"" + d + "\" && silent_install.bat' "
+          "-Verb RunAs -Wait -PassThru; exit $p.ExitCode")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    say((r.stdout + r.stderr).strip()[-400:])
+    return accel_check(env).returncode == 0
+
+
 def start_emulator(env: dict, show: bool) -> subprocess.Popen:
-    acc = subprocess.run([tool("emulator", "emulator"), "-accel-check"], env=env, capture_output=True, text=True,
-                         encoding="utf-8", errors="replace")
+    acc = accel_check(env)
+    if acc.returncode != 0 and WIN and "driver is not installed" in (acc.stdout + acc.stderr):
+        if install_aehd(env):
+            acc = accel_check(env)
     if acc.returncode != 0:
         fail("эмулятору нужна аппаратная виртуализация, а она выключена или занята.\n"
              + (acc.stdout + acc.stderr).strip()[-600:]
-             + "\nВключи VT-x / AMD-V (SVM) в BIOS, а в Windows — «Платформа низкоуровневой оболочки Windows» "
-               "(Панель управления → Программы → Включение компонентов Windows), перезагрузи ПК и запусти ещё раз.")
+             + "\nЧто сделать (один раз):\n"
+               "  1) Пуск → «Включение или отключение компонентов Windows» → поставь галочку "
+               "«Платформа низкоуровневой оболочки Windows» (Windows Hypervisor Platform) → ОК → перезагрузи ПК.\n"
+               "  2) Если не помогло — включи виртуализацию в BIOS: Intel VT-x (Virtualization Technology) "
+               "или AMD SVM Mode. В диспетчере задач → Производительность → ЦП видно «Виртуализация: Включено/Отключено».\n"
+               "Потом запусти проверку ещё раз — скачанное заново не качается.")
     say("Запускаю виртуальный телефон…")
     args = [tool("emulator", "emulator"), "-avd", AVD, "-no-audio", "-no-boot-anim", "-no-snapshot",
             "-gpu", "swiftshader_indirect", "-netdelay", "none", "-netspeed", "full"]
