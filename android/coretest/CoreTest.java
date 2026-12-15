@@ -1915,7 +1915,14 @@ public class CoreTest {
                 check(eu.uploadPick(), "замер запущен");
                 waitIdle(eu);
                 String best = Json.str(eu.settings, "up_best");
-                check(!best.isEmpty() && best.equals(Json.str(eu.settings, "selected")), "лучший выбран: " + best + " / " + eu.logLines());
+                String curKey = "";
+                for (Object o : Json.list(eu.state(), "servers")) {
+                    if (Json.bool(Json.map(o), "current", false)) {
+                        curKey = Json.str(Json.map(o), "key");
+                    }
+                }
+                check(!best.isEmpty() && best.equals(curKey), "подключён к лучшему: " + best + " / " + curKey + " / " + eu.logLines());
+                check(Json.bool(eu.settings, "autopilot", true), "автопереход не выключен");
                 Server bs = eu.find(best);
                 check(bs != null && bs.upMbps > 0, "скорость записана");
                 check(eu.isOn(), "подключился");

@@ -49,6 +49,15 @@ jobs:
       - name: Самопроверка ядра
         run: sh android/coretest/run.sh
 
+      # 1.39.3: ядро проверки обхода замедлений — настоящим Xray и без системного DNS (как внутри приложения на Android)
+      - name: Ядро проверки обхода (настоящий Xray, без системного DNS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v26.11.9 -R XTLS/Xray-core -p Xray-linux-64.zip -D /tmp/x
+          cd /tmp/x && unzip -q Xray-linux-64.zip && sudo install -m755 xray /usr/local/bin/xray
+          bash "$GITHUB_WORKSPACE/build/android_dpi_core_check.sh"
+
       # 1.29: настоящий ByeDPI для телефона — собирается здесь из исходников (hufrea/byedpi, последний выпуск)
       # под каждый процессор и кладётся в APK как libbyedpi.so (так Android разрешает запускать программу).
       - name: ByeDPI для телефона (из исходников)

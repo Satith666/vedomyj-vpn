@@ -10519,7 +10519,8 @@ public final class Engine {
     private static String dbgGet(String url, int port, int timeoutMs) {
         try {
             Http.Response r = Http.request(url, null, timeoutMs, port, 65536);
-            return r.status == 200 || r.status == 204 ? "" : Text.t("ответ ", "answer ") + r.status;
+            // любой ответ сервера (в том числе переадресация 301/302) — интернет есть; «нет» — только когда ответа нет
+            return r.status > 0 ? "" : Text.t("нет ответа", "no answer");
         } catch (Exception e) {
             String h = Http.human(e);
             return h == null || h.isEmpty() ? Text.t("нет ответа", "no answer") : h;
@@ -11025,18 +11026,18 @@ public final class Engine {
         log("Самый быстрый на выгрузку — «" + best.name + "» (" + v + " Мбит/с): подключаюсь к нему. Telegram и отправка файлов пойдут через него.",
                 "Fastest for upload — “" + best.name + "” (" + v + " Mbit/s): connecting to it. Telegram and file sending will go through it.");
         say(Text.t("Самый быстрый на выгрузку: " + best.name + " — " + v + " Мбит/с", "Fastest for upload: " + best.name + " — " + v + " Mbit/s"), "ok");
-        final String key = best.key();
-        settings.put("selected", key);
-        settings.put("conn_method", "server");
-        settings.put("autopilot", false);
+        // 1.39.3: только переключаемся на него — способ подключения и автопереход не трогаем: если провайдер начнёт
+        // резать этот сервер, приложение само уйдёт на рабочий (раньше выбор «намертво» держал один сервер)
         saveSettings();
-        if (isOn()) {
-            Server s = find(key);
-            if (s != null && s != current && !startWith(s)) {
-                failover();
-            }
-        } else {
+        if (!isOn()) {
             connectFlow();
+        }
+        Server cur;
+        synchronized (lock) {
+            cur = current;
+        }
+        if (isOn() && cur != best && !startWith(best)) {
+            failover();
         }
         changed();
     }

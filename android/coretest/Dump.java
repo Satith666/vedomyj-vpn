@@ -9,6 +9,33 @@ public class Dump {
         BufferedReader r = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         PrintStream out = new PrintStream(System.out, true, "UTF-8");
         String mode = a[0];
+        if (mode.equals("dpitest")) {
+            // 1.39.3: конфиг временного ядра проверки обхода — CI запускает его настоящим Xray со сломанным системным DNS
+            // (как у ядра на Android): Dump dpitest <порт> <plain|id способа> <hosts|nohosts>
+            int port = Integer.parseInt(a[1]);
+            Map<String, Object> ob = a[2].equals("plain") ? Dpi.plainOutbound() : Dpi.outbound(Dpi.find(a[2]), "out", "26.11.9", 0);
+            Map<String, Object> hosts = new LinkedHashMap<String, Object>();
+            if (a[3].equals("hosts")) {
+                for (String h : Dpi.checkHosts()) {
+                    List<Object> ips = new ArrayList<Object>();
+                    try {
+                        for (java.net.InetAddress ad : java.net.InetAddress.getAllByName(h)) {
+                            if (ad instanceof java.net.Inet4Address) {
+                                ips.add(ad.getHostAddress());
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        // нет — ядро спросит свой DNS
+                    }
+                    if (!ips.isEmpty()) {
+                        hosts.put(h, ips);
+                    }
+                }
+            }
+            PrintStream o = new PrintStream(System.out, true, "UTF-8");
+            o.println(Json.write(Dpi.testConfig(ob, port, hosts)));
+            return;
+        }
         String line;
         StringBuilder updIn = new StringBuilder();
         StringBuilder famIn = new StringBuilder();
