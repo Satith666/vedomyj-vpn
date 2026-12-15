@@ -162,6 +162,7 @@ public final class AutoTest {
             }
         }
 
+        final boolean[] vpnData = {false};  // данные через VPN шли (иначе проверки «вместе с VPN» бессмысленны)
         // 3. подключение VPN и данные через него
         if (want(only, "connect")) {
             progress.step("Подключаю VPN");
@@ -179,6 +180,7 @@ public final class AutoTest {
                 if (on) {
                     Map<String, Object> dc = e.dataNow();
                     boolean data = Json.bool(dc, "ok", false);
+                    vpnData[0] = data;
                     steps.add(item("connect", data ? "ok" : "error", data ? "VPN подключён, данные идут ("
                                     + Json.num(dc, "ms", 0) + " мс)" : "VPN подключён, но данные не идут", detail
                                     + (data ? "" : " — " + Json.str(dc, "error")), t0));
@@ -383,10 +385,13 @@ public final class AutoTest {
                                 .append(Json.str(r, "detail")).append("\n");
                     }
                     String state = ok ? "ok" : "warn";
-                    if (ok && e.isOn() && Json.bool(e.dataNow(), "ok", false)) {
+                    waitIdle(e, 60_000);  // ядро после подбора перезапускается — ждём
+                    if (ok && vpnData[0] && !e.isOn()) {
+                        d.append("✗ вместе с VPN: VPN выключился после подбора обхода\n");
+                        state = "error";
+                    } else if (ok && vpnData[0]) {
                         // 1.39.3: обход вместе с VPN — YouTube идёт через выход «обход», остальное через сервер; оба
-                        // должны открываться (ядро после подбора перезапускается — ждём)
-                        waitIdle(e, 60_000);
+                        // должны открываться
                         for (String[] site : new String[][]{{"YouTube", "https://www.youtube.com/"}, {"Telegram", "https://telegram.org/"}}) {
                             String r = "";
                             for (int a = 0; a < 2 && !r.startsWith("ответ"); a++) {
