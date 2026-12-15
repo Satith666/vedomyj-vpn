@@ -98,6 +98,15 @@ public final class Engine {
         void awgStop();
 
         boolean awgRunning();
+
+        /** 1.39.3: что видно у туннеля: принято/отправлено байт и было ли рукопожатие (для проверки и «Отладки»). */
+        default String awgStats() {
+            return "";
+        }
+    }
+
+    public String awgStatsText() {
+        return p instanceof AwgTunnel ? ((AwgTunnel) p).awgStats() : "";
     }
 
     private volatile String awgOnKey = "";

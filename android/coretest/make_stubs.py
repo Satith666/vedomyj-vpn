@@ -222,7 +222,8 @@ S["org.amnezia.awg.backend.Tunnel"] = """public interface Tunnel { enum State { 
   String getName(); void onStateChange(State newState); }"""
 S["org.amnezia.awg.backend.GoBackend"] = """public final class GoBackend { public GoBackend(android.content.Context c) { }
   public Tunnel.State getState(Tunnel t) { return Tunnel.State.DOWN; }
-  public Tunnel.State setState(Tunnel t, Tunnel.State s, org.amnezia.awg.config.Config c) throws Exception { return s; } }"""
+  public Tunnel.State setState(Tunnel t, Tunnel.State s, org.amnezia.awg.config.Config c) throws Exception { return s; }
+  public Object getStatistics(Tunnel t) throws Exception { return null; } }"""
 S["org.amnezia.awg.config.Config"] = """public final class Config {
   public static Config parse(java.io.InputStream in) throws java.io.IOException { return null; } }"""
 S["android.telephony.TelephonyManager"] = "public class TelephonyManager { public String getNetworkOperator() { return null; } }"

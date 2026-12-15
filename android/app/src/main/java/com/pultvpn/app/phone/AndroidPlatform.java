@@ -134,6 +134,33 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
     }
 
     @Override
+    public String awgStats() {
+        org.amnezia.awg.backend.GoBackend b = awgBackend;
+        if (b == null) {
+            return "";
+        }
+        try {
+            Object st = b.getStatistics(awgTunnel);
+            long rx = (Long) st.getClass().getMethod("totalRx").invoke(st);
+            long tx = (Long) st.getClass().getMethod("totalTx").invoke(st);
+            long hs = 0;
+            Object pr = st.getClass().getMethod("peers").invoke(st);
+            Object[] peers = pr instanceof Object[] ? (Object[]) pr
+                    : pr instanceof java.util.Collection ? ((java.util.Collection<?>) pr).toArray() : new Object[0];
+            for (Object k : peers) {
+                Object ps = st.getClass().getMethod("peer", k.getClass()).invoke(st, k);
+                if (ps != null) {
+                    hs = Math.max(hs, (Long) ps.getClass().getMethod("latestHandshakeEpochMillis").invoke(ps));
+                }
+            }
+            return "принято " + rx + " Б, отправлено " + tx + " Б, рукопожатие: "
+                    + (hs > 0 ? ((System.currentTimeMillis() - hs) / 1000) + " с назад" : "НЕ БЫЛО");
+        } catch (Throwable e) {
+            return "статистика недоступна: " + e;
+        }
+    }
+
+    @Override
     public boolean awgRunning() {
         org.amnezia.awg.backend.GoBackend b = awgBackend;
         if (!awgUp || b == null) {

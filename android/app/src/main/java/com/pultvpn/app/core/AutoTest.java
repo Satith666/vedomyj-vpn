@@ -214,6 +214,7 @@ public final class AutoTest {
                                     }
                                 }
                                 boolean warpOn = trace.contains("warp=on") || trace.contains("warp=plus");
+                                fd.append("туннель: ").append(fe.awgStatsText()).append("\n");
                                 fd.append(!up ? "WARP (AmneziaWG в приложении) не включился\n" : warpOn
                                         ? "WARP включён в приложении: трафик идёт через Cloudflare (warp=on)\n"
                                         : "WARP включён, но трафик не через Cloudflare: " + Text.shorten(trace.replace('\n', ' '), 200) + "\n");
@@ -314,12 +315,17 @@ public final class AutoTest {
         if (e.errors() != null) {
             StringBuilder d = new StringBuilder();
             int n = 0;
+            int hard = 0;
             for (Map<String, Object> r : e.errors().recent(10)) {
                 n++;
+                String k = Json.str(r, "kind");
+                hard += k.equals("problem") || k.equals("check") ? 0 : 1;  // сеть и проверки — не ошибки кода
+                d.append("[").append(k).append("] ");
                 d.append(Json.str(r, "title")).append(" @ ").append(Json.str(r, "where")).append("\n")
                         .append(Text.shorten(Json.str(r, "trace"), 1500)).append("\n\n");
             }
-            steps.add(item("bugs", n == 0 ? "ok" : "error", n == 0 ? "Ошибок программы не записано" : "Ошибки программы: " + n,
+            steps.add(item("bugs", n == 0 ? "ok" : hard == 0 ? "warn" : "error", n == 0 ? "Ошибок программы не записано"
+                            : "Записано в журнале ошибок: " + n + " (ошибок кода и вылетов: " + hard + ")",
                     d.toString().trim(), System.currentTimeMillis()));
         }
         List<String> log = e.logLines();
