@@ -636,7 +636,16 @@ def _run_trace(paths: xray.Paths, cfg: dict, port: int, name: str) -> str:
             pass
 
 
-def check_warp_xray(paths: xray.Paths, acct: dict | None) -> None:
+def _socks_port(s_path: str) -> int:
+    """Порт входа SOCKS работающей программы (через него — настоящий VPN)."""
+    try:
+        with open(s_path, encoding="utf-8") as f:
+            return int(json.load(f).get("socks_port", settingsmod.DEFAULTS["socks_port"]))
+    except (OSError, ValueError, TypeError):
+        return int(settingsmod.DEFAULTS["socks_port"])
+
+
+def check_warp_xray(paths: xray.Paths, acct: dict | None, app: dict | None = None) -> None:
     """1.21: WARP во встроенном ядре по-настоящему — каждый набор обманок шумом Finalmask (без AmneziaWG)
     и «WARP после VPN»: WARP через другой выход (dialerProxy). Обратная проверка: цепочка в никуда — данных нет,
     значит ядро действительно ведёт WARP через цепочку, а не мимо неё."""
@@ -663,44 +672,78 @@ def check_warp_xray(paths: xray.Paths, acct: dict | None) -> None:
             T(f"WARP в ядре {p['label']} ({p['endpoint']}): ", f"WARP in the core {p['label']} ({p['endpoint']}): ") + got)
     add("ok" if passed else "error", T(f"WARP во встроенном ядре: работают {passed} из {len(warp.PRESETS)} наборов обманок",
                                        f"WARP in the built-in core: {passed} of {len(warp.PRESETS)} decoy sets work"))
-    # «WARP после VPN»: «VPN» — вход SOCKS этого же ядра (с UDP), WARP идёт к Cloudflare через него.
-    # Наборы обманок — сработавшие выше, до трёх по очереди: сеть GitHub до отдельных адресов Cloudflare
-    # иногда на минуту пропадает, это не ошибка программы.
+    # «WARP после VPN»: WARP идёт к Cloudflare через другой выход ядра (sockopt.dialerProxy; старый proxySettings
+    # в Xray 26 убран — программа его не использует). Три цепочки:
+    #  • «местная»: выход — вход SOCKS этого же ядра (с UDP), дальше напрямую. Так проверяется, что ядро ведёт WARP
+    #    через цепочку. Но наружу идёт обычный WireGuard без маскировки — в сетях, где его режут (Россия),
+    #    ответа не будет, и это не ошибка программы;
+    #  • «через твой VPN» (если программа запущена и подключена): выход — вход SOCKS работающей программы, то есть
+    #    настоящий VPN — ровно то, что делает «WARP после VPN» в работе. Провайдер видит только VPN;
+    #  • «в никуда»: выход на закрытый порт — данных быть не должно (иначе ядро шло бы мимо цепочки).
+    # Наборы обманок — сработавшие выше, до трёх по очереди: сеть GitHub до отдельных адресов Cloudflare иногда на
+    # минуту пропадает, это не ошибка программы.
     if not working:
         return
+    app = app or {}
 
-    def chain(conf: dict, how: str, good: bool) -> str:
+    def chain(conf: str, target: str) -> str:
+        """target: "local" — вход SOCKS этого ядра, "app" — работающая программа, "none" — закрытый порт."""
         ports = netutil.find_free_ports(3, start=24000)
         ob = warp.xray_outbound(conf, "warp", noise=False)
-        if how == "dialerProxy":
-            ob["streamSettings"] = {"sockopt": {"dialerProxy": "proxy"}}
-        else:
-            ob["proxySettings"] = {"tag": "proxy"}
+        ob["streamSettings"] = {"sockopt": {"dialerProxy": "proxy"}}
+        port = {"local": ports[1], "app": int(app.get("socks_port") or 0), "none": ports[2]}[target]
         cfg = {"log": {"loglevel": "warning"},
                "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": ports[0], "protocol": "http", "settings": {}},
                             {"tag": "srv-in", "listen": "127.0.0.1", "port": ports[1], "protocol": "socks",
                              "settings": {"udp": True, "ip": "127.0.0.1"}}],
                "outbounds": [ob, {"tag": "proxy", "protocol": "socks", "settings": {"servers": [
-                   {"address": "127.0.0.1", "port": ports[1] if good else ports[2]}]}},
+                   {"address": "127.0.0.1", "port": port}]}},
                              {"tag": "direct", "protocol": "freedom"}],
                "routing": {"rules": [{"type": "field", "inboundTag": ["in"], "outboundTag": "warp"},
                                      {"type": "field", "inboundTag": ["srv-in"], "outboundTag": "direct"}]}}
         return _run_trace(paths, cfg, ports[0], "warpchain")
 
-    for how in ("dialerProxy", "proxySettings"):
-        res = {True: "", False: ""}
-        for p in working[:3] if how == "dialerProxy" else working[:1]:
-            conf = warp.build_conf(acct, p)
-            res[True] = chain(conf, how, True)
-            if res[True] in ("on", "plus"):
-                res[False] = chain(conf, how, False)
-                break
-        works = res[True] in ("on", "plus") and res[False] not in ("on", "plus")
-        add("ok" if works else ("error" if how == "dialerProxy" else "info"),
-            T(f"WARP после VPN ({how}): ", f"WARP after VPN ({how}): ")
-            + (T("идёт через цепочку", "goes through the chain") if works else
-               T(f"через цепочку: {res[True]}, цепочка в никуда: {res[False] or '—'}",
-                 f"via chain: {res[True]}, chain to nowhere: {res[False] or '—'}")))
+    def plain(conf: str) -> str:
+        """Контроль: тот же WARP без маскировки и без цепочки — пропускает ли его эта сеть вообще."""
+        port = netutil.find_free_ports(1, start=24010)[0]
+        cfg = {"log": {"loglevel": "warning"},
+               "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": port, "protocol": "http", "settings": {}}],
+               "outbounds": [warp.xray_outbound(conf, "proxy", noise=False), {"tag": "direct", "protocol": "freedom"}],
+               "routing": {"rules": [{"type": "field", "inboundTag": ["in"], "outboundTag": "proxy"}]}}
+        return _run_trace(paths, cfg, port, "warpplain")
+
+    ok_on = ("on", "plus")
+    local, used = "", working[0]
+    for p in working[:3]:
+        used = p
+        local = chain(warp.build_conf(acct, p), "local")
+        if local in ok_on:
+            break
+    conf = warp.build_conf(acct, used)
+    via_app = chain(conf, "app") if app.get("connected") and app.get("socks_port") else ""
+    nowhere = chain(conf, "none") if local in ok_on or via_app in ok_on else ""
+    title = T("WARP после VPN (dialerProxy): ", "WARP after VPN (dialerProxy): ")
+    if (local in ok_on or via_app in ok_on) and nowhere not in ok_on:
+        add("ok", title + (T("идёт через твой VPN", "goes through your VPN") if via_app in ok_on
+                           else T("идёт через цепочку", "goes through the chain")))
+    elif nowhere in ok_on:
+        add("error", title + T("данные идут и без цепочки — ядро ведёт WARP мимо неё",
+                               "data flows without the chain — the core bypasses it"))
+    elif app.get("connected") and app.get("socks_port"):
+        add("warn", title + T(f"через твой VPN нет ответа ({via_app or '—'}) — похоже, сервер VPN не пропускает UDP к Cloudflare",
+                              f"no answer through your VPN ({via_app or '—'}) — the VPN server seems to block UDP to Cloudflare"))
+    else:
+        ctrl = plain(conf)
+        if ctrl in ok_on:
+            add("error", title + T(f"через цепочку нет ответа ({local or '—'}), хотя напрямую WARP работает",
+                                   f"no answer via the chain ({local or '—'}) although WARP works directly"))
+        else:
+            add("info", title + T("в этой сети WireGuard без маскировки режут, поэтому цепочку здесь проверить нельзя "
+                                  "(в работе WARP идёт внутри VPN — провайдер его не видит). Подключи VPN в программе "
+                                  "и запусти проверку ещё раз — она пройдёт через него.",
+                                  "this network blocks plain WireGuard, so the chain can't be checked here (in use WARP "
+                                  "goes inside the VPN — the ISP doesn't see it). Connect the VPN in the program and run "
+                                  "the check again — it will go through it."))
 
 
 def check_xdns(paths: xray.Paths) -> None:
@@ -1359,7 +1402,8 @@ def main() -> None:
         if CI and IS_WINDOWS:
             guard("Свой движок AmneziaWG", lambda: check_awg_engine(paths))
         guard("AmneziaWG", lambda: check_awg(paths, live=CI))
-    guard("WARP", lambda: check_warp_xray(paths, check_warp(paths, live=CI and IS_WINDOWS)) if paths.xray_exists()
+    app_socks = {"connected": bool(info.get("connected")), "socks_port": _socks_port(s_path)}
+    guard("WARP", lambda: check_warp_xray(paths, check_warp(paths, live=CI and IS_WINDOWS), app_socks) if paths.xray_exists()
           else check_warp(paths, live=CI and IS_WINDOWS))
     if paths.xray_exists():
         guard(T("DNS-туннель", "DNS tunnel"), lambda: check_xdns(paths))

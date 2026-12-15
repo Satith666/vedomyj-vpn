@@ -332,13 +332,21 @@ def tagged_outbounds(server: Server, tag: str) -> list[dict]:
         ex["tag"] = new
         extras.append(ex)
     for ob in [main] + extras:
+        migrate_proxy_settings(ob)
         so = (ob.get("streamSettings") or {}).get("sockopt") or {}
         if so.get("dialerProxy") in mapping:
             so["dialerProxy"] = mapping[so["dialerProxy"]]
-        ps = ob.get("proxySettings") or {}
-        if ps.get("tag") in mapping:
-            ps["tag"] = mapping[ps["tag"]]
     return [main] + extras
+
+
+def migrate_proxy_settings(ob: dict) -> dict:
+    """1.39.3: в Xray 26 поле proxySettings убрано («migrated to streamSettings») — ядро с ним не запускается.
+    Цепочку из чужого конфига (подписки с JSON) переносим в streamSettings.sockopt.dialerProxy."""
+    ps = ob.pop("proxySettings", None)
+    if isinstance(ps, dict) and ps.get("tag"):
+        so = ob.setdefault("streamSettings", {}).setdefault("sockopt", {})
+        so.setdefault("dialerProxy", ps["tag"])
+    return ob
 
 
 FINALMASK_MIN = (26, 10, 31)  # с этой версии дробление TLS настраивается в finalmask, а не во freedom
@@ -377,7 +385,7 @@ def mask_outbounds(obs: list[dict], version: str, variant: int = 1) -> list[dict
             [{"type": "noise", "settings": {"noise": [dict(n) for n in noise]}}]
         return obs
     if ss.get("network") in ("kcp", "mkcp", "quic", "hysteria") or (ss.get("sockopt") or {}).get("dialerProxy") \
-            or ss.get("finalmask") or main.get("proxySettings"):
+            or ss.get("finalmask"):
         return obs
     if _ver(version) >= FINALMASK_MIN:
         ss["finalmask"] = {"tcp": [{"type": "fragment", "settings": {
