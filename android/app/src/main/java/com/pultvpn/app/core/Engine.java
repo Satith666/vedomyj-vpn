@@ -1927,6 +1927,11 @@ public final class Engine {
         }
     }
 
+    /** Вход HTTP работающего ядра — для автопроверки. */
+    int appPortForTest() {
+        return appPort;
+    }
+
     private Lane laneFor(String kind) {
         return "connect".equals(kind) || "filter".equals(kind) ? conn : bg;
     }

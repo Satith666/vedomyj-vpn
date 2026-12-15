@@ -1,0 +1,242 @@
+package com.pultvpn.app.core;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 1.39.3: автопроверка приложения по шагам — для «Проверка как на телефоне.bat» (эмулятор Android на ПК) и для
+ * самопроверки. Каждый шаг: {step, state: ok|warn|error|skip, title, detail, ms}. Шаг не роняет остальные.
+ * Запрос (req): key — ключ enigma:// или ссылка подписки, links — длинные ключи, steps — какие шаги (по умолчанию все).
+ */
+public final class AutoTest {
+
+    private AutoTest() {
+    }
+
+    public interface Progress {
+        void step(String text);
+    }
+
+    public static Map<String, Object> run(Engine e, Map<String, Object> req, Progress progress) {
+        List<Object> steps = new ArrayList<Object>();
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("started", System.currentTimeMillis());
+        out.put("steps", steps);
+        String key = Json.str(req, "key").trim();
+        String links = Json.str(req, "links").trim();
+        List<Object> only = Json.list(req, "steps");
+
+        // 1. подписка или ключи
+        if (want(only, "import")) {
+            progress.step("Добавляю подписку и ключи");
+            long t0 = System.currentTimeMillis();
+            try {
+                if (!key.isEmpty()) {
+                    try {
+                        e.addSubscription(key, "Автопроверка");
+                    } catch (Subscription.SubError se) {
+                        if (!se.getMessage().contains("уже") && !se.getMessage().contains("already")) {
+                            throw se;
+                        }
+                    }
+                    waitIdle(e, 180_000);
+                }
+                if (!links.isEmpty()) {
+                    e.addServers(links);
+                    waitIdle(e, 60_000);
+                }
+                List<Object> subs = Json.list(e.settings, "subscriptions");
+                StringBuilder d = new StringBuilder();
+                boolean bad = false;
+                for (Object o : subs) {
+                    Map<String, Object> s = Json.map(o);
+                    String err = Json.str(s, "error");
+                    bad |= !err.isEmpty();
+                    d.append(err.isEmpty() ? "подписка: серверов " + Json.num(s, "count", 0) : "подписка: " + err).append("; ");
+                }
+                int n = servers(e).size();
+                steps.add(item("import", n == 0 ? "error" : bad ? "warn" : "ok", "Серверов в приложении: " + n,
+                        d.toString(), t0));
+            } catch (Exception ex) {
+                steps.add(item("import", "error", "Подписка или ключи не добавились", Http.human(ex), t0));
+            }
+        }
+
+        // 2. все серверы
+        if (want(only, "servers")) {
+            progress.step("Проверяю все серверы");
+            long t0 = System.currentTimeMillis();
+            try {
+                e.testServers(true);
+                int ok = 0;
+                StringBuilder d = new StringBuilder();
+                for (Object o : servers(e)) {
+                    Map<String, Object> s = Json.map(o);
+                    boolean good = Json.bool(s, "ok", false);
+                    ok += good ? 1 : 0;
+                    d.append(good ? "✓ " : "✗ ").append(Json.str(s, "name"));
+                    Object ping = s.get("ping");
+                    if (good && ping != null) {
+                        d.append(" ").append(ping).append(" мс");
+                    } else if (!Json.str(s, "error").isEmpty()) {
+                        d.append(" — ").append(Json.str(s, "error"));
+                    }
+                    d.append("\n");
+                }
+                int all = servers(e).size();
+                steps.add(item("servers", all == 0 ? "skip" : ok == 0 ? "error" : ok < all ? "warn" : "ok",
+                        "Серверы отвечают: " + ok + " из " + all, d.toString().trim(), t0));
+            } catch (Exception ex) {
+                steps.add(item("servers", "error", "Проверка серверов упала", trace(ex), t0));
+            }
+        }
+
+        // 3. подключение VPN и данные через него
+        if (want(only, "connect")) {
+            progress.step("Подключаю VPN");
+            long t0 = System.currentTimeMillis();
+            try {
+                e.markUser();
+                e.connectFlow();
+                boolean on = e.isOn();
+                String detail = "";
+                for (Object o : servers(e)) {
+                    if (Json.bool(Json.map(o), "current", false)) {
+                        detail = Json.str(Json.map(o), "name");
+                    }
+                }
+                if (on) {
+                    Map<String, Object> dc = e.dataNow();
+                    boolean data = Json.bool(dc, "ok", false);
+                    steps.add(item("connect", data ? "ok" : "error", data ? "VPN подключён, данные идут ("
+                                    + Json.num(dc, "ms", 0) + " мс)" : "VPN подключён, но данные не идут", detail
+                                    + (data ? "" : " — " + Json.str(dc, "error")), t0));
+                } else {
+                    steps.add(item("connect", "error", "VPN не подключился", Json.str(e.state(), "message"), t0));
+                }
+            } catch (Exception ex) {
+                steps.add(item("connect", "error", "VPN не подключился", Http.human(ex), t0));
+            }
+        }
+
+        // 4. обход замедлений
+        if (want(only, "dpi")) {
+            progress.step("Подбираю обход замедлений");
+            long t0 = System.currentTimeMillis();
+            try {
+                String control = e.dpiControl();
+                if (!control.isEmpty()) {
+                    steps.add(item("dpi", "error", "Ядро проверки не выходит в интернет напрямую", control, t0));
+                } else {
+                    e.dpiPickFlow(false);
+                    boolean ok = Json.bool(e.settings, "dpi_ok", false);
+                    StringBuilder d = new StringBuilder();
+                    for (Object o : Json.list(e.settings, "dpi_results")) {
+                        Map<String, Object> r = Json.map(o);
+                        d.append(Json.bool(r, "ok", false) ? "✓ " : "✗ ").append(Json.str(r, "id")).append(" — ")
+                                .append(Json.str(r, "detail")).append("\n");
+                    }
+                    steps.add(item("dpi", ok ? "ok" : "warn", ok ? "Обход подобран: " + Json.str(e.settings, "dpi_strategy")
+                            : "Ни один способ обхода не помог", d.toString().trim(), t0));
+                }
+            } catch (Exception ex) {
+                steps.add(item("dpi", "warn", "Обход замедлений", Http.human(ex), t0));
+            }
+        }
+
+        // 5. полная проверка (звенья, скорость, WARP)
+        if (want(only, "full")) {
+            progress.step("Полная проверка: звенья, скорость, WARP");
+            long t0 = System.currentTimeMillis();
+            try {
+                e.debugFullFlow();
+                StringBuilder d = new StringBuilder();
+                for (Object o : Json.list(e.lastDebug(), "items")) {
+                    Map<String, Object> it = Json.map(o);
+                    d.append("[").append(Json.str(it, "state")).append("] ").append(Json.str(it, "title"));
+                    if (!Json.str(it, "detail").isEmpty()) {
+                        d.append(" — ").append(Json.str(it, "detail"));
+                    }
+                    d.append("\n");
+                }
+                String broken = Json.str(e.lastDebug(), "broken");
+                steps.add(item("full", broken.isEmpty() ? "ok" : "warn", broken.isEmpty() ? "Полная проверка: без обрывов"
+                        : "Полная проверка: обрыв — " + broken, d.toString().trim(), t0));
+            } catch (Exception ex) {
+                steps.add(item("full", "error", "Полная проверка упала", trace(ex), t0));
+            }
+        }
+
+        // 6. ошибки программы, записанные за время проверки и раньше
+        if (e.errors() != null) {
+            StringBuilder d = new StringBuilder();
+            int n = 0;
+            for (Map<String, Object> r : e.errors().recent(10)) {
+                n++;
+                d.append(Json.str(r, "title")).append(" @ ").append(Json.str(r, "where")).append("\n")
+                        .append(Text.shorten(Json.str(r, "trace"), 1500)).append("\n\n");
+            }
+            steps.add(item("bugs", n == 0 ? "ok" : "error", n == 0 ? "Ошибок программы не записано" : "Ошибки программы: " + n,
+                    d.toString().trim(), System.currentTimeMillis()));
+        }
+        List<String> log = e.logLines();
+        out.put("log", new ArrayList<Object>(log.subList(Math.max(0, log.size() - 150), log.size())));
+        out.put("finished", System.currentTimeMillis());
+        return out;
+    }
+
+    /** Отчёт текстом — для окна и файла на Рабочем столе. */
+    public static String text(Map<String, Object> rep) {
+        StringBuilder b = new StringBuilder();
+        for (Object o : Json.list(rep, "steps")) {
+            Map<String, Object> s = Json.map(o);
+            String st = Json.str(s, "state");
+            b.append(st.equals("ok") ? "[ OK ] " : st.equals("warn") ? "[ !! ] " : st.equals("skip") ? "[ -- ] " : "[ОШИБКА] ")
+                    .append(Json.str(s, "title")).append("  (").append(Json.num(s, "ms", 0) / 1000).append(" с)\n");
+            String d = Json.str(s, "detail");
+            if (!d.isEmpty()) {
+                for (String line : d.split("\n")) {
+                    b.append("        ").append(line).append("\n");
+                }
+            }
+        }
+        b.append("\n--- журнал приложения (последние строки) ---\n");
+        for (Object l : Json.list(rep, "log")) {
+            b.append(l).append("\n");
+        }
+        return b.toString();
+    }
+
+    private static boolean want(List<Object> only, String step) {
+        return only == null || only.isEmpty() || only.contains(step);
+    }
+
+    private static List<Object> servers(Engine e) {
+        return Json.list(e.state(), "servers");
+    }
+
+    static void waitIdle(Engine e, long maxMs) {
+        long until = System.currentTimeMillis() + maxMs;
+        try {
+            Thread.sleep(300);
+            while (System.currentTimeMillis() < until && e.busy()) {
+                Thread.sleep(250);
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static Map<String, Object> item(String step, String state, String title, String detail, long t0) {
+        return Json.obj("step", step, "state", state, "title", title, "detail", detail == null ? "" : detail,
+                "ms", System.currentTimeMillis() - t0);
+    }
+
+    private static String trace(Throwable t) {
+        java.io.StringWriter w = new java.io.StringWriter();
+        t.printStackTrace(new java.io.PrintWriter(w));
+        return Text.shorten(w.toString(), 2000);
+    }
+}

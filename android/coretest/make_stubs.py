@@ -14,6 +14,7 @@ S["android.content.Context"] = """public abstract class Context {
   public abstract Context getApplicationContext();
   public android.content.pm.ApplicationInfo getApplicationInfo() { return null; }
   public abstract java.io.File getFilesDir();
+  public java.io.File getExternalFilesDir(String type) { return null; }
   public java.io.File getCacheDir() { return null; }
   public abstract ContentResolver getContentResolver();
   public abstract Object getSystemService(String name);

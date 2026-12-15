@@ -3513,6 +3513,28 @@ def t_vps_relink():
             e.shutdown()
 
 
+@case("Проверка как на телефоне (1.39.3): адрес инструментов Android из каталога Google, выбор APK из «Загрузок»")
+def t_phone_check():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("phone_check", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "phone_check.py"))
+    pc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pc)
+    xml = ('<?xml version="1.0"?><r:sdk-repository xmlns:r="http://schemas.android.com/sdk/android/repo/repository2/03">'
+           '<remotePackage path="cmdline-tools;12.0"><archives><archive><complete><checksum type="sha1">o</checksum>'
+           '<url>old.zip</url></complete><host-os>windows</host-os></archive></archives></remotePackage>'
+           '<remotePackage path="cmdline-tools;latest"><archives><archive><complete><checksum type="sha1">a</checksum>'
+           '<url>commandlinetools-linux-1_latest.zip</url></complete><host-os>linux</host-os></archive><archive><complete>'
+           '<checksum type="sha1">b</checksum><url>commandlinetools-win-1_latest.zip</url></complete><host-os>windows'
+           '</host-os></archive></archives></remotePackage></r:sdk-repository>')
+    check(pc.cmdline_tools_url(xml) == ("https://dl.google.com/android/repository/commandlinetools-win-1_latest.zip", "b"),
+          "свежие инструменты для Windows и их контрольная сумма")
+    with tempfile.TemporaryDirectory() as d:
+        for n in ("Enigma-1.39.2.apk", "Enigma-1.39.3-arm64.apk", "readme.apk"):
+            with open(os.path.join(d, n), "w") as f:
+                f.write("x")
+        check(os.path.basename(pc.pick_apk(d)) == "Enigma-1.39.2.apk", "для эмулятора — общий APK, не arm64")
+
+
 @case("Скорость выгрузки (1.39.3): отправка на сервер замера, Мбит/с, ошибка — понятная")
 def t_upload_test():
     import threading

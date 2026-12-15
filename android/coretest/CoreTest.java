@@ -1880,6 +1880,30 @@ public class CoreTest {
             check(threw, "обрезанный ключ — понятная ошибка");
         });
 
+        test("Автопроверка (1.39.3): ключи → серверы → VPN → обход — по шагам, отчёт текстом", () -> {
+            Fake fa = new Fake(tmpDir());
+            Engine ea = engine(fa);
+            try {
+                fa.dpiWorks.add("tls_10");
+                Map<String, Object> req = new HashMap<String, Object>();
+                req.put("links", link("fast1.example.com", "Первый") + "\n" + link("fast2.example.com", "Второй"));
+                req.put("steps", new ArrayList<Object>(Arrays.asList("import", "servers", "connect", "dpi")));
+                final List<String> prog = new ArrayList<String>();
+                Map<String, Object> rep = AutoTest.run(ea, req, prog::add);
+                List<Object> st = Json.list(rep, "steps");
+                StringBuilder states = new StringBuilder();
+                for (Object o : st) {
+                    states.append(Json.str(Json.map(o), "step")).append("=").append(Json.str(Json.map(o), "state")).append(" ");
+                }
+                String txt = AutoTest.text(rep);
+                check(states.toString().contains("import=ok") && states.toString().contains("servers=ok")
+                        && txt.contains("VPN подключён") && states.toString().contains("dpi=ok"), states + "\n" + txt);
+                check(prog.size() >= 4 && txt.contains("[ OK ] Серверы отвечают: 2 из 2"), txt);
+            } finally {
+                ea.shutdown();
+            }
+        });
+
         test("Самый быстрый на выгрузку (1.39.3): замер отправки через серверы, выбор и подключение", () -> {
             Fake fu = new Fake(tmpDir());
             Engine eu = engine(fu);

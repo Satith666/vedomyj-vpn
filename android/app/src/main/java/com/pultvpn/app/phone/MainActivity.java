@@ -1,6 +1,7 @@
 package com.pultvpn.app.phone;
 
 import android.Manifest;
+import com.pultvpn.app.BuildConfig;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -353,10 +354,76 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        startAutoTest();
         if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > RELOCK_MS) {
             unlocked = false;
         }
         askUnlock();
+    }
+
+    /**
+     * 1.39.3: автопроверка для «Проверка как на телефоне.bat» (эмулятор на ПК). Файл-заказ autotest.json кладёт adb
+     * в личную папку приложения на общей памяти — другие приложения туда писать не могут. Отчёт — рядом.
+     */
+    private static volatile boolean autoTestRunning;
+
+    private void startAutoTest() {
+        final java.io.File dir = getExternalFilesDir(null);
+        if (dir == null || autoTestRunning) {
+            return;
+        }
+        final java.io.File req = new java.io.File(dir, "autotest.json");
+        if (!req.isFile()) {
+            return;
+        }
+        autoTestRunning = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.io.File prog = new java.io.File(dir, "autotest-progress.txt");
+                try {
+                    String body = new String(java.nio.file.Files.readAllBytes(req.toPath()), "UTF-8");
+                    if (!req.delete()) {
+                        return;
+                    }
+                    java.util.Map<String, Object> q = com.pultvpn.app.core.Json.map(com.pultvpn.app.core.Json.parse(body));
+                    for (int i = 0; i < 120 && App.engine() == null; i++) {
+                        Thread.sleep(500);
+                    }
+                    write(prog, "Запуск");
+                    final java.io.File progF = prog;
+                    java.util.Map<String, Object> rep = com.pultvpn.app.core.AutoTest.run(App.engine(), q == null
+                                    ? new java.util.HashMap<String, Object>() : q,
+                            new com.pultvpn.app.core.AutoTest.Progress() {
+                                @Override
+                                public void step(String text) {
+                                    write(progF, text);
+                                }
+                            });
+                    rep.put("app", BuildConfig.VERSION_NAME);
+                    rep.put("android", android.os.Build.VERSION.RELEASE);
+                    rep.put("abi", android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "");
+                    write(new java.io.File(dir, "autotest-report.txt"), "Enigma " + BuildConfig.VERSION_NAME + " · Android "
+                            + android.os.Build.VERSION.RELEASE + "\n\n" + com.pultvpn.app.core.AutoTest.text(rep));
+                    write(new java.io.File(dir, "autotest-report.json"), com.pultvpn.app.core.Json.write(rep));
+                } catch (Throwable t) {
+                    java.io.StringWriter w = new java.io.StringWriter();
+                    t.printStackTrace(new java.io.PrintWriter(w));
+                    write(new java.io.File(dir, "autotest-report.txt"), "Автопроверка упала:\n" + w);
+                } finally {
+                    write(prog, "Готово");
+                    autoTestRunning = false;
+                }
+            }
+        }, "autotest").start();
+    }
+
+    private static void write(java.io.File f, String text) {
+        try {
+            java.nio.file.Files.write(f.toPath(), text.getBytes("UTF-8"));
+        } catch (Exception ignored) {
+            // отчёт — помощник
+        }
     }
 
     @Override
