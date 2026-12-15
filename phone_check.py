@@ -167,7 +167,8 @@ def ensure_sdk(env: dict) -> None:
         say("Скачиваю Android для ПК (эмулятор и образ системы, ~2 ГБ) — это самый долгий шаг…")
         run([sdkm, f"--sdk_root={SDK}", "--licenses"], env, stdin="y\n" * 30, quiet=True)
         # вывод — прямо в окно: видно ход скачивания и, если что, причину (sdkmanager часто «молча» выходит с 0)
-        p = subprocess.Popen([sdkm, f"--sdk_root={SDK}", "--channel=0", *need], env=env, stdin=subprocess.PIPE, text=True)
+        p = subprocess.Popen(bat_cmd([sdkm, f"--sdk_root={SDK}", "--channel=0", *need]), env=env, stdin=subprocess.PIPE,
+                             text=True)
         try:
             p.communicate("y\n" * 30, timeout=7200)
         except subprocess.TimeoutExpired:
@@ -179,8 +180,17 @@ def ensure_sdk(env: dict) -> None:
                  "включи Enigma на ПК и запусти проверку ещё раз (уже скачанное не качается заново).")
 
 
+def bat_cmd(cmd: list):
+    """Для .bat в Windows: каждое слово в кавычках. Иначе cmd режет «system-images;android-34;…» по «;» —
+    и sdkmanager видит четыре несуществующих пакета."""
+    if WIN and str(cmd[0]).lower().endswith(".bat"):
+        inner = " ".join('"' + str(a).replace('"', '') + '"' for a in cmd)
+        return 'cmd.exe /d /s /c "' + inner + '"'  # /s: cmd снимает ровно внешние кавычки, остальные не трогает
+    return cmd
+
+
 def run(cmd: list, env: dict, stdin: str = "", quiet: bool = False, timeout: float = 3600) -> subprocess.CompletedProcess:
-    r = subprocess.run(cmd, input=stdin, env=env, capture_output=True, text=True, encoding="utf-8",
+    r = subprocess.run(bat_cmd(cmd), input=stdin, env=env, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=timeout, shell=False)
     if not quiet and r.returncode != 0:
         say((r.stdout + r.stderr)[-1500:])
