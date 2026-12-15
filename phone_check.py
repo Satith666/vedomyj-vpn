@@ -166,9 +166,17 @@ def ensure_sdk(env: dict) -> None:
     if need:
         say("Скачиваю Android для ПК (эмулятор и образ системы, ~2 ГБ) — это самый долгий шаг…")
         run([sdkm, f"--sdk_root={SDK}", "--licenses"], env, stdin="y\n" * 30, quiet=True)
-        r = run([sdkm, f"--sdk_root={SDK}", *need], env, stdin="y\n" * 30)
-        if r.returncode != 0:
-            fail("инструменты Android не скачались (смотри строки выше). Если Google недоступен — включи VPN на ПК.")
+        # вывод — прямо в окно: видно ход скачивания и, если что, причину (sdkmanager часто «молча» выходит с 0)
+        p = subprocess.Popen([sdkm, f"--sdk_root={SDK}", "--channel=0", *need], env=env, stdin=subprocess.PIPE, text=True)
+        try:
+            p.communicate("y\n" * 30, timeout=7200)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            fail("скачивание Android идёт больше 2 часов — проверь интернет и запусти ещё раз.")
+        still = [x for x in need if not os.path.isdir(os.path.join(SDK, *x.split(";")))]
+        if still:
+            fail("не скачалось: " + ", ".join(still) + ". Смотри строки выше. Если там ошибки связи с Google — "
+                 "включи Enigma на ПК и запусти проверку ещё раз (уже скачанное не качается заново).")
 
 
 def run(cmd: list, env: dict, stdin: str = "", quiet: bool = False, timeout: float = 3600) -> subprocess.CompletedProcess:
@@ -199,8 +207,10 @@ def ensure_avd(env: dict) -> None:
         return
     os.makedirs(avd_dir, exist_ok=True)
     avdm = os.path.join(SDK, "cmdline-tools", "latest", "bin", "avdmanager.bat" if WIN else "avdmanager")
+    if not os.path.isdir(os.path.join(SDK, *IMAGE.split(";"))):
+        fail("нет образа Android (" + IMAGE + ") — он не скачался. Запусти проверку ещё раз.")
     r = run([avdm, "create", "avd", "-n", AVD, "-k", IMAGE, "-d", "pixel_6", "--force"], env, stdin="no\n")
-    if r.returncode != 0:
+    if r.returncode != 0 or not os.path.isfile(os.path.join(avd_dir, AVD + ".ini")):
         fail("не создался виртуальный телефон.")
 
 
