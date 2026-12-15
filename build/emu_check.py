@@ -166,7 +166,8 @@ def main() -> int:
     if bad or restarts:
         # артефакты не всем доступны — главное из журнала приложения прямо в вывод проверки
         print("\n=========== ЖУРНАЛ ПРИЛОЖЕНИЯ (хвост) ===========")
-        print("\n".join(applog.splitlines()[-150:]))
+        noise = ("TrafficStats", "EGL_emulation", "glBindAttrib", "OpenGLRenderer", "HostConnection", "Choreographer")
+        print("\n".join([ln for ln in applog.splitlines() if not any(n in ln for n in noise)][-150:]))
     if crash.strip() and (PKG in crash or "FATAL" in crash):
         print("\n=========== ВЫЛЕТЫ ===========")
         print(crash[-6000:])
@@ -175,8 +176,14 @@ def main() -> int:
         import re as _re
         hits = [ln for ln in full.splitlines() if _re.search(
             r"panic|fatal error|goroutine |AmneziaWG|GoBackend|awg|wireguard|libwg|UAPI|SIGABRT|tunnel", ln, _re.I)]
+        lines = full.splitlines()
+        heads = [i for i, ln in enumerate(lines) if _re.search(r"GoLog.*(panic:|fatal error:|SIG[A-Z]+:)", ln)]
+        print("\n=========== ПРИЧИНА ВЫЛЕТА (Go) ===========")
+        for i in heads[:3]:
+            print("\n".join(lines[max(0, i - 3):i + 25]))
+            print("…")
         print("\n=========== ЖУРНАЛ ТУННЕЛЯ ПЕРЕД ВЫЛЕТОМ ===========")
-        print("\n".join(hits[-120:]))
+        print("\n".join([h for h in hits if "goroutine" not in h and "created by" not in h][-80:]))
     if restarts:
         bad.append(f"приложение закрывалось {restarts} раз")
     if stuck >= 8:
