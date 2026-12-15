@@ -103,12 +103,15 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
     // 1.39.3: туннель AmneziaWG — под своим замком, а «работает ли» — без замка (флаг). Раньше всё было под замком
     // всего AndroidPlatform: если включение зависало внутри библиотеки, на этом же замке вставали опрос состояния
     // из окна (окно «лагало», Android закрывал приложение как «не отвечает») и выключение.
-    private final Object awgLock = new Object();
+    // 1.39.3: ReentrantLock — опрос статистики берёт замок с ожиданием не дольше секунды. Опрос (awgGetConfig в Go)
+    // одновременно с включением/выключением туннеля ронял приложение (SIGSEGV в libwg-go.so) — эмулятор поймал.
+    private final java.util.concurrent.locks.ReentrantLock awgLock = new java.util.concurrent.locks.ReentrantLock();
     private volatile boolean awgUp;
 
     @Override
     public void awgStart(String conf) throws Exception {
-        synchronized (awgLock) {
+        awgLock.lock();
+        try {
             if (awgBackend == null) {
                 awgBackend = new org.amnezia.awg.backend.GoBackend(ctx);
             }
@@ -116,13 +119,16 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
                     new java.io.ByteArrayInputStream(conf.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.UP, c);
             awgUp = true;
+        } finally {
+            awgLock.unlock();
         }
     }
 
     @Override
     public void awgStop() {
         awgUp = false;
-        synchronized (awgLock) {
+        awgLock.lock();
+        try {
             if (awgBackend != null) {
                 try {
                     awgBackend.setState(awgTunnel, org.amnezia.awg.backend.Tunnel.State.DOWN, null);
@@ -130,16 +136,23 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
                     // уже выключен
                 }
             }
+        } finally {
+            awgLock.unlock();
         }
     }
 
     @Override
     public long awgHandshake() {
         org.amnezia.awg.backend.GoBackend b = awgBackend;
-        if (b == null) {
+        if (b == null || !awgUp) {
             return 0;
         }
+        boolean locked = false;
         try {
+            locked = awgLock.tryLock(1, java.util.concurrent.TimeUnit.SECONDS);
+            if (!locked || !awgUp) {
+                return -1;  // туннель как раз включается или выключается — не трогаем его
+            }
             Object st = b.getStatistics(awgTunnel);
             Object pr = st.getClass().getMethod("peers").invoke(st);
             Object[] peers = pr instanceof Object[] ? (Object[]) pr
@@ -154,16 +167,25 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
             return hs;
         } catch (Throwable e) {
             return -1;
+        } finally {
+            if (locked) {
+                awgLock.unlock();
+            }
         }
     }
 
     @Override
     public String awgStats() {
         org.amnezia.awg.backend.GoBackend b = awgBackend;
-        if (b == null) {
-            return "";
+        if (b == null || !awgUp) {
+            return "туннель выключен";
         }
+        boolean locked = false;
         try {
+            locked = awgLock.tryLock(1, java.util.concurrent.TimeUnit.SECONDS);
+            if (!locked || !awgUp) {
+                return "туннель занят (включается или выключается)";
+            }
             Object st = b.getStatistics(awgTunnel);
             long rx = (Long) st.getClass().getMethod("totalRx").invoke(st);
             long tx = (Long) st.getClass().getMethod("totalTx").invoke(st);
@@ -181,6 +203,10 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
                     + (hs > 0 ? ((System.currentTimeMillis() - hs) / 1000) + " с назад" : "НЕ БЫЛО");
         } catch (Throwable e) {
             return "статистика недоступна: " + e;
+        } finally {
+            if (locked) {
+                awgLock.unlock();
+            }
         }
     }
 

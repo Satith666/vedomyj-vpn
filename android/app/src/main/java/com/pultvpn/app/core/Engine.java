@@ -110,7 +110,7 @@ public final class Engine {
         }
     }
 
-    void awgStopGuarded(long maxMs) {
+    boolean awgStopGuarded(long maxMs) {
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -124,6 +124,7 @@ public final class Engine {
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
         }
+        return !t.isAlive();
     }
 
     /** Включить туннель AmneziaWG с пределом времени: "" — включился, иначе причина (зависание — тоже). */
@@ -256,7 +257,9 @@ public final class Engine {
                     String wk = k;
                     for (int tries = 0; tries < Warp.PRESETS.length && !awgHandshakeWithin(9000); tries++) {
                         checkStop();
-                        awgStopGuarded(10_000);
+                        if (!awgStopGuarded(15_000)) {
+                            break;  // туннель не выключился — второй поверх него не запускаем
+                        }
                         Map<String, Object> next = warpNext(wk);
                         wk = Json.str(next, "key");
                         progress(Text.t("WARP: Cloudflare не ответил — пробую другие обманки: ", "WARP: Cloudflare didn't answer — trying other decoys: ")

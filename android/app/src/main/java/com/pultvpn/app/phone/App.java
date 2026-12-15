@@ -115,7 +115,8 @@ public final class App extends Application {
                             while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) {
                                 n += k;
                             }
-                            trace = new String(buf, 0, n, "UTF-8");
+                            trace = r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ? readableTombstone(buf, n)
+                                    : new String(buf, 0, n, "UTF-8");
                         }
                     } catch (Exception ignored) {
                         // трассы может не быть
@@ -131,6 +132,30 @@ public final class App extends Application {
         } catch (Throwable ignored) {
             // помощник
         }
+    }
+
+    /** Отчёт о вылете ядра Android хранит в двоичном виде — достаём читаемое: имена библиотек (.so) и функций. */
+    static String readableTombstone(byte[] buf, int n) {
+        StringBuilder all = new StringBuilder();
+        StringBuilder cur = new StringBuilder();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+        for (int i = 0; i <= n; i++) {
+            int c = i < n ? buf[i] & 0xff : 0;
+            if (c >= 0x20 && c < 0x7f) {
+                cur.append((char) c);
+                continue;
+            }
+            String w = cur.toString();
+            cur.setLength(0);
+            if (w.length() >= 6 && (w.contains(".so") || w.contains("signal") || w.contains("SIG") || w.contains("Cause")
+                    || w.matches(".*[A-Za-z_]{4,}\\(.*") || w.contains("go"))) {
+                String shortW = w.contains("/") ? w.substring(w.lastIndexOf('/') + 1) : w;
+                if (seen.add(shortW) && seen.size() <= 40) {
+                    all.append(shortW).append('\n');
+                }
+            }
+        }
+        return all.toString();
     }
 
     /** Установленные приложения с иконкой (видны по <queries> из манифеста — без QUERY_ALL_PACKAGES). */
