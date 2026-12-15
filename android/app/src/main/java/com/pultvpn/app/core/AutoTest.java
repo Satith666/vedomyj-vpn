@@ -391,8 +391,13 @@ public final class AutoTest {
     /** Отчёт текстом — для окна и файла на Рабочем столе. */
     public static String text(Map<String, Object> rep) {
         StringBuilder b = new StringBuilder();
-        for (Object o : Json.list(rep, "steps")) {
+        List<Object> steps = Json.list(rep, "steps");
+        // копия: сторож может дописать шаг, пока отчёт пишется
+        for (Object o : steps == null ? new ArrayList<Object>() : new ArrayList<Object>(steps)) {
             Map<String, Object> s = Json.map(o);
+            if (s == null) {
+                continue;
+            }
             String st = Json.str(s, "state");
             b.append(st.equals("ok") ? "[ OK ] " : st.equals("warn") ? "[ !! ] " : st.equals("skip") ? "[ -- ] " : "[ОШИБКА] ")
                     .append(Json.str(s, "title")).append("  (").append(Json.num(s, "ms", 0) / 1000).append(" с)\n");
@@ -403,8 +408,12 @@ public final class AutoTest {
                 }
             }
         }
+        List<Object> log = Json.list(rep, "log");
+        if (log == null) {
+            return b.toString(); // отчёт ещё не закончен — журнал допишется в конце
+        }
         b.append("\n--- журнал приложения (последние строки) ---\n");
-        for (Object l : Json.list(rep, "log")) {
+        for (Object l : log) {
             b.append(l).append("\n");
         }
         return b.toString();

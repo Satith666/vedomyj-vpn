@@ -1911,7 +1911,19 @@ public class CoreTest {
                 req.put("links", link("fast1.example.com", "Первый") + "\n" + link("fast2.example.com", "Второй"));
                 req.put("steps", new ArrayList<Object>(Arrays.asList("import", "servers", "connect", "dpi")));
                 final List<String> prog = new ArrayList<String>();
-                Map<String, Object> rep = AutoTest.run(ea, req, prog::add);
+                final List<String> parts = new ArrayList<String>();
+                Map<String, Object> rep = AutoTest.run(ea, req, new AutoTest.Progress() {
+                    @Override
+                    public void step(String text) {
+                        prog.add(text);
+                    }
+
+                    @Override
+                    public void partial(Map<String, Object> r) {
+                        parts.add(AutoTest.text(r)); // незаконченный отчёт (без журнала) не должен падать
+                    }
+                });
+                check(parts.size() >= 4 && parts.get(0).contains("[ OK ]"), "промежуточный отчёт не пишется: " + parts);
                 List<Object> st = Json.list(rep, "steps");
                 StringBuilder states = new StringBuilder();
                 for (Object o : st) {

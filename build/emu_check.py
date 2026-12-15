@@ -163,6 +163,10 @@ def main() -> int:
                        ("report-ru.json", ru_json), ("crash.txt", crash), ("app-logcat.txt", applog), ("logcat.txt", full)):
         with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
             f.write(text)
+    if bad or restarts:
+        # артефакты не всем доступны — главное из журнала приложения прямо в вывод проверки
+        print("\n=========== ЖУРНАЛ ПРИЛОЖЕНИЯ (хвост) ===========")
+        print("\n".join(applog.splitlines()[-150:]))
     if crash.strip() and (PKG in crash or "FATAL" in crash):
         print("\n=========== ВЫЛЕТЫ ===========")
         print(crash[-6000:])
