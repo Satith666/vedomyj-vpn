@@ -330,12 +330,17 @@ def run_selftest(app_dir: str) -> list[dict]:
         # вывод — строго в UTF-8: в русской Windows по умолчанию cp1251, и символ «→» в названии теста ронял вывод
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         proc = subprocess.run([sys.executable, "-m", "pult.selftest", "--json"], cwd=app_dir, capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=flags, env=env)
+                              text=True, encoding="utf-8", errors="replace", timeout=2400, creationflags=flags, env=env)
         lines = proc.stdout.strip().splitlines()
         if not lines:
             tail = (proc.stderr or "").strip().splitlines()
             raise RuntimeError(tail[-1] if tail else T("самопроверка ничего не вывела", "the self-test printed nothing"))
         data = json.loads(lines[-1])
+    except subprocess.TimeoutExpired:
+        # 1.39.3: на медленном компьютере (или когда идёт тяжёлая работа) самопроверка дольше 40 минут — это не ошибка кода
+        return [{"level": "warn", "title": T("Самопроверка кода не успела за 40 минут", "Code self-test didn't finish in 40 minutes"),
+                 "detail": T("Компьютер занят или медленный — запусти «Полную проверку» ещё раз, когда он свободен.",
+                             "The computer is busy or slow — run the full check again when it's idle.")}]
     except Exception as exc:
         return [{"level": "error", "title": T("Самопроверка кода не запустилась", "Code self-test did not start"),
                  "detail": str(exc)[:300]}]

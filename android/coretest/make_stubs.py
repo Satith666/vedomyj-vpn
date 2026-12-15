@@ -10,7 +10,9 @@ S["android.Manifest"] = """public final class Manifest { public static final cla
   public static final String POST_NOTIFICATIONS = "a", NEARBY_WIFI_DEVICES = "b", ACCESS_FINE_LOCATION = "c"; } }"""
 S["android.content.Context"] = """public abstract class Context {
   public static final String CONNECTIVITY_SERVICE = "c", WIFI_SERVICE = "w", CLIPBOARD_SERVICE = "cl", NOTIFICATION_SERVICE = "n",
-      POWER_SERVICE = "p", KEYGUARD_SERVICE = "k", TELEPHONY_SERVICE = "t";
+      POWER_SERVICE = "p", KEYGUARD_SERVICE = "k", TELEPHONY_SERVICE = "t", ACTIVITY_SERVICE = "act";
+  public static final int MODE_PRIVATE = 0;
+  public android.content.SharedPreferences getSharedPreferences(String n, int m) { return null; }
   public abstract Context getApplicationContext();
   public android.content.pm.ApplicationInfo getApplicationInfo() { return null; }
   public abstract java.io.File getFilesDir();
@@ -94,6 +96,24 @@ S["android.content.pm.ResolveInfo"] = """public class ResolveInfo {
 }"""
 S["android.content.pm.ActivityInfo"] = "public class ActivityInfo { public String packageName; }"
 S["android.content.pm.ServiceInfo"] = "public class ServiceInfo { public static final int FOREGROUND_SERVICE_TYPE_SPECIAL_USE = 0x40000000; }"
+S["android.content.SharedPreferences"] = """public interface SharedPreferences {
+  long getLong(String k, long d);
+  Editor edit();
+  interface Editor { Editor putLong(String k, long v); void apply(); }
+}"""
+S["android.app.ActivityManager"] = """public class ActivityManager {
+  public java.util.List<ApplicationExitInfo> getHistoricalProcessExitReasons(String p, int pid, int max) { return null; }
+}"""
+S["android.app.ApplicationExitInfo"] = """public class ApplicationExitInfo {
+  public static final int REASON_CRASH_NATIVE = 5, REASON_ANR = 6, REASON_CRASH = 4, REASON_LOW_MEMORY = 3,
+      REASON_EXCESSIVE_RESOURCE_USAGE = 9, REASON_SIGNALED = 2;
+  public long getTimestamp() { return 0; }
+  public int getReason() { return 0; }
+  public int getStatus() { return 0; }
+  public long getPss() { return 0; }
+  public String getDescription() { return null; }
+  public java.io.InputStream getTraceInputStream() throws java.io.IOException { return null; }
+}"""
 S["android.app.Application"] = "public class Application extends android.content.ContextWrapper { public void onCreate() {} }"
 S["android.app.Service"] = """public abstract class Service extends android.content.ContextWrapper {
   public static final int START_STICKY = 1, START_NOT_STICKY = 2, STOP_FOREGROUND_REMOVE = 1;

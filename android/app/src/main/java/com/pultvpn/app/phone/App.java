@@ -57,12 +57,80 @@ public final class App extends Application {
                 }
             }
         });
+        recordPastExits();
         try { // 1.38.5: российские приложения мимо VPN (один раз на версию; выбор человека не трогается)
             engine.ruAppsStartup(launcherPackages(this));
         } catch (RuntimeException e) {
             engine.errors().recordExc(e, "российские приложения мимо VPN");
         }
         engine.start();
+    }
+
+    /**
+     * 1.39.3: почему приложение закрылось в прошлый раз — Android 11+ хранит причины (вылет кода Java, вылет ядра,
+     * «не отвечает» (ANR), нехватка памяти, убито системой). Вылет ядра (Go) и ANR не ловятся обычным перехватчиком —
+     * без этого «Проверка программы» после вылета была пустой. Пишем в журнал ошибок по одному разу.
+     */
+    private void recordPastExits() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am == null) {
+                return;
+            }
+            android.content.SharedPreferences sp = getSharedPreferences("exits", MODE_PRIVATE);
+            long seen = sp.getLong("seen", 0);
+            long newest = seen;
+            for (android.app.ApplicationExitInfo x : am.getHistoricalProcessExitReasons(getPackageName(), 0, 10)) {
+                if (x.getTimestamp() <= seen) {
+                    continue;
+                }
+                newest = Math.max(newest, x.getTimestamp());
+                int r = x.getReason();
+                String what;
+                if (r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    what = "вылет ядра (native)";
+                } else if (r == android.app.ApplicationExitInfo.REASON_ANR) {
+                    what = "приложение не отвечало (ANR)";
+                } else if (r == android.app.ApplicationExitInfo.REASON_CRASH) {
+                    what = "вылет (Java)";
+                } else if (r == android.app.ApplicationExitInfo.REASON_LOW_MEMORY) {
+                    what = "Android закрыл: мало памяти";
+                } else if (r == android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE) {
+                    what = "Android закрыл: слишком много ресурсов";
+                } else if (r == android.app.ApplicationExitInfo.REASON_SIGNALED) {
+                    what = "Android закрыл (сигнал " + x.getStatus() + ")";
+                } else {
+                    continue; // обычный выход, обновление, «закрыть» пользователем — не ошибка
+                }
+                String trace = "";
+                if (r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE || r == android.app.ApplicationExitInfo.REASON_ANR) {
+                    try (java.io.InputStream in = x.getTraceInputStream()) {
+                        if (in != null) {
+                            byte[] buf = new byte[24000];
+                            int n = 0;
+                            int k;
+                            while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) {
+                                n += k;
+                            }
+                            trace = new String(buf, 0, n, "UTF-8");
+                        }
+                    } catch (Exception ignored) {
+                        // трассы может не быть
+                    }
+                }
+                engine.errors().record("crash", "Прошлый запуск: " + what,
+                        (x.getDescription() == null ? "" : x.getDescription()) + " · память " + (x.getPss() / 1024) + " МБ · "
+                                + new java.util.Date(x.getTimestamp()), trace, "выход приложения");
+            }
+            if (newest > seen) {
+                sp.edit().putLong("seen", newest).apply();
+            }
+        } catch (Throwable ignored) {
+            // помощник
+        }
     }
 
     /** Установленные приложения с иконкой (видны по <queries> из манифеста — без QUERY_ALL_PACKAGES). */

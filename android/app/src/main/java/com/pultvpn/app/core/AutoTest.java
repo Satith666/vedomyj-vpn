@@ -121,6 +121,88 @@ public final class AutoTest {
             }
         }
 
+        // 3б. сайты через VPN: Telegram, YouTube, Discord, Google — открываются ли целиком
+        if (want(only, "sites") && e.isOn()) {
+            progress.step("Открываю сайты через VPN");
+            long t0 = System.currentTimeMillis();
+            String[][] sites = {{"Telegram", "https://telegram.org/"}, {"Telegram API", "https://api.telegram.org/"},
+                    {"YouTube", "https://www.youtube.com/"}, {"Discord", "https://discord.com/"},
+                    {"Google", "https://www.google.com/generate_204"}};
+            int ok = 0;
+            StringBuilder d = new StringBuilder();
+            for (String[] site : sites) {
+                try {
+                    Http.Response r = Http.request(site[1], null, 15000, e.appPortForTest(), 1 << 20);
+                    boolean good = r.status > 0 && r.status < 500;
+                    ok += good ? 1 : 0;
+                    d.append(good ? "✓ " : "✗ ").append(site[0]).append(" — ответ ").append(r.status).append("\n");
+                } catch (Exception ex) {
+                    d.append("✗ ").append(site[0]).append(" — ").append(Http.human(ex)).append("\n");
+                }
+            }
+            steps.add(item("sites", ok == sites.length ? "ok" : ok == 0 ? "error" : "warn",
+                    "Сайты через VPN: " + ok + " из " + sites.length, d.toString().trim(), t0));
+        }
+
+        // 3в. WARP: создать (если нет), подобрать обманки, подключиться через WARP и проверить данные
+        if (want(only, "warp")) {
+            progress.step("WARP: создаю и проверяю");
+            long t0 = System.currentTimeMillis();
+            StringBuilder d = new StringBuilder();
+            String state = "ok";
+            String title;
+            try {
+                Server w = e.ownWarp();
+                if (w == null) {
+                    w = e.createWarp();
+                    d.append("создан\n");
+                }
+                Server picked = null;
+                try {
+                    picked = e.warpPick();
+                } catch (Exception ex) {
+                    d.append("подбор обманок: ").append(Http.human(ex)).append("\n");
+                }
+                d.append(picked != null ? "обманки подобраны — данные через WARP (ядро Xray) идут\n"
+                        : "ни один набор обманок не пропустил данные (ядро Xray)\n");
+                // включение WARP самим приложением (AmneziaWG внутри приложения)
+                boolean was = e.isOn();
+                String method = Json.str(e.settings, "conn_method", "auto");
+                try {
+                    e.setMethod("awg");
+                    e.connectFlow();
+                    Map<String, Object> dc = e.isOn() ? e.dataNow() : null;
+                    boolean data = dc != null && Json.bool(dc, "ok", false);
+                    d.append(data ? "подключение через WARP: данные идут (" + Json.num(dc, "ms", 0) + " мс)\n"
+                            : "подключение через WARP: " + (dc == null ? "не подключилось" : "данные не идут — " + Json.str(dc, "error")) + "\n");
+                    if (!data) {
+                        state = picked != null ? "warn" : "error";
+                    }
+                } catch (Exception ex) {
+                    d.append("подключение через WARP: ").append(Http.human(ex)).append("\n");
+                    state = picked != null ? "warn" : "error";
+                } finally {
+                    try {
+                        e.setMethod(method.isEmpty() ? "auto" : method);
+                        if (was) {
+                            e.connectFlow();
+                        }
+                    } catch (Exception ignored) {
+                        // вернуть как было — по возможности
+                    }
+                }
+                if (picked == null && "ok".equals(state)) {
+                    state = "warn";
+                }
+                title = "ok".equals(state) ? "WARP работает" : "warn".equals(state) ? "WARP работает частично" : "WARP не работает";
+            } catch (Exception ex) {
+                state = "error";
+                title = "WARP не создался";
+                d.append(Http.human(ex));
+            }
+            steps.add(item("warp", state, title, d.toString().trim(), t0));
+        }
+
         // 4. обход замедлений
         if (want(only, "dpi")) {
             progress.step("Подбираю обход замедлений");

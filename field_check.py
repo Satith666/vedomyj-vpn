@@ -260,9 +260,16 @@ def check_metrics(paths: xray.Paths) -> None:
         web.shutdown()
         return
     try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
-            {"http": f"http://127.0.0.1:{ports[0]}"}))
-        got = len(opener.open(f"http://127.0.0.1:{web.server_address[1]}/", timeout=10).read())
+        # прямо к входу ядра, без urllib: на части компьютеров Windows велит обходить прокси для 127.0.0.1
+        # (настройка «не использовать прокси для локальных адресов») — запрос шёл мимо ядра, и счётчики были нулями
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", ports[0], timeout=10)
+        try:
+            target = f"http://127.0.0.1:{web.server_address[1]}/"
+            conn.request("GET", target, headers={"Host": f"127.0.0.1:{web.server_address[1]}", "Connection": "close"})
+            got = len(conn.getresponse().read())
+        finally:
+            conn.close()
         stats, err = {}, ""
         for _ in range(10):
             try:

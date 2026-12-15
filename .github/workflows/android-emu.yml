@@ -1,0 +1,61 @@
+name: Android на эмуляторе
+
+# 1.39.3: APK на настоящем эмуляторе Android (как у владельца на телефоне) против сервера, поставленного
+# скриптами программы на этой же машине: подписка-ключ Enigma, все серверы, VPN, сайты (Telegram, YouTube, Discord),
+# WARP, обход замедлений, полная проверка, вылеты. Запускается после каждой сборки APK.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Android APK"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  emulator:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: APK из сборки
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN="${{ github.event.workflow_run.id }}"
+          if [ -z "$RUN" ]; then
+            RUN=$(gh run list -R "$GITHUB_REPOSITORY" -w "Android APK" -s success -L 1 --json databaseId -q '.[0].databaseId')
+          fi
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n VedomyjVPN-Android -D apk
+          ls -la apk
+
+      - name: Сервер, как VPS владельца (скрипты программы)
+        run: sudo python3 build/emu_server.py
+
+      - name: Виртуализация для эмулятора
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Эмулятор Android и автопроверка приложения
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 build/emu_check.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-report
+          path: /tmp/emu-out

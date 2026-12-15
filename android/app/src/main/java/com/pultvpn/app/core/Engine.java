@@ -5151,8 +5151,8 @@ public final class Engine {
             public void run() {
                 createWarp();
                 setMethod("awg");
-                say(Text.t("WARP создан. Сохрани файл конфига и импортируй его в AmneziaWG.",
-                        "WARP is created. Save the config file and import it into AmneziaWG."), "ok");
+                say(Text.t("WARP создан — включай кнопкой подключения (способ «WARP / AmneziaWG»).",
+                        "WARP is created — turn it on with the connect button (mode “WARP / AmneziaWG”)."), "ok");
             }
         });
     }
