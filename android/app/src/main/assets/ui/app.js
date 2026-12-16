@@ -33,13 +33,31 @@
 
   // ---------- подсказки ----------
   let toastTimer = 0;
+  // 1.39.3: подсказка сверху; закрыть — крестик, касание или смахивание вверх
+  function toastHide() { clearTimeout(toastTimer); $("#toast").hidden = true; }
   function toast(text, kind) {
     const el = $("#toast");
-    el.textContent = text;
+    if (!el.dataset.ready) {
+      el.dataset.ready = "1";
+      el.addEventListener("click", toastHide);
+      let y0 = null;
+      el.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+      el.addEventListener("touchmove", (e) => { if (y0 !== null && y0 - e.touches[0].clientY > 24) { y0 = null; toastHide(); } }, { passive: true });
+    }
+    el.textContent = "";
+    const tx = document.createElement("span");
+    tx.className = "toast-text";
+    tx.textContent = text;
+    const x = document.createElement("button");
+    x.className = "toast-x";
+    x.type = "button";
+    x.setAttribute("aria-label", t("toast_close"));
+    x.textContent = "×";
+    el.append(tx, x);
     el.className = "toast" + (kind ? " " + kind : "");
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, kind === "error" ? 6500 : 3200);
+    toastTimer = setTimeout(toastHide, kind === "error" ? 8000 : 4000);
   }
 
   // ---------- шторка снизу ----------
