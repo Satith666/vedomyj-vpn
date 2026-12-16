@@ -161,11 +161,22 @@ def main() -> int:
                        "the phone's dns doesn't answer", "ядро проверки не выходит в интернет напрямую"):
             if phrase in low:
                 bad.append(f"«как в России»: приложение ошибочно пишет «{phrase}»")
+    # 3-й проход: как на телефоне владельца — VPN выключен, «Обход замедлений» + «Работать и без VPN»
+    # (приложение занимает VPN Android ради обхода); проверка серверов и полная проверка в этом состоянии
+    fl_report, fl_json = "", ""
+    if stuck < 8 and os.environ.get("EMU_FILTER", "1") == "1":
+        print("\n=========== ПРОХОД «ОБХОД БЕЗ VPN» (VPN выключен, работает обход) ===========", flush=True)
+        fl_report, fl_json, r3, s3 = run_pass({"steps": ["servers", "dpi", "full"], "vpn_off": True,
+                                               "dpi": {"dpi_enabled": True, "dpi_without_vpn": True}}, "обход без VPN")
+        restarts += r3
+        stuck = max(stuck, s3)
+        print(fl_report)
+        bad += [f"«обход без VPN»: {t}" for t in error_steps(fl_json)]
     crash = adb("logcat", "-d", "-b", "crash", timeout=60)
     applog = adb("logcat", "-d", "-v", "time", "--pid", adb("shell", "pidof", PKG).strip() or "0")
     full = adb("logcat", "-d", "-v", "time", "-b", "main,system", timeout=60)
     for name, text in (("report.txt", report), ("report.json", rep_json), ("report-ru.txt", ru_report),
-                       ("report-ru.json", ru_json), ("crash.txt", crash), ("app-logcat.txt", applog), ("logcat.txt", full)):
+                       ("report-ru.json", ru_json), ("report-filter.txt", fl_report), ("report-filter.json", fl_json), ("crash.txt", crash), ("app-logcat.txt", applog), ("logcat.txt", full)):
         with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
             f.write(text)
     if bad or restarts:

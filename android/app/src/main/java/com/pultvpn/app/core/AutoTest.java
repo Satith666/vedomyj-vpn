@@ -96,6 +96,18 @@ public final class AutoTest {
         String key = Json.str(req, "key").trim();
         String links = Json.str(req, "links").trim();
         List<Object> only = Json.list(req, "steps");
+        // 1.39.3: состояние как у человека — VPN выключен, «Обход замедлений» с «Работать и без VPN» и т.п.
+        if (Json.bool(req, "vpn_off", false) && e.isOn()) {
+            progress.step("Выключаю VPN");
+            e.disconnect();
+            waitIdle(e, 60_000);
+        }
+        Map<String, Object> dpiSet = Json.map(req, "dpi");
+        if (dpiSet != null) {
+            progress.step("Настройки обхода: " + dpiSet.keySet());
+            e.setDpi(dpiSet);
+            waitIdle(e, 120_000);
+        }
 
         // 1. подписка или ключи
         if (want(only, "import")) {
