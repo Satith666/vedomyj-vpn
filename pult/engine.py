@@ -6247,6 +6247,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             friend = self._vps_friend(item_id[11:])
             if friend and friend.get("links"):
                 return friend["links"][0]
+        elif item_id.startswith("vpssubkey:"):  # 1.39.3: всегда ключ Enigma (QR рядом с ним в окне)
+            h = self._vps_find(item_id[10:])
+            sub = h.get("sub") or {}
+            if sub.get("me") and sub.get("pin"):
+                return vps.enigma_key(h["host"], sub.get("pin_port", vps.SUB_PIN_PORT), sub["me"], sub["pin"])
         elif item_id.startswith("vpssub:"):
             h = self._vps_find(item_id[7:])
             if (h.get("sub") or {}).get("me"):

@@ -1587,3 +1587,16 @@ select.input option { background: var(--panel); color: var(--text); }
   padding: 3px 10px; font-size: 12px; cursor: pointer; }
 .vsh-quick .chip:hover { color: var(--text); border-color: var(--line-2, var(--line)); }
 .vsh-out, .vsh-prompt, .vsh-quick .chip, .hint.mono { font-family: Consolas, "Cascadia Mono", monospace; }
+
+/* 1.39.3: ссылки своего сервера — одним блоком */
+.vps-links { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.vl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 10px 12px; }
+.vl-row + .vl-row { border-top: 1px solid var(--line); }
+.vl-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vl-head span { color: var(--muted); font-size: 12.5px; }
+.vl-val { grid-column: 1 / 2; font: 12.5px Consolas, "Cascadia Mono", monospace; padding: 6px 8px; border-radius: 8px;
+  background: var(--panel-2, rgba(255,255,255,.04)); border: 1px solid var(--line); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; min-width: 0; user-select: all; }
+.vl-btns { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.vps-friend .btn-small + .btn-small { margin-left: 0; }
+@media (max-width: 720px) { .vl-row { grid-template-columns: 1fr; } .vl-btns { grid-column: 1; grid-row: auto; justify-content: flex-start; } }

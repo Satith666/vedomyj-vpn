@@ -862,6 +862,11 @@ class UIServer:
             return task("Применяю настройки из файла", e.import_settings, parsed)
         if action == "share_items":
             return e.share_items()
+        if action == "share_copy":  # 1.39.3: «Скопировать» у ключа друга — тот же текст, что в QR
+            try:
+                return e.share_text(str(a.get("id", "")))
+            except RuntimeError as exc:
+                raise ActionError(str(exc)) from exc
         if action == "share_qr":
             try:
                 text = e.share_text(str(a.get("id", "")))

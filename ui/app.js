@@ -1755,15 +1755,7 @@ function vpsMethods(h, busyNow) {
     { k: "sub", on: !!h.sub, btn: h.sub ? `<button class="btn btn-small" data-vsubpush="${id}" ${dis}>${t("vm_update")}</button>`
         : `<button class="btn btn-small" data-vsub="${id}" ${dis}>${t("vm_install")}</button>`,
       note: h.sub ? (h.sub.stale ? t("vm_sub_stale") : "") : "",
-      extra: h.sub ? `<div class="vm-sub-l">${esc(t("vm_sub_key"))}</div>${h.sub.key ? `<div class="vm-sub"><code>${esc(h.sub.key)}</code>
-        <button class="btn btn-small" data-vsubcopy="${esc(h.sub.key)}">${icon("copy")}${t("copy")}</button>
-        ${!h.sub.cert ? `<button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button>` : ""}</div>`
-        : `<small>${esc(h.sub.key_why ? t("vm_sub_key_fail", { why: h.sub.key_why }) : t("vm_sub_key_none"))}</small>`}
-        <div class="vm-sub-l">${esc(t("vm_sub_https"))}</div>
-        ${h.sub.cert ? `<div class="vm-sub"><code>${esc(h.sub.url)}</code>
-        <button class="btn btn-small" data-vsubcopy="${esc(h.sub.url)}">${icon("copy")}${t("copy")}</button>
-        <button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button></div>`
-        : `<small>${esc(h.sub.why || t("vm_sub_nocert"))}</small>`}` : "" },
+      extra: h.sub ? `<small>${esc(t("vl_see_above"))}</small>` : "" },
     { k: "warp", on: !!h.warp_exit, btn: `<button class="btn btn-small" data-vwarp="${id}" data-on="${h.warp_exit ? 1 : ""}" ${dis}>${t(h.warp_exit ? "vm_off" : "vm_on")}</button>` },
   ];
   return `<div class="vps-sec-title">${esc(t("vm_title"))}</div><div class="vps-methods">${rows.map(r => `<div class="vps-method">
@@ -1771,6 +1763,31 @@ function vpsMethods(h, busyNow) {
       <span class="list-text"><b>${esc(t("vm_" + r.k))} <em class="${r.on ? "good" : "soft"}">${esc(t(r.on ? "vm_have" : "vm_no"))}</em></b>
         <span>${esc(t("vm_" + r.k + "_d"))}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}${r.extra || ""}</span>
       ${r.btn}</div>`).join("")}</div>`;
+}
+
+/* 1.39.3: все ссылки своего сервера — в одном месте, сверху: для Enigma, для других приложений, длинные ключи */
+function vpsLinks(h) {
+  if (h.bridge_of) return "";
+  const id = esc(h.id), sub = h.sub;
+  const row = (title, note, value, btns) => `<div class="vl-row">
+      <div class="vl-head"><b>${esc(title)}</b>${note ? `<span>${esc(note)}</span>` : ""}</div>
+      ${value ? `<code class="vl-val" title="${esc(value)}">${esc(value)}</code>` : ""}
+      <div class="vl-btns">${btns}</div></div>`;
+  const copyBtn = (v) => `<button class="btn btn-small" data-vsubcopy="${esc(v)}">${icon("copy")}${t("copy")}</button>`;
+  const rows = [];
+  if (!sub) {
+    rows.push(row(t("vl_enigma"), t("vl_no_sub"), "", `<button class="btn btn-small btn-primary" data-vsub="${id}">${t("vl_make")}</button>`));
+  } else {
+    rows.push(sub.key
+      ? row(t("vl_enigma"), t("vl_enigma_d"), sub.key, copyBtn(sub.key) + `<button class="btn btn-small" data-vsubqr="${id}" data-which="key">${icon("qr")}${t("vps_qr")}</button>`)
+      : row(t("vl_enigma"), sub.key_why ? t("vm_sub_key_fail", { why: sub.key_why }) : t("vm_sub_key_none"), "",
+        `<button class="btn btn-small" data-vsubpush="${id}">${t("vm_update")}</button>`));
+    rows.push(sub.cert
+      ? row(t("vl_apps"), t("vl_apps_d"), sub.url, copyBtn(sub.url) + `<button class="btn btn-small" data-vsubqr="${id}">${icon("qr")}${t("vps_qr")}</button>`)
+      : row(t("vl_apps"), (sub.why || t("vm_sub_nocert")) + " " + t("vl_apps_long"), "", ""));
+  }
+  rows.push(row(t("vps_long"), t("vl_long_d"), "", `<button class="btn btn-small" data-vlong="${id}">${icon("copy")}${t("vl_long_open")}</button>`));
+  return `<div class="vps-sec-title">${esc(t("vl_title"))}</div><div class="vps-links">${rows.join("")}</div>`;
 }
 
 function renderVpsBox() {
@@ -1788,6 +1805,7 @@ function renderVpsBox() {
     const lines = vpsStatusLines(st);
     const friends = h.friends.map(f => `<div class="vps-friend">
         <span class="list-text"><b>${esc(f.name)}</b><span>${esc(t("vps_friend_made", { d: dateStr(f.ts) }))}</span></span>
+        <button class="btn btn-small" data-vfcopy="${esc(f.id)}">${icon("copy")}${t("copy")}</button>
         <button class="btn btn-small" data-vqr="${esc(f.id)}" data-vname="${esc(f.name)}">${icon("qr")}${t("vps_qr")}</button>
         <button class="icon-btn plain" data-vdel="${esc(f.id)}" data-vid="${esc(h.id)}" data-vname="${esc(f.name)}" title="${esc(t("vps_friend_del"))}" aria-label="${esc(t("vps_friend_del"))}" ${busyNow ? "disabled" : ""}>${icon("trash")}</button>
       </div>`).join("");
@@ -1799,11 +1817,11 @@ function renderVpsBox() {
         <button class="btn btn-small" data-vstat="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("refresh")}${t("vps_check")}</button>
         ${h.bridge_of ? "" : `<button class="btn btn-small" data-vshell="${esc(h.id)}">${icon("terminal")}${t("vsh_btn")}</button>`}
       </div>
+      ${vpsLinks(h)}
       ${h.bridge_of ? `<p class="hint" style="margin:0">${esc(t("vps_is_bridge"))}</p>` : vpsMethods(h, busyNow)}
       <div class="vps-sec-title">${esc(t("vm_people"))}</div>
       <div class="toolbar">
         <button class="btn btn-small" data-vfriend="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_friend_add")}</button>
-        <button class="btn btn-small" data-vlong="${esc(h.id)}">${icon("copy")}${t("vps_long")}</button>
         ${h.awg ? `<button class="btn btn-small" data-vawgdev="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("vps_awg_dev_btn")}</button>` : ""}
       </div>
       ${(h.awg_devices || []).length ? `<div class="vps-friends">${h.awg_devices.map(d => `<div class="vps-friend">
@@ -1843,7 +1861,12 @@ function renderVpsBox() {
     const r = await act("vps_sub_push", { id: b.dataset.vsubpush });
   }));
   box.querySelectorAll("[data-vsubcopy]").forEach(b => b.addEventListener("click", () => copy(b.dataset.vsubcopy, t("link_copied"))));
-  box.querySelectorAll("[data-vsubqr]").forEach(b => b.addEventListener("click", () => qrModal("vpssub:" + b.dataset.vsubqr, t("vm_sub"), "friend")));
+  box.querySelectorAll("[data-vfcopy]").forEach(b => b.addEventListener("click", async () => {
+    const r = await act("share_copy", { id: "friend:" + b.dataset.vfcopy });
+    if (r.ok) copy(r.result, t("link_copied"));
+  }));
+  box.querySelectorAll("[data-vsubqr]").forEach(b => b.addEventListener("click", () =>
+    qrModal((b.dataset.which === "key" ? "vpssubkey:" : "vpssub:") + b.dataset.vsubqr, t(b.dataset.which === "key" ? "vl_enigma" : "vl_apps"), "friend")));
   box.querySelectorAll("[data-vupd]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
     const r = await act("vps_update", { id: b.dataset.vupd });
