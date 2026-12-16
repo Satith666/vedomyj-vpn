@@ -601,6 +601,16 @@ class UIServer:
             return True
         if action == "debug_run":
             return task("Ищу, где обрыв", e.debug_run)
+        if action == "full_check_run":  # 1.39.3: полная проверка в окне программы, без командной строки
+            return task("Полная проверка", e.full_check_run)
+        if action == "full_check_copy":
+            try:
+                return e.full_check_report()
+            except RuntimeError as exc:
+                raise ActionError(str(exc)) from exc
+        if action == "full_check_folder":
+            e.full_check_folder()
+            return True
         if action == "full_check_open":
             return {"text": e.full_check_open()}
         if action == "debug_report":

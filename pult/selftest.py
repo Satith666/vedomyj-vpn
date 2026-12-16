@@ -2692,6 +2692,8 @@ def t_update_file():
     import shutil as _sh
     import subprocess as _sp
     from pult import update
+    if not os.path.isfile(os.path.join(APP_DIR, "build", "release_keys.py")):
+        return  # 1.39.3: установленная программа — папки сборки нет, проверять нечего (проверяется при выпуске)
     sys.path.insert(0, os.path.join(APP_DIR, "build"))
     import make_keys
     import release_files
@@ -3171,6 +3173,8 @@ def t_winsize():
 def t_geo_file():
     import zipfile as _zf
     from pult import geofile, update
+    if not os.path.isfile(os.path.join(APP_DIR, "build", "release_keys.py")):
+        return  # 1.39.3: установленная программа — папки сборки нет, проверять нечего (проверяется при выпуске)
     sys.path.insert(0, os.path.join(APP_DIR, "build"))
     import release_files
     import release_keys
@@ -3662,8 +3666,9 @@ def t_problem_codes():
           "коды повторяются или не вида E-123")
     check(codes.code_for("sub_expire:abc") == codes.CODES["sub"][0] and codes.code_for("nope") == "", "ключи подписок")
     faq = os.path.join(APP_DIR, "FAQ.md")
-    check(os.path.isfile(faq) and open(faq, encoding="utf-8").read() == codes.faq_markdown(),
-          "FAQ.md устарел — python build/faq.py")
+    if os.path.isdir(os.path.join(APP_DIR, "build")):  # 1.39.3: в установленной программе FAQ — для канала, не проверяем
+        check(os.path.isfile(faq) and open(faq, encoding="utf-8").read() == codes.faq_markdown(),
+              "FAQ.md устарел — python build/faq.py")
     with tempfile.TemporaryDirectory() as tmp:
         e = make_engine(tmp)
         try:
@@ -3677,6 +3682,8 @@ def t_problem_codes():
 @case("Выпуск: адреса обновления вписываются в ПК и телефон, latest.json подписан, без ключа — отказ")
 def t_release_manifest():
     import shutil as _sh
+    if not os.path.isfile(os.path.join(APP_DIR, "build", "release_keys.py")):
+        return  # 1.39.3: установленная программа — папки сборки нет, проверять нечего (проверяется при выпуске)
     sys.path.insert(0, os.path.join(APP_DIR, "build"))
     import release_files
     import release_keys
@@ -3739,6 +3746,8 @@ def t_app_update():
     import io
     import zipfile as _zf
     from pult import update
+    if not os.path.isfile(os.path.join(APP_DIR, "build", "release_keys.py")):
+        return  # 1.39.3: установленная программа — папки сборки нет, проверять нечего (проверяется при выпуске)
     sys.path.insert(0, os.path.join(APP_DIR, "build"))
     import release_keys
     key = release_keys.generate(1024)
@@ -5747,6 +5756,47 @@ def t_vps_xdns():
 
 
 @case("1.35.1 Свой сервер: обновить Xray без смены ключей, перезапуск, перезагрузка, вход без пароля (ключ)")
+@case("Полная проверка в окне программы (1.39.3): без командной строки, ход строками, итог списком, «Стоп»")
+def t_fullcheck_inapp():
+    with tempfile.TemporaryDirectory() as tmp:
+        e = make_engine(tmp)
+        try:
+            e.admin_prepare = lambda: "skip"
+            with open(os.path.join(tmp, "full_check.py"), "w", encoding="utf-8") as f:
+                f.write("import json,sys,time\n"
+                        "print('Enigma full check.'); print('Code check...', flush=True)\n"
+                        "if '--slow' in open(__file__, encoding='utf-8').read() and len(sys.argv) > 99: pass\n"
+                        "assert '--no-open' in sys.argv\n"
+                        "out = sys.argv[sys.argv.index('--json-out') + 1]\n"
+                        "rep = {'items': [{'level': 'ok', 'title': 'Python', 'detail': '', 'section': 'install'},"
+                        "{'level': 'error', 'title': 'Сервер X', 'detail': 'нет ответа', 'section': 'battle'}],"
+                        "'errors': 1, 'warnings': 0, 'summary': ['VPN в бою: ошибок 1'], 'path': __file__}\n"
+                        "json.dump(rep, open(out, 'w', encoding='utf-8'), ensure_ascii=False)\n"
+                        "print('Result: 1 errors')\n")
+            e.full_check_run()
+            fc = e.state()["fullcheck"]
+            check(fc and not fc["running"] and fc["errors"] == 1 and len(fc["items"]) == 2 and fc["has_report"]
+                  and any("Code check" in x for x in fc["lines"]), f"ход и итог в окне: {fc}")
+            check("Enigma full check" in e.full_check_report(), "отчёт копируется")
+            check(any(ev == "fullcheck" for ev, _ in e.events), "окно узнаёт о ходе проверки")
+            check(e._kind_of("Полная проверка") == "fullcheck", "кнопка «Стоп» у полной проверки")
+            # «Стоп»: процесс проверки останавливается, задача — «остановлено»
+            with open(os.path.join(tmp, "full_check.py"), "w", encoding="utf-8") as f:
+                f.write("import time\nprint('running', flush=True)\ntime.sleep(60)\n")
+            stop = __import__("threading").Event()
+            e.task_stop = lambda: stop
+            __import__("threading").Timer(1.5, stop.set).start()
+            t0 = time.time()
+            try:
+                e.full_check_run()
+                check(False, "«Стоп» не остановил проверку")
+            except engmod.Cancelled:
+                pass
+            check(time.time() - t0 < 20 and e.state()["fullcheck"]["stopped"], "остановилась быстро")
+        finally:
+            e.shutdown() if hasattr(e, "shutdown") else None
+
+
 @case("Свой сервер (1.39.3): пароль в окне программы, без окна ssh; командная строка сервера")
 def t_vps_password_ui():
     """1.39.3: пароль от сервера — в окне программы (ssh без окна, пароль отдаёт помощник), командная строка."""

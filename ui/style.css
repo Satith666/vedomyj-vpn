@@ -1600,3 +1600,13 @@ select.input option { background: var(--panel); color: var(--text); }
 .vl-btns { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .vps-friend .btn-small + .btn-small { margin-left: 0; }
 @media (max-width: 720px) { .vl-row { grid-template-columns: 1fr; } .vl-btns { grid-column: 1; grid-row: auto; justify-content: flex-start; } }
+
+/* 1.39.3: полная проверка в окне программы */
+.fc-log { margin: 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: #0b0f16;
+  border: 1px solid var(--line); color: #c9d3df; font: 12px/1.5 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; }
+.fc-verdict { display: flex; align-items: baseline; gap: 10px; }
+.fc-verdict.bad b { color: var(--bad); }
+.fc-verdict.warn b { color: var(--warn, #f0b54a); }
+.fc-verdict.good b { color: var(--good); }
+.fc-all summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.fc-all .check-list { margin-top: 8px; }

@@ -138,6 +138,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._vps_ask = self._vps_ask_event = self._vps_ask_answer = None
         self._vps_ask_cancelled = False
         self._vps_last_output = ""
+        self.fullcheck: dict | None = None  # 1.39.3: «Полная проверка» в окне программы
         self._dispatcher_init()     # диспетчер: можно ли автоматике трогать VPN (dispatcher.py)
         self._protect_init()        # предохранители, автооткат, безопасный запуск (protect.py)
         self._collect_init()        # «Сбор ошибок» (collect.py)
@@ -496,6 +497,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log(f"Расписание: {exc}")
         self._ads_removed()
         self._routing_migrate()
+        self._admin_task_migrate()
         self.awg_restore()
         if os.path.isfile(self._dns_state_path):
             threading.Thread(target=self.dns_startup, daemon=True).start()  # DNS компьютера после 1.30 — как было
@@ -3714,6 +3716,33 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                   "net_profiles", "app_update", "smart_notices", "fp_auto", "data_watch", "net_memory",
                   "awg_auto_engine", "dpi_bg_pick")
 
+    def _admin_task_migrate(self) -> None:
+        """1.39.3: «Не спрашивать разрешение Windows каждый раз» включаем всем один раз (просили: окно Windows —
+        один раз, а не при каждом zapret и TUN). Помощник ставится при ближайшем запросе прав — тем же окном."""
+        s = self.settings
+        if s.get("admin_task_v2"):
+            return
+        s["admin_task_v2"] = True
+        if not s.get("admin_task"):
+            s["admin_task"] = True
+            self.log("Разрешение Windows: теперь программа спросит его один раз и запомнит (выключить — «Функции» → "
+                     "«Не спрашивать разрешение Windows каждый раз»).")
+        self.save()
+
+    def admin_prepare(self) -> str:
+        """1.39.3: «один раз — при проверке»: если разрешение Windows ещё понадобится, спросить его сейчас (одно окно)
+        и сразу поставить помощника, чтобы дальше zapret, TUN и AmneziaWG включались без окна. → что сделано."""
+        if not elevated.IS_WINDOWS or not self.settings.get("admin_task"):
+            return "skip"
+        state = self.admin.task_state()
+        if state == "ready":
+            return "ready"
+        self.progress("Разрешение Windows: нажми «Да» в окне Windows — один раз")
+        self.admin.ensure()
+        if self.admin.task_state() != "ready" and not self.admin.install_now():
+            return "fail"
+        return "installed"
+
     def _routing_migrate(self) -> None:
         """Раньше по умолчанию был «Умный» режим: через VPN только заблокированное. Из-за него сайт открывался,
         а видео и картинки с зарубежных серверов (их провайдер тормозит, но не блокирует) — нет. Один раз
@@ -4982,6 +5011,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             "main": self.dpi_main(), "fallback": self.dpi_fallback(),
             "core": self.accel_core,
             "warp": {"own": bool(self.own_warp()), "ready": self.warp_accel_ready(),
+                     "key": (self.own_warp().key if self.own_warp() else ""),  # 1.39.3: «Весь трафик через AmneziaWG»
                      "running": self.dpi_mode == "warp", "error": i18n.tr(self.dpi_errors.get("warp", ""))},
             "zapret": {"enabled": bool(s.get("zapret_enabled")), "installed": self.dpi_paths.zapret_installed(),
                        "version": self.dpi_paths.version("zapret"), "strategy": s.get("zapret_strategy", ""),
@@ -7093,6 +7123,92 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.notify("debug")
         return res
 
+    def full_check_run(self) -> None:
+        """1.39.3: «Полная проверка» прямо в окне программы (без командной строки): тот же full_check.py, но без
+        окна — его ход и итог видны в «Отладке». Перед ней — разрешение Windows (одно окно, дальше не спрашивает)."""
+        script = os.path.join(self.paths.app_dir, "full_check.py")
+        if not os.path.isfile(script):
+            raise RuntimeError("Полной проверки нет в этой сборке.")
+        try:
+            got = self.admin_prepare()
+            if got == "installed":
+                self.log("Разрешение Windows получено и запомнено — дальше программа его не спрашивает.")
+        except Exception as exc:  # noqa: BLE001 — без прав проверка всё равно пройдёт, только без части пунктов
+            self.log(f"Разрешение Windows не получено ({exc}) — проверка пойдёт без него.")
+        py = sys.executable or "python"
+        folder, name = os.path.split(py)
+        if name.lower() == "pythonw.exe" and os.path.isfile(os.path.join(folder, "python.exe")):
+            py = os.path.join(folder, "python.exe")
+        out_json = os.path.join(self.paths.data_dir, "full_check_result.json")
+        try:
+            os.remove(out_json)
+        except OSError:
+            pass
+        fc = {"running": True, "lines": [], "at": time.time(), "items": [], "errors": 0, "warnings": 0, "summary": [],
+              "path": ""}
+        self.fullcheck = fc
+        self.notify("fullcheck")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        proc = subprocess.Popen([py, "-u", script, "--no-open", "--json-out", out_json], cwd=self.paths.app_dir,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                                creationflags=flags)
+        stop = self.task_stop()
+        last = 0.0
+
+        def watch():
+            stop.wait()
+            if proc.poll() is None:
+                proc.terminate()
+        threading.Thread(target=watch, name="fullcheck-stop", daemon=True).start()
+        try:
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").rstrip()
+                if not line.strip():
+                    continue
+                fc["lines"] = (fc["lines"] + [line])[-300:]
+                self.progress(line[:160])
+                if time.monotonic() - last > 0.7:
+                    last = time.monotonic()
+                    self.notify("fullcheck")
+            proc.wait()
+        finally:
+            fc["running"] = False
+            if stop.is_set():
+                fc["stopped"] = True
+            try:
+                with open(out_json, encoding="utf-8") as f:
+                    fc.update(json.load(f))
+                os.remove(out_json)
+            except (OSError, ValueError):
+                pass
+            self.notify("fullcheck")
+        if stop.is_set():
+            raise Cancelled()
+        self.log(f"Полная проверка: ошибок {fc.get('errors', 0)}, предупреждений {fc.get('warnings', 0)}. Итог — в «Отладке».")
+
+    def _fullcheck_view(self) -> dict | None:
+        fc = self.fullcheck
+        if not fc:
+            return None
+        return {"running": fc.get("running"), "lines": list(fc.get("lines") or [])[-40:], "at": fc.get("at"),
+                "items": fc.get("items") or [], "errors": fc.get("errors", 0), "warnings": fc.get("warnings", 0),
+                "summary": fc.get("summary") or [], "has_report": bool(fc.get("path")), "stopped": bool(fc.get("stopped"))}
+
+    def full_check_report(self) -> str:
+        fc = self.fullcheck or {}
+        try:
+            with open(fc.get("path") or "", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            raise RuntimeError("Отчёта полной проверки ещё нет.") from None
+
+    def full_check_folder(self) -> None:
+        fc = self.fullcheck or {}
+        path = fc.get("path") or ""
+        if os.name == "nt" and os.path.isfile(path):
+            subprocess.Popen(f'explorer /select,"{path}"')  # показать файл в Проводнике
+
     def full_check_open(self) -> str:
         """1.39.2: «Полная проверка» из окна — тот же «Полная проверка.bat» в своём окне (5–10 минут): код программы,
         установка, функции Windows, блокировки в этой сети, серверы под нагрузкой. Отчёт — в папке «Отчёты»."""
@@ -7591,7 +7707,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
     @staticmethod
     def _kind_of(t: str) -> str:
         t = t or ""
-        for word, kind in (("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Ищу, где обрыв", "debug"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
+        for word, kind in (("Полная проверка", "fullcheck"), ("Проверяю всё", "health"), ("Проверка программы", "check"), ("Проверяю сайт", "site"), ("Чиню сайт", "repair"), ("Проверяю утечки", "leaks"), ("Ищу, где обрыв", "debug"), ("Проверяю сертификаты", "certs"), ("Проверяю обновление программы", "app_update"),
                            ("Скачиваю обновление", "app_update"), ("Автообновление программы", "app_update"), ("Подбираю путь для", "app_pick"), ("Проверяю прокси", "proxy"), ("Подбираю стратегию", "dpi_pick"), ("Проверяю YouTube", "dpi_check"),
                            ("Проверяю свою стратегию", "dpi_pick"), ("Включаю TUN", "connect"), ("Мультисервер", "services"), ("Включаю раздачу", "hotspot"), ("Открываю окно для входа", "vps"), ("Вхожу на сервер по ключу", "vps"), ("Свой сервер", "vps"), ("Скачиваю новую версию Xray", "vps"), ("Проверяю настройки сервера", "vps"), ("Перезапускаю Xray", "vps"),
                            ("Ставлю списки сайтов", "geo_file"), ("Ставлю обновление", "app_update"), ("Ставлю", "vps"), ("Создаю ключи", "vps"), ("Записываю настройки сервера", "vps"),
@@ -7694,6 +7810,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                         "rule": rule, "choice": rule or own.get("value") or "auto", "warn": "" if rule else own.get("warn", ""),
                         "results": self.service_results.get(item["name"], {})})
         return {
+            "fullcheck": self._fullcheck_view(),
             "vps_ask": dict(self._vps_ask) if self._vps_ask else None,  # 1.39.3: ждём пароль от сервера
             "version": APP_VERSION,
             "connected": self.connected,

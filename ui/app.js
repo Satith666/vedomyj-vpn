@@ -380,7 +380,7 @@ function openDropdown(anchor, groups, onPick) {
 
 const PAGES = {
   home: { back: null }, more: { back: "home", title: "nav_more" }, features: { back: "more", title: "nav_features" },
-  zapret: { back: "more", title: "nav_zapret" }, byedpi: { back: "more", title: "nav_byedpi" },
+  zapret: { back: "more", title: "nav_zapret" }, byedpi: { back: "more", title: "nav_byedpi" }, warpdpi: { back: "more", title: "wd_name" },
   services: { back: "more", title: "nav_services" }, routes: { back: "more", title: "nav_routes" },
   traffic: { back: "more", title: "nav_traffic" }, updates: { back: "more", title: "nav_updates" },
   settings: { back: "more", title: "nav_settings" }, log: { back: "more", title: "nav_log" },
@@ -522,6 +522,39 @@ function problemsModal() {
 const SOON = new Set([]);
 
 const busy = kind => S.busy_kind === kind;
+
+/* 1.39.3: «Полная проверка» прямо в окне: ход проверки строками, потом итог списком (сначала ошибки) */
+function fullCheckCard() {
+  const fc = S.fullcheck;
+  const running = fc && fc.running;
+  const busyAny = !!S.busy;
+  let body = `<p class="hint" style="margin:0">${esc(t("dbg_full_text"))}</p>`;
+  if (running) {
+    body += `<pre class="fc-log" id="fcLog">${esc((fc.lines || []).slice(-14).join("\n") || t("fc_starting"))}</pre>
+      <div class="toolbar">${busy("fullcheck") ? stopBtn(true) : ""}</div>`;
+  } else if (fc && (fc.items || []).length) {
+    const order = { error: 0, warn: 1, info: 2, ok: 3, skip: 4 };
+    const items = [...fc.items].sort((a, b) => (order[a.level] ?? 5) - (order[b.level] ?? 5));
+    const bad = items.filter(i => i.level === "error" || i.level === "warn");
+    const row = i => `<div class="check-item ${i.level === "error" ? "error" : i.level === "warn" ? "warn" : i.level === "ok" ? "ok" : "info"}">
+      ${icon(i.level === "error" || i.level === "warn" ? "alert" : i.level === "ok" ? "check" : "right")}
+      <span><b>${esc(i.title)}</b>${i.detail ? ` <span class="hint">${esc(i.detail)}</span>` : ""}</span></div>`;
+    body += `<div class="fc-verdict ${fc.errors ? "bad" : fc.warnings ? "warn" : "good"}"><b>${esc(fc.errors || fc.warnings
+        ? t("fc_result", { e: fc.errors, w: fc.warnings }) : t("fc_all_good"))}</b>
+        <span class="hint">${esc(ago(fc.at, "ago"))}</span></div>
+      ${(fc.summary || []).length ? `<div class="hint">${fc.summary.map(x => esc(x)).join("<br>")}</div>` : ""}
+      ${bad.length ? `<div class="check-list">${bad.map(row).join("")}</div>` : ""}
+      <details class="fc-all"><summary>${esc(t("fc_all_items", { n: items.length }))}</summary><div class="check-list">${items.map(row).join("")}</div></details>
+      <div class="toolbar">
+        <button class="btn btn-small" data-act="full_check_run" ${busyAny ? "disabled" : ""}>${icon("refresh")}${t("fc_again")}</button>
+        ${fc.has_report ? `<button class="btn btn-small" data-act="full_check_copy">${icon("copy")}${t("fc_copy")}</button>
+        <button class="btn btn-small" data-act="full_check_folder">${icon("folder")}${t("fc_folder")}</button>` : ""}</div>`;
+  } else {
+    if (fc && fc.stopped) body += `<p class="hint" style="margin:0">${esc(t("fc_stopped"))}</p>`;
+    body += `<div class="toolbar"><button class="btn btn-small btn-primary" data-act="full_check_run" ${busyAny ? "disabled" : ""}>${icon("check")}${t("dbg_full_go")}</button></div>`;
+  }
+  return `<section class="card card-pad stack" style="gap:10px" id="fcCard"><b>${t("dbg_full")}</b>${body}</section>`;
+}
 const stopBtn = (small = false) => `<button type="button" class="btn btn-stop ${small ? "btn-small" : ""}" data-act="stop">${icon("stop")}${t("stop")}</button>`;
 
 function homeSkeleton() {
@@ -1323,6 +1356,7 @@ function renderMore() {
     <section class="list-card"><h2>${t("more_dpi")}</h2>
       ${row("zapret", "key", t("i_zapret_name"), t("i_zapret_desc"), dpiSide("zapret"), true)}
       ${row("byedpi", "split", t("i_byedpi_name"), t("i_byedpi_desc"), dpiSide("byedpi"), true)}
+      ${row("warpdpi", "globe", t("wd_name"), t("wd_desc"), warpDpiSide(), true)}
     </section>
     <section class="list-card"><h2>${t("more_help")}</h2>
       ${row("tips", "check", t("nav_tips"), t("more_tips"), "", true)}
@@ -1635,6 +1669,56 @@ function dpiUpdates(which) {
 
 function dpiComboRow() {
   return `<div class="sel-wrap"><span class="sel-label">${t("sel_dpi")}</span>${dpiComboBtn()}</div>`;
+}
+
+/* 1.39.3: WARP (и AmneziaWG) — третий способ «Обхода без VPN» рядом с zapret и ByeDPI */
+function warpDpiState() {
+  const d = S.dpi || {}, w = d.warp || {};
+  if (S.awg && S.awg.active && w.key && S.awg.active === w.key) return { cls: "ok", text: t("wd_st_awg") };
+  if (w.running) return { cls: "ok", text: t("dpi_st_running") };
+  if (!w.own) return { cls: "", text: t("wd_st_none") };
+  if (dpiMain() === "warp") return { cls: "warn", text: w.error || t("dpi_st_fail") };
+  if (dpiFb()) return { cls: "", text: t("dpi_st_backup") };
+  return { cls: "", text: t("dpi_st_off") };
+}
+function warpDpiSide() {
+  if (!S.dpi) return "";
+  const st = warpDpiState();
+  return `<span class="side-state"><i class="dot ${st.cls}"></i>${esc(st.text)}</span>`;
+}
+function renderWarpDpi() {
+  if (!S.dpi) return;
+  const w = S.dpi.warp || {};
+  const st = warpDpiState();
+  const isMain = dpiMain() === "warp";
+  const awgOn = !!(S.awg && S.awg.active && w.key && S.awg.active === w.key);
+  const busyNow = !!S.busy;
+  $("#page").innerHTML = `<p class="page-intro">${esc(t("wd_what"))}</p>
+    ${dpiComboRow()}
+    <section class="card card-pad stack" style="gap:10px">
+      <div class="fc-verdict"><b>${esc(t("wd_core_title"))}</b><span class="side-state"><i class="dot ${st.cls}"></i>${esc(st.text)}</span></div>
+      <p class="hint" style="margin:0">${esc(t("wd_core_text"))}</p>
+      ${w.own && !w.ready ? `<p class="hint warn" style="margin:0">${esc(t("wd_core_old"))}</p>` : ""}
+      <div class="toolbar">
+        ${!w.own ? `<button class="btn btn-small btn-primary" data-act="warp_create" ${busyNow ? "disabled" : ""}>${icon("plus")}${t("wd_create")}</button>` : ""}
+        ${w.own && !isMain ? `<button class="btn btn-small btn-primary" data-wdmain ${busyNow ? "disabled" : ""}>${icon("check")}${t("wd_make_main")}</button>` : ""}
+      </div>
+    </section>
+    <section class="card card-pad stack" style="gap:10px">
+      <div class="fc-verdict"><b>${esc(t("wd_awg_title"))}</b>${awgOn ? `<span class="side-state"><i class="dot ok"></i>${esc(t("wd_st_awg"))}</span>` : ""}</div>
+      <p class="hint" style="margin:0">${esc(t("wd_awg_text"))}</p>
+      <div class="toolbar">
+        ${w.own ? (awgOn ? `<button class="btn btn-small" data-act="toggle">${icon("power")}${t("wd_awg_off")}</button>`
+          : `<button class="btn btn-small" data-wdawg="${esc(w.key)}" ${busyNow ? "disabled" : ""}>${icon("vpn")}${t("wd_awg_on")}</button>`)
+          : `<span class="hint">${esc(t("wd_awg_need"))}</span>`}
+      </div>
+    </section>`;
+  $("#page").querySelectorAll("[data-wdmain]").forEach(b => b.addEventListener("click", () => pickDpiMain("warp", false)));
+  $("#page").querySelectorAll("[data-wdawg]").forEach(b => b.addEventListener("click", async () => {
+    S.method = "awg";
+    await act("connect", { key: b.dataset.wdawg });
+    scheduleRefresh(50);
+  }));
 }
 
 function renderZapret(full) {
@@ -2930,9 +3014,7 @@ function renderDebug() {
     ${r && r.action ? `<div class="toolbar">${actBtn(r.action)}</div>` : ""}
     <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_chain")}</b>${list}
       ${r ? `<div class="toolbar"><button class="btn btn-small" data-act="debug_copy">${icon("copy")}${t("dbg_copy")}</button></div>` : ""}</section>
-    <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_full")}</b>
-      <p class="hint" style="margin:0">${esc(t("dbg_full_text"))}</p>
-      <div class="toolbar"><button class="btn btn-small" data-act="full_check_open">${icon("check")}${t("dbg_full_go")}</button></div></section>
+    ${fullCheckCard()}
     <section class="card card-pad stack" style="gap:10px"><b>${t("dbg_rescue")}</b>
       <p class="hint" style="margin:0">${esc(t(S.rescue ? "dbg_rescue_is_on" : "dbg_rescue_text"))}</p>
       <div class="toolbar">${actBtn(S.rescue ? "rescue_off" : "rescue_on")}</div></section>
@@ -3394,6 +3476,7 @@ function renderPage(full = false) {
     case "features": return full || !$(".feat-row") ? renderFeatures() : null;
     case "zapret": return renderZapret(full);
     case "byedpi": return renderByedpi(full);
+    case "warpdpi": return renderWarpDpi();
     case "services":
       if (!full && document.activeElement && (document.activeElement.id === "siteUrl" || document.activeElement.matches("select"))) return null;
       return renderServices();
@@ -4201,6 +4284,9 @@ const ACTIONS = {
   debug_run: () => act("debug_run"),
   // 1.39.3: ответ действия лежит в r.result (раньше читали r.text — «Скопировать итог» и кнопки молчали)
   async full_check_open() { const r = await act("full_check_open"); const x = (r.result || {}).text; if (r.ok && x) toast(x, "ok", 5000); },
+  async full_check_run() { await act("full_check_run"); scheduleRefresh(0); },
+  async full_check_copy() { const r = await act("full_check_copy"); if (r.ok) copy(r.result, t("fc_copied")); },
+  async full_check_folder() { await act("full_check_folder"); },
   async debug_do(el) {
     const what = el.dataset.what;
     el.disabled = true;
@@ -4641,6 +4727,12 @@ function connectEvents() {
         if (page === "status") renderStatus();
         else toast(d.result.errors || d.result.warnings ? t("leaks_found", { e: d.result.errors, w: d.result.warnings }) : t("leaks_none"),
           d.result.errors ? "error" : "ok", 6000);
+        break;
+      case "fullcheck":
+        if (page === "debug") {
+          const log = $("#fcLog");
+          if (log && S && S.fullcheck && S.fullcheck.running) scheduleRefresh(0); else scheduleRefresh(0);
+        }
         break;
       case "vps_pass":
         vpsPassModal(d);

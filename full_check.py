@@ -58,6 +58,13 @@ def main(args: list[str]) -> int:
                 "It has no links, keys or addresses — you can send it to Telegram or an AI."))
         if sys.platform == "win32" and "--no-open" not in args:
             subprocess.Popen(f'explorer /select,"{report["path"]}"')  # показать файл в Проводнике
+    if "--json-out" in args:  # 1.39.3: для окна программы — итог списком (без адресов и ключей, как и отчёт)
+        try:
+            out = args[args.index("--json-out") + 1]
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump({k: report.get(k) for k in ("items", "errors", "warnings", "summary", "path")}, f, ensure_ascii=False)
+        except (IndexError, OSError):
+            pass
     return 1 if report["errors"] else 0
 
 
