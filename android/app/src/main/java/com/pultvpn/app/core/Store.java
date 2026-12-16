@@ -73,6 +73,7 @@ public final class Store {
                 "dpi_enabled", true,
                 "dpi_youtube", true,
                 "dpi_discord", true,
+                "dpi_steam", false,
                 "dpi_custom", "",
                 "dpi_strategy", "",
                 "dpi_ok", false,

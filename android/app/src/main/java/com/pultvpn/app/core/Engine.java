@@ -7708,7 +7708,7 @@ public final class Engine {
         StringBuilder b = new StringBuilder();
         b.append("mode=").append(Json.str(s, "mode", "vpn"));
         for (String k : new String[]{"ru_direct", "block_quic", "autopilot", "dns_encrypted", "mask_auto", "whitelist_auto",
-                "dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_without_vpn"}) {
+                "dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_steam", "dpi_without_vpn"}) {
             b.append(", ").append(k).append('=').append(Json.bool(s, k, false) ? "on" : "off");
         }
         b.append(", auto_update_hours=").append(Json.num(s, "auto_update_hours", 12));
@@ -9440,7 +9440,7 @@ public final class Engine {
         boolean apply = false;
         boolean warpSetup = false;
         synchronized (lock) {
-            for (String k : new String[]{"dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_without_vpn", "dpi_fallback"}) {
+            for (String k : new String[]{"dpi_enabled", "dpi_youtube", "dpi_discord", "dpi_steam", "dpi_without_vpn", "dpi_fallback"}) {
                 if (in.get(k) instanceof Boolean && !in.get(k).equals(settings.get(k))) {
                     settings.put(k, in.get(k));
                     apply = true;
@@ -9513,7 +9513,8 @@ public final class Engine {
                 strategies.add(Json.obj("id", s.id, "title", s.title()));
             }
             return Json.obj("enabled", Json.bool(settings, "dpi_enabled", true), "youtube", Json.bool(settings, "dpi_youtube", true),
-                    "discord", Json.bool(settings, "dpi_discord", true), "custom", Json.str(settings, "dpi_custom"),
+                    "discord", Json.bool(settings, "dpi_discord", true), "steam", Json.bool(settings, "dpi_steam", false),
+                    "custom", Json.str(settings, "dpi_custom"),
                     "without_vpn", Json.bool(settings, "dpi_without_vpn", false), "strategy", Json.str(settings, "dpi_strategy"),
                     "ok", Json.bool(settings, "dpi_ok", false), "active", dpiActive(),
                     "main", "warp".equals(Json.str(settings, "dpi_main")) ? "warp" : "byedpi",
@@ -11373,7 +11374,8 @@ public final class Engine {
     // ---------- 1.39.3: самый быстрый сервер на выгрузку (Telegram, отправка видео и файлов) ----------
 
     public static String[] UPLOAD_URLS = {"https://speed.cloudflare.com/__up"};
-    static final int UPLOAD_PICK_COUNT = 5;
+    static final int UPLOAD_PICK_COUNT = 8;   // 1.40: было 5 (на компьютере — 12; на телефоне бережём мобильный трафик)
+    static final int UPLOAD_FINAL_COUNT = 3;
 
     /** Отправить size байт → байт/с (от начала отправки до ответа). */
     static double uploadOnce(String url, int proxyPort, int size, int timeoutMs) throws java.io.IOException {
@@ -11415,24 +11417,14 @@ public final class Engine {
                 });
     }
 
-    void uploadPickFlow(double seconds) {
-        awgBlocks(false, "Замер выгрузки не начат.", "Upload test not started.");
-        List<Server> top = new ArrayList<Server>();
-        for (Server s : ranked()) {
-            if (top.size() < UPLOAD_PICK_COUNT) {
-                top.add(s);
-            }
-        }
-        if (top.isEmpty()) {
-            throw new UserError(Text.t("Нет рабочих серверов — сначала нажми «Проверить».",
-                    "No working servers — press “Check” first."));
-        }
+    /** Замер выгрузки у серверов по очереди (одновременные замеры мешали бы друг другу). → самый быстрый или null. */
+    private Server uploadMeasure(List<Server> top, double seconds, String round) {
         Server best = null;
         int i = 0;
         for (Server s : top) {
             checkStop();
             i++;
-            progress(Text.t("Замеряю выгрузку: ", "Measuring upload: ") + i + Text.t(" из ", " of ") + top.size() + " — " + s.name);
+            progress(Text.t("Замеряю выгрузку (", "Measuring upload (") + round + "): " + i + Text.t(" из ", " of ") + top.size() + " — " + s.name);
             int port = freePort();
             java.io.Closeable core = null;
             double mbps = 0;
@@ -11464,6 +11456,42 @@ public final class Engine {
             }
             changed();
         }
+        return best;
+    }
+
+    /** 1.40: два круга — короткий замер у 12 лучших серверов, потом полный у трёх самых быстрых из них. */
+    void uploadPickFlow(double seconds) {
+        awgBlocks(false, "Замер выгрузки не начат.", "Upload test not started.");
+        List<Server> top = new ArrayList<Server>();
+        for (Server s : ranked()) {
+            if (top.size() < UPLOAD_PICK_COUNT) {
+                top.add(s);
+            }
+        }
+        if (top.isEmpty()) {
+            throw new UserError(Text.t("Нет рабочих серверов — сначала нажми «Проверить».",
+                    "No working servers — press “Check” first."));
+        }
+        if (top.size() > UPLOAD_FINAL_COUNT) {
+            uploadMeasure(top, Math.min(seconds, 2.5), Text.t("быстрый круг", "quick round"));
+            List<Server> quick = new ArrayList<Server>(top);
+            Collections.sort(quick, new Comparator<Server>() {
+                @Override
+                public int compare(Server a, Server b) {
+                    return Double.compare(b.upMbps, a.upMbps);
+                }
+            });
+            List<Server> finals = new ArrayList<Server>();
+            for (Server s : quick) {
+                if (s.upMbps > 0 && finals.size() < UPLOAD_FINAL_COUNT) {
+                    finals.add(s);
+                }
+            }
+            if (!finals.isEmpty()) {
+                top = finals;
+            }
+        }
+        Server best = uploadMeasure(top, seconds, Text.t("точный круг", "exact round"));
         if (best == null) {
             throw new UserError(Text.t("Ни через один сервер не удалось замерить выгрузку — проверь интернет.",
                     "Couldn't measure upload through any server — check the internet."));

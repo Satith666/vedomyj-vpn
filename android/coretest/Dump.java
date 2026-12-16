@@ -507,7 +507,8 @@ public class Dump {
         if (mode.equals("services")) {
             List<Object> l = new ArrayList<Object>();
             for (Services.Service sv : Services.ALL) l.add(Json.arr(sv.name, new ArrayList<Object>(sv.domains), sv.russian));
-            out.println(Json.canonical(Json.arr(l, new ArrayList<Object>(Services.YOUTUBE_DOMAINS), new ArrayList<Object>(Services.DISCORD_DOMAINS))));
+            out.println(Json.canonical(Json.arr(l, new ArrayList<Object>(Services.YOUTUBE_DOMAINS), new ArrayList<Object>(Services.DISCORD_DOMAINS),
+                    new ArrayList<Object>(Services.STEAM_DOMAINS))));
         }
         if (mode.equals("warp")) {
             byte[] seed = new byte[32];

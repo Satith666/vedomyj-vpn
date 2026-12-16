@@ -1144,17 +1144,28 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             self.log(f"Скорость {s.name}: {sp} Мбит/с" if sp else f"Скорость {s.name}: не удалось замерить")
         self.notify("servers")
 
-    UPLOAD_PICK_COUNT = 5
+    UPLOAD_PICK_COUNT = 12   # 1.40: было 5 — самый быстрый на выгрузку часто не среди лучших по пингу
+    UPLOAD_FINAL_COUNT = 3
 
     def upload_pick(self) -> str:
-        """1.39.3: «Самый быстрый на выгрузку»: замер отправки (от тебя в интернет) у 5 лучших серверов — для Telegram,
-        видео и файлов — и подключение к самому быстрому. → имя сервера."""
+        """«Самый быстрый на выгрузку»: замер отправки (от тебя в интернет) — для Telegram, видео и файлов — и
+        подключение к самому быстрому. 1.40: два круга — короткий замер у 12 лучших серверов, потом полный у трёх
+        самых быстрых из них (короткий замер неточен, а полный у всех шёл бы слишком долго). → имя сервера."""
         self._need_xray()
         top = [s for s in self.ranked_pool() if s.engine != "awg"][:self.UPLOAD_PICK_COUNT]
         if not top:
             raise RuntimeError("Нет рабочих серверов — сначала нажми «Проверить все».")
-        self.progress(f"Замеряю выгрузку у {len(top)} лучших серверов")
         self._core_versions()
+        if len(top) > self.UPLOAD_FINAL_COUNT:
+            self.progress(f"Замеряю выгрузку: быстрый круг, серверов — {len(top)}")
+            tester.speed_test_servers(self.paths, top, self._on_result, seconds=2.5, stop_event=self.stop_event,
+                                      log=self.log, ensure_core=self.ensure_legacy, upload=True)
+            self.check_stop()
+            quick = sorted(top, key=lambda s: (s.result or {}).get("up_mbps") or 0, reverse=True)
+            finals = [s for s in quick if ((s.result or {}).get("up_mbps") or 0) > 0][:self.UPLOAD_FINAL_COUNT]
+            if finals:
+                top = finals
+        self.progress(f"Замеряю выгрузку: точный круг, серверов — {len(top)}")
         tester.speed_test_servers(self.paths, top, self._on_result, seconds=6.0, stop_event=self.stop_event, log=self.log,
                                   ensure_core=self.ensure_legacy, upload=True)
         self.check_stop()
@@ -4022,6 +4033,8 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             out += dpi.YOUTUBE_DOMAINS
         if s.get("dpi_discord", True) and not self._discord_via_vpn():
             out += dpi.DISCORD_DOMAINS
+        if s.get("dpi_steam", False):
+            out += dpi.STEAM_DOMAINS
         out += [ln.strip() for ln in (s.get("dpi_custom") or "").splitlines() if ln.strip() and not ln.startswith("#")]
         # сервисы и сайты, для которых выбрано «напрямую с обходом замедления»
         for key, spec in (s.get("routes") or {}).items():
@@ -4792,7 +4805,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Меняет настройки обхода. Возвращает True, если нужно перезапустить обход."""
         s = self.settings
         restart = False
-        for key in ("zapret_enabled", "dpi_youtube", "dpi_discord"):
+        for key in ("zapret_enabled", "dpi_youtube", "dpi_discord", "dpi_steam"):
             if key in values:
                 s[key] = bool(values[key])
                 restart = True
@@ -5044,7 +5057,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                        "custom": s.get("byedpi_custom", ""), "error": i18n.tr(self.dpi_errors.get("byedpi", "")),
                        "running": self.dpi_mode == "byedpi"},
             "sites": {"youtube": bool(s.get("dpi_youtube", True)), "discord": bool(s.get("dpi_discord", True)),
-                      "custom": s.get("dpi_custom", "")},
+                      "steam": bool(s.get("dpi_steam", False)), "custom": s.get("dpi_custom", "")},
             "last": {k: (dict(v, detail=i18n.tr(v.get("detail", ""))) if isinstance(v, dict) else v)
                      for k, v in self.dpi_last.items()},
         }
@@ -5058,7 +5071,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         """Применяет проверенный файл настроек (share.parse). Подписки скачиваются заново."""
         s = self.settings
         dpi_keys = ("zapret_enabled", "zapret_strategy", "byedpi_role", "byedpi_strategy", "dpi_youtube",
-                    "dpi_discord", "dpi_custom")
+                    "dpi_discord", "dpi_steam", "dpi_custom")
         before = tuple(s.get(k) for k in dpi_keys)
         vals = dict(parsed["settings"])
         custom = vals.pop("dpi_custom", None)

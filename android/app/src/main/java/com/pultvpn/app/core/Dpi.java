@@ -319,6 +319,9 @@ public final class Dpi {
         if (Json.bool(settings, "dpi_discord", true) && Json.bool(settings, "dpi_discord_ok", true)) {
             out.addAll(Services.DISCORD_DOMAINS);  // Discord не открылся обходом — пусть идёт через VPN
         }
+        if (Json.bool(settings, "dpi_steam", false)) {
+            out.addAll(Services.STEAM_DOMAINS);
+        }
         List<List<String>> own = Routing.splitEntries(Json.str(settings, "dpi_custom"));
         for (String d : own.get(0)) {
             if (d.startsWith("domain:")) {

@@ -7100,6 +7100,61 @@ def t_zapret2_exclude_ips():
     check(dpi.exclude_ips_every_profile(args, set()) == args, "без адресов параметры изменились")
 
 
+@case("1.40: самый быстрый на выгрузку — два круга (12 серверов коротко, 3 лучших точно); Steam в обходе замедлений")
+def t_upload_two_rounds():
+    from pult import tester as tst
+    tmp = tempfile.mkdtemp()
+    e = None
+    old = tst.speed_test_servers
+    try:
+        e = make_engine(tmp)
+        e._closing = True
+        e.startup()
+        e.add_servers("\n".join(f"vless://74444444-4444-4444-8444-444444444444@s{i}.example:443?security=reality&pbk=K&sni=a.com&type=tcp#S{i}"
+                                for i in range(14)))
+        wait_idle(e)
+        for i, s in enumerate(e.servers):
+            s.result = {"ok": True, "ping_ms": 50 + i}
+        pool = e.servers[:13]
+        e.ranked_pool = lambda: list(pool)
+        e._need_xray = lambda: None
+        rounds = []
+        speeds = {f"S{i}": float(i) for i in range(14)}   # чем дальше по пингу, тем быстрее выгрузка
+        speeds["S11"] = 0.0                                # один не ответил
+
+        def fake(paths, servers, on_result, seconds=7.0, upload=False, **kw):
+            rounds.append((seconds, [s.name for s in servers], upload))
+            for s in servers:
+                up = speeds[s.name] + (0.5 if seconds > 3 and s.name == "S9" else 0.0)  # точный круг меняет порядок
+                s.result = dict(s.result or {}, up_mbps=up + (2.0 if seconds > 3 and s.name == "S9" else 0.0))
+        tst.speed_test_servers = fake
+        got = []
+        e.connect = lambda srv, *a, **kw: got.append(srv.name)
+        e.set_method = lambda m: None
+        name = e.upload_pick()
+        check(len(rounds) == 2 and rounds[0][0] < 3 and len(rounds[0][1]) == 12 and all(r[2] for r in rounds),
+              f"первый круг — короткий, 12 серверов: {[(r[0], len(r[1])) for r in rounds]}")
+        check(rounds[1][0] >= 6 and rounds[1][1] == ["S10", "S9", "S8"], f"второй круг — три самых быстрых: {rounds[1]}")
+        check(name == "S9" and got == ["S9"] and e.settings.get("up_best") == e.servers[9].key and e.settings.get("sort") == "upload",
+              f"выбран лучший по точному замеру: {name} {got}")
+        # серверов мало — один точный круг
+        rounds.clear()
+        pool[:] = e.servers[:3]
+        e.upload_pick()
+        check(len(rounds) == 1 and rounds[0][0] >= 6, f"для трёх серверов быстрый круг не нужен: {rounds}")
+        # Steam в обходе замедлений: выключен по умолчанию, включается настройкой, виден окну
+        check("steampowered.com" not in e.dpi_domains() and e.dpi_state()["sites"]["steam"] is False, "Steam в обходе по умолчанию")
+        check(e.set_dpi({"dpi_steam": True}) and "steampowered.com" in e.dpi_domains() and "steam-chat.com" in e.dpi_domains()
+              and "steamcontent.com" not in e.dpi_domains() and e.dpi_state()["sites"]["steam"] is True, "выключатель Steam")
+        from pult import share
+        check("dpi_steam" in share.export(e.settings)["settings"], "Steam не переносится в файл настроек")
+    finally:
+        tst.speed_test_servers = old
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Zapret 1.39.5: в исключениях — адреса IPv6, свои серверы и входы своего протокола")
 def t_zapret_exclude_v6():
     tmp = tempfile.mkdtemp()

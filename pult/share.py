@@ -96,6 +96,7 @@ FIELDS = {
     "byedpi_custom": _byedpi_args,
     "dpi_youtube": _bool,
     "dpi_discord": _bool,
+    "dpi_steam": _bool,
     "dpi_custom": _text(20_000),
     "tun_enabled": _bool,
     "tun_engine": _choice("auto", "xray", "singbox", "tun2proxy"),

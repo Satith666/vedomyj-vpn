@@ -234,14 +234,15 @@ pre.log { margin: 0; padding: 12px; border-radius: 12px; background: var(--panel
 @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
 /* 1.39.3: подсказка — сверху (не закрывает кнопки внизу), закрывается крестиком, касанием или смахиванием вверх */
 .toast { position: fixed; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top, 0px)); z-index: 60;
-  display: flex; align-items: flex-start; gap: 8px; padding: 10px 6px 10px 14px; border-radius: 12px; background: var(--panel-3);
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 12px; background: var(--panel-3);
   border: 1px solid var(--line-2); color: var(--text); font-size: 14px; box-shadow: 0 12px 30px rgba(0, 0, 0, .35);
   white-space: pre-line; animation: toastIn .18s ease-out; touch-action: pan-x; }
 .toast[hidden] { display: none; }
-.toast .toast-text { flex: 1; min-width: 0; padding-top: 3px; overflow-wrap: anywhere; }
-.toast .toast-x { flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
-  font-size: 20px; line-height: 1; display: grid; place-items: center; }
-.toast .toast-x:active { background: var(--line); }
+.toast .toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.toast .toast-x { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--line);
+  color: var(--text); display: grid; place-items: center; }
+.toast .toast-x .i { width: 18px; height: 18px; stroke-width: 2.2; }
+.toast .toast-x:active { background: var(--line-2); }
 @keyframes toastIn { from { transform: translateY(-16px); opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 .toast.error { border-color: var(--bad); }

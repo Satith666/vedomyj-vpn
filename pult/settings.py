@@ -114,7 +114,7 @@ DEFAULTS: dict = {
     "dpi_main": "", "dpi_fallback": True, "accel_core": True,
     "zapret_enabled": True, "zapret_strategy": "", "zapret_results": [], "zapret_tested_at": 0,
     "byedpi_role": "backup", "byedpi_strategy": "", "byedpi_custom": "", "byedpi_results": [], "byedpi_tested_at": 0,
-    "dpi_youtube": True, "dpi_discord": True, "dpi_custom": "", "dpi_networks": {}, "last_dpi_check": 0,
+    "dpi_youtube": True, "dpi_discord": True, "dpi_steam": False, "dpi_custom": "", "dpi_networks": {}, "last_dpi_check": 0,
     "last_geo_check": 0,
     "last_core_check": 0,
     # защита (protect.py): предохранители способов, автооткат изменений, безопасный запуск

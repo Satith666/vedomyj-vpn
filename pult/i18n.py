@@ -1454,6 +1454,8 @@ RULES: list[tuple[str, str]] = [
     (r"^Ключ Enigma скопировался не целиком — скопируй его ещё раз\.$", "The Enigma key was copied incompletely — copy it again."),
     (r"^отпечаток сертификата сервера не совпал — ключ не от этого сервера или соединение подменили$", "the server certificate fingerprint didn't match — the key is not for this server or the connection was tampered with"),
     (r"^Замеряю выгрузку у (\d+) лучших серверов$", r"Measuring upload on the \1 best servers"),
+    (r"^Замеряю выгрузку: быстрый круг, серверов — (\d+)$", r"Measuring upload: quick round, \1 servers"),
+    (r"^Замеряю выгрузку: точный круг, серверов — (\d+)$", r"Measuring upload: exact round, \1 servers"),
     (r"^Выгрузка через «(.*?)»: ([0-9.]+) Мбит/с$", r"Upload via «\1»: \2 Mbit/s"),
     (r"^Выгрузка через «(.*?)»: не удалось замерить \((.*)\)$", r"Upload via «\1»: could not measure (\2)"),
     (r"^Ни через один сервер не удалось замерить выгрузку — проверь интернет\.$", "Couldn't measure upload through any server — check the internet."),

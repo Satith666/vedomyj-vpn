@@ -1641,6 +1641,8 @@ function dpiSites() {
       ${sw(s.youtube, `data-act="dpi_site" data-key="dpi_youtube" aria-label="YouTube"`)}</div>
     <div class="feat-row"><div class="feat-text"><b>Discord</b><div class="desc">${t("dpi_site_dc")}</div></div>
       ${sw(s.discord, `data-act="dpi_site" data-key="dpi_discord" aria-label="Discord"`)}</div>
+    <div class="feat-row"><div class="feat-text"><b>Steam</b><div class="desc">${t("dpi_site_st")}</div></div>
+      ${sw(s.steam, `data-act="dpi_site" data-key="dpi_steam" aria-label="Steam"`)}</div>
     <div class="feat-row dpi-custom"><div class="feat-text"><b>${t("dpi_custom")}</b><div class="desc">${t("dpi_custom_hint")}</div>
       <textarea class="input" id="dpiCustom" rows="3" placeholder="example.com" aria-label="${esc(t("dpi_custom"))}">${esc(keep)}</textarea>
       <div class="toolbar"><button class="btn btn-small" data-act="dpi_custom_save">${t("save")}</button></div></div></div>

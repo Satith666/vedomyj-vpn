@@ -52,7 +52,7 @@
     x.className = "toast-x";
     x.type = "button";
     x.setAttribute("aria-label", t("toast_close"));
-    x.textContent = "×";
+    x.innerHTML = icon("x");   // 1.40: нарисованный крестик — буква «×» в шрифте телефона стояла криво и мелко
     el.append(tx, x);
     el.className = "toast" + (kind ? " " + kind : "");
     el.hidden = false;
@@ -1356,6 +1356,7 @@
           ${warpMain ? swRow("dpi-flip", D.fallback !== false, t("dpi_fb"), t("dpi_fb_text"), 'data-k="dpi_fallback"') : ""}
           ${swRow("dpi-flip", D.youtube, "YouTube", "", 'data-k="dpi_youtube"')}
           ${swRow("dpi-flip", D.discord, "Discord", "", 'data-k="dpi_discord"')}
+          ${swRow("dpi-flip", !!D.steam, "Steam", t("dpi_steam_text"), 'data-k="dpi_steam"')}
           ${swRow("dpi-flip", D.without_vpn, t("dpi_novpn"), t("dpi_novpn_text"), 'data-k="dpi_without_vpn"')}</section>
         ${busy ? `<section class="card check-busy"><span class="spinner"></span><span class="main">${esc(busy)}…</span>
             <button class="link-btn" data-act="stop">${esc(t("stop"))}</button></section>`
@@ -1364,7 +1365,7 @@
       (D.results || []).forEach((r) => { res[r.id] = r; });
       safeHtml("#dpiList", (D.strategies || []).map((s) => {
         const r = res[s.id];
-        const meta = !r ? t("dpi_untested") : r.ok ? t("dpi_ok", { k: r.kbps > 0 ? r.kbps : "?" }) : (r.detail || t("dpi_fail"));
+        const meta = !r ? t("dpi_untested") : r.ok ? t("dpi_ok", { k: r.kbps >= 1000 ? (r.kbps / 1000).toFixed(r.kbps >= 10000 ? 0 : 1) + " " + t("mbit") : r.kbps > 0 ? r.kbps + " " + t("kbit") : "?" }) : (r.detail || t("dpi_fail"));
         return `<button class="row" data-act="dpi-choose" data-id="${esc(s.id)}" ${busy ? "disabled" : ""}><span class="main">
           <span class="title"><span>${esc(s.title)}</span>${s.id === D.strategy ? `<i class="tag ${D.active ? "good" : "warn"}">${esc(t(D.active ? "dpi_used" : "dpi_chosen"))}</i>` : ""}</span>
           <span class="meta${r && !r.ok ? " warn" : ""}">${esc(meta)}</span></span>${s.id === D.strategy ? icon("check", "check") : ""}</button>`;
@@ -2035,7 +2036,7 @@
     // обход замедлений
     "dpi-flip"(el) {
       const k = el.dataset.k;
-      const cur = { dpi_enabled: "enabled", dpi_youtube: "youtube", dpi_discord: "discord", dpi_without_vpn: "without_vpn", dpi_fallback: "fallback" }[k];
+      const cur = { dpi_enabled: "enabled", dpi_youtube: "youtube", dpi_discord: "discord", dpi_steam: "steam", dpi_without_vpn: "without_vpn", dpi_fallback: "fallback" }[k];
       const v = !(S.dpi || {})[cur];
       act("dpi_set", { values: { [k]: v } });
       if (k === "dpi_without_vpn" && v && S.status !== "on") act("filter_start");

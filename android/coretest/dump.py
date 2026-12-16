@@ -73,7 +73,7 @@ elif mode == "codes":
     for k in sorted(codes.CODES):
         print(f"{k}:{codes.CODES[k][0]}")
 elif mode == "services":
-    print(canon([[[s["name"], s["domains"], bool(s.get("russian"))] for s in services.SERVICES], dpi.YOUTUBE_DOMAINS, dpi.DISCORD_DOMAINS]))
+    print(canon([[[s["name"], s["domains"], bool(s.get("russian"))] for s in services.SERVICES], dpi.YOUTUBE_DOMAINS, dpi.DISCORD_DOMAINS, dpi.STEAM_DOMAINS]))
 elif mode == "vps":
     sys.stdout.write(vps.script())
 elif mode == "vpsv6":

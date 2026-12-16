@@ -26,7 +26,7 @@ public final class Share {
 
     /** Настройки, которые понимает телефон. */
     static final List<String> BOOLS = Arrays.asList("ru_direct", "autopilot", "dns_encrypted",
-            "mask_auto", "whitelist_auto", "dpi_youtube", "dpi_discord", "sub_alerts",
+            "mask_auto", "whitelist_auto", "dpi_youtube", "dpi_discord", "dpi_steam", "sub_alerts",
             "block_quic", "dpi_fallback");
     static final List<String> TEXTS = Arrays.asList("proxy_list", "direct_list", "block_list",
             "dpi_custom");

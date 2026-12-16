@@ -739,7 +739,7 @@ class UIServer:
         if action == "stop_dpi":
             return task("Выключаю обход замедлений", e.stop_dpi)
         if action == "set_dpi":
-            vals = {k: a[k] for k in ("zapret_enabled", "dpi_youtube", "dpi_discord", "byedpi_role", "dpi_custom",
+            vals = {k: a[k] for k in ("zapret_enabled", "dpi_youtube", "dpi_discord", "dpi_steam", "byedpi_role", "dpi_custom",
                                       "dpi_main", "dpi_fallback") if k in a}
             if e.set_dpi(vals):
                 st = e.settings

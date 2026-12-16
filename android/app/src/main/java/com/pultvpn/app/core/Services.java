@@ -54,6 +54,10 @@ public final class Services {
     public static final List<String> DISCORD_DOMAINS = Collections.unmodifiableList(Arrays.asList("discord.com", "discord.gg",
             "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discord.dev", "discord.new", "discord.gift",
             "discordstatus.com", "dis.gd"));
+    /** 1.40: Steam — магазин, сообщество, картинки, чат друзей (выключатель dpi_steam). */
+    public static final List<String> STEAM_DOMAINS = Collections.unmodifiableList(Arrays.asList("steampowered.com",
+            "steamcommunity.com", "steamstatic.com", "steamusercontent.com", "steam-chat.com", "steamgames.com",
+            "steamcdn-a.akamaihd.net"));
 
     /** Адрес для проверки «качается ли» (как первая ссылка сервиса в services.py). */
     public static String checkHost(Service s) {

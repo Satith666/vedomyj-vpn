@@ -32,6 +32,10 @@ YOUTUBE_DOMAINS = ["youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "g
                    "youtubei.googleapis.com", "yt.be"]
 DISCORD_DOMAINS = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com",
                    "discord.dev", "discord.new", "discord.gift", "discordstatus.com", "dis.gd"]
+# 1.40: Steam — магазин, сообщество, картинки, чат друзей (выключатель dpi_steam, по умолчанию выключен).
+# Загрузка игр (steamcontent.com) сюда не входит: она и так идёт напрямую.
+STEAM_DOMAINS = ["steampowered.com", "steamcommunity.com", "steamstatic.com", "steamusercontent.com", "steam-chat.com",
+                 "steamgames.com", "steamcdn-a.akamaihd.net"]
 
 # Что проверяем: (хост, путь, сколько байт скачать). Замедление видно по тому, что большая страница
 # не докачивается или качается очень медленно; блокировка — по обрыву соединения.
