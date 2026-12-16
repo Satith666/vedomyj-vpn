@@ -5121,6 +5121,8 @@ def t_vps_bridge():
 
     try:
         engmod.vps.start = fake_start
+        _ah = engmod.vps.askpass_helper  # 1.39.3: эти проверки — про окно ssh
+        engmod.vps.askpass_helper = lambda d: ""
         e = make_engine(tmp)
         e.startup()
         scenario["lines"] = ["PULT_RESULT:3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|cHVibGljLWtleS1mb3ItdGVzdGluZy1yZWFsaXR5LXh4"
@@ -5146,6 +5148,7 @@ def t_vps_bridge():
             check("ключ основного" in str(exc), str(exc))
     finally:
         engmod.vps.start = orig_start
+        engmod.vps.askpass_helper = _ah
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -5207,6 +5210,8 @@ def t_vps_awg():
 
     try:
         engmod.vps.start = fake_start
+        _ah = engmod.vps.askpass_helper  # 1.39.3: эти проверки — про окно ssh
+        engmod.vps.askpass_helper = lambda d: ""
         e = make_engine(tmp)
         e.startup()
         scenario["lines"] = ["PULT_RESULT:3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|cHVibGljLWtleS1mb3ItdGVzdGluZy1yZWFsaXR5LXh4"
@@ -5263,6 +5268,7 @@ def t_vps_awg():
             check("Ubuntu" in str(exc), f"понятная причина: {exc}")
     finally:
         engmod.vps.start = orig_start
+        engmod.vps.askpass_helper = _ah
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -5454,6 +5460,8 @@ def t_vps_proto():
 
     try:
         engmod.vps.start = fake_start
+        _ah = engmod.vps.askpass_helper  # 1.39.3: эти проверки — про окно ssh
+        engmod.vps.askpass_helper = lambda d: ""
         e = make_engine(tmp)
         e.startup()
         scenario["lines"] = ["PULT_RESULT:3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|cHVibGljLWtleS1mb3ItdGVzdGluZy1yZWFsaXR5LXh4"
@@ -5517,6 +5525,7 @@ def t_vps_proto():
         check(upw not in text and "vless://" not in text, "пароль и ссылка не попадают в журнал")
     finally:
         engmod.vps.start = orig_start
+        engmod.vps.askpass_helper = _ah
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -5689,6 +5698,8 @@ def t_vps_xdns():
 
     try:
         engmod.vps.start = fake_start
+        _ah = engmod.vps.askpass_helper  # 1.39.3: эти проверки — про окно ssh
+        engmod.vps.askpass_helper = lambda d: ""
         e = make_engine(tmp)
         e.startup()
         scenario["lines"] = ["PULT_RESULT:3f1c2a9e-1b2c-4d5e-8f90-1234567890ab|cHVibGljLWtleS1mb3ItdGVzdGluZy1yZWFsaXR5LXh4"
@@ -5729,6 +5740,7 @@ def t_vps_xdns():
             check("порту 53" in str(exc), f"понятная причина: {exc}")
     finally:
         engmod.vps.start = orig_start
+        engmod.vps.askpass_helper = _ah
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -6127,6 +6139,8 @@ def t_vps():
 
     try:
         engmod.vps.start = fake_start
+        _ah = engmod.vps.askpass_helper  # 1.39.3: эти проверки — про окно ssh
+        engmod.vps.askpass_helper = lambda d: ""
         e = make_engine(tmp)
         e.startup()
         scenario["lines"] = ["PULT_STEP:packages", "PULT_STEP:xray", "PULT_STEP:start",
@@ -6187,6 +6201,7 @@ def t_vps():
             check("пароль" in str(exc), f"понятная причина: {exc}")
     finally:
         engmod.vps.start = orig_start
+        engmod.vps.askpass_helper = _ah
         try:
             e.shutdown()
         except Exception:
