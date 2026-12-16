@@ -5735,6 +5735,145 @@ def t_vps_xdns():
 
 
 @case("1.35.1 Свой сервер: обновить Xray без смены ключей, перезапуск, перезагрузка, вход без пароля (ключ)")
+@case("Свой сервер (1.39.3): пароль в окне программы, без окна ssh; командная строка сервера")
+def t_vps_password_ui():
+    """1.39.3: пароль от сервера — в окне программы (ssh без окна, пароль отдаёт помощник), командная строка."""
+    import subprocess as sp
+    import threading as th
+    from pult import secure
+    # помощник: пароль — только с верным токеном и только тому, кто спросил
+    with tempfile.TemporaryDirectory() as tmp:
+        helper = vps.askpass_helper(tmp)
+        check(bool(helper) and os.path.isfile(helper), "обёртка помощника создана")
+        with open(helper, encoding="utf-8") as f:
+            body = f.read()
+        check("askpass.py" in body and "-I" in body, f"обёртка зовёт askpass.py: {body!r}")
+        asked = []
+        ap = vps.Askpass(lambda: asked.append(1) or "Pa ss-wörd1")
+        try:
+            env = ap.env(helper)
+            check(env["SSH_ASKPASS_REQUIRE"] == "force" and env["SSH_ASKPASS"] == helper and env["DISPLAY"], "переменные для ssh")
+            py = [sys.executable, "-I", os.path.join(APP_DIR, "pult", "askpass.py")]
+            out = sp.run(py + ["root@x's password: "], env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
+            check(out.returncode == 0 and out.stdout == "Pa ss-wörd1\n" and ap.asked == 1, f"помощник отдал пароль: {out}")
+            bad = dict(env, ENIGMA_ASKPASS_TOKEN="0" * 48)
+            out = sp.run(py, env=bad, capture_output=True, text=True, timeout=30)
+            check(out.returncode != 0 and not out.stdout and ap.asked == 1 and len(asked) == 1, "чужой токен — без пароля")
+        finally:
+            ap.close()
+    # настоящий ssh этой системы берёт пароль у помощника (без сервера: ключ с паролем открывает ssh-keygen тем же
+    # путём, что и пароль сервера — read_passphrase → SSH_ASKPASS); в Windows — без окна
+    kg = vps.keygen_path()
+    if kg:
+        with tempfile.TemporaryDirectory() as tmp:
+            key = os.path.join(tmp, "k")
+            r = sp.run([kg, "-q", "-t", "ed25519", "-N", "Pa ss-wörd1", "-C", "t", "-f", key], capture_output=True, timeout=60,
+                       stdin=sp.DEVNULL)
+            if r.returncode == 0:
+                helper = vps.askpass_helper(tmp)
+                ap = vps.Askpass(lambda: "Pa ss-wörd1")
+                try:
+                    kw = {"creationflags": sp.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
+                    r = sp.run([kg, "-y", "-f", key], env=ap.env(helper), capture_output=True, text=True, timeout=60,
+                               stdin=sp.DEVNULL, **kw)
+                    check(r.returncode == 0 and r.stdout.startswith("ssh-ed25519 ") and ap.asked >= 1,
+                          f"ssh этой системы взял пароль у помощника: {r.returncode} {r.stdout[:60]!r} {r.stderr[:300]!r} asked={ap.asked}")
+                finally:
+                    ap.close()
+    check(vps.password_failure.__doc__ is not None, "есть разбор причин")
+    # командная строка: команда — base64 (никаких подстановок), вывод — PULT_OUT
+    body = vps.shell_script("echo 'a b' \"$HOME\"; echo привет; exit 3")
+    check("PULT_OUT" in body and "base64 -d" in body and "привет" not in body and "timeout 110" in body, "команда передаётся в base64")
+    for bad in ("", "   ", "x" * 9000):
+        try:
+            vps.shell_script(bad)
+            check(False, f"плохая команда принята: {bad[:10]!r}")
+        except vps.VpsError:
+            pass
+    bash = shutil.which("bash") if sys.platform != "win32" else ""
+    if bash and shutil.which("base64") and shutil.which("timeout"):
+        with tempfile.TemporaryDirectory() as tmp:
+            outp = os.path.join(tmp, "o.log")
+            with open(outp, "w") as f:
+                sp.run([bash, "-c", body], stdout=f, stderr=sp.STDOUT, timeout=60)
+            got = vps.read_shell_out(outp)
+            _, _, res = vps.read_progress(outp)
+            check(got.startswith("a b ") and "привет" in got and res == "rc=3", f"вывод и код: {got!r} {res!r}")
+    # движок: ключа нет → окно программы спрашивает пароль; неверный → ещё раз с ошибкой; отмена → «остановлено»
+    old_backend = secure.BACKEND
+    secure.BACKEND = (lambda b: b, lambda b: b)
+    old_start, old_helper = vps.start_password, vps.askpass_helper
+    calls = []
+
+    def fake_start(host, port, user, script_path, out_path, err_path, body, ap, helper, remote="bash -s"):
+        # как ssh: просит пароль у помощника (тем же путём, что и ssh — через окружение)
+        env = ap.env(helper)
+        code = ("import os,subprocess,sys\n"
+                f"pw=subprocess.run([sys.executable,'-I',{os.path.join(APP_DIR, 'pult', 'askpass.py')!r}],capture_output=True,text=True,encoding='utf-8').stdout.strip()\n"
+                f"ok=pw=='right pass'\n"
+                f"open({out_path!r},'w').write('PULT_RESULT:done\\n' if ok else '')\n"
+                f"open({err_path!r},'w').write('' if ok else 'root@h: Permission denied (password).')\n"
+                "sys.exit(0 if ok else 255)\n")
+        calls.append(1)
+        return sp.Popen([sys.executable, "-I", "-c", code], env=env)
+
+    vps.start_password = fake_start
+    vps.askpass_helper = lambda d: "fake-helper"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            e = make_engine(tmp)
+            try:
+                e.settings["vps_key_login"] = False
+                h = {"id": "p1", "host": "198.51.100.9", "port": 22, "user": "root", "name": "My", "status": "ok"}
+                e.settings["vps_hosts"] = [h]
+                seen = []
+                answers = ["wrong", "right pass"]
+
+                def ui():
+                    end = time.time() + 30
+                    while time.time() < end and answers:
+                        ask = e.state().get("vps_ask")
+                        if ask and (not seen or seen[-1]["id"] != ask["id"]):
+                            seen.append(ask)
+                            check("pass" not in json.dumps(ask), "в состоянии нет пароля")
+                            e.vps_password(ask["id"], answers.pop(0))
+                        time.sleep(0.05)
+                t = th.Thread(target=ui, daemon=True)
+                t.start()
+                res = e._vps_run(h, "#!/bin/bash\necho\n", "Не вышло", timeout=30)
+                t.join(5)
+                check(res == "done" and len(calls) == 2 and len(seen) == 2, f"неверный, потом верный пароль: {res} {calls} {seen}")
+                check(not seen[0]["error"] and "не подошёл" in seen[1]["error"], f"вторая просьба — с причиной: {seen}")
+                check(e.state().get("vps_ask") is None, "после входа окно пароля закрыто")
+                logs = json.dumps(e.logs_view(), ensure_ascii=False)
+                check("right pass" not in logs and "wrong" not in logs, "пароля нет в журнале")
+                # отмена в окне
+                calls.clear()
+
+                def cancel():
+                    end = time.time() + 30
+                    while time.time() < end:
+                        ask = e.state().get("vps_ask")
+                        if ask:
+                            e.vps_password(ask["id"], cancel=True)
+                            return
+                        time.sleep(0.05)
+                t = th.Thread(target=cancel, daemon=True)
+                t.start()
+                try:
+                    e._vps_run(h, "#!/bin/bash\necho\n", "Не вышло", timeout=30)
+                    check(False, "отмена не сработала")
+                except Exception as exc:  # noqa: BLE001
+                    check(exc.__class__.__name__ == "Cancelled" and len(calls) == 1, f"отмена окна — остановка: {exc!r} {calls}")
+                t.join(5)
+                check(not e.vps_password("nope", "x"), "ответ без просьбы не принимается")
+            finally:
+                e.shutdown() if hasattr(e, "shutdown") else None
+    finally:
+        vps.start_password, vps.askpass_helper = old_start, old_helper
+        secure.BACKEND = old_backend
+
+
 def t_vps_panel():
     import subprocess as sp
     from pult import secure

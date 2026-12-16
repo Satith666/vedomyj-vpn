@@ -10833,6 +10833,34 @@ public final class Engine {
         });
     }
 
+    /** 1.39.3: открыт ли порт сервера из этой сети — простое TCP-подключение без ядра (для UDP-способов — не проверить). */
+    static String portProbe(Server s) {
+        String proto = (s.protocol + " " + Json.str(Json.map(s.outbound, "streamSettings"), "network")).toLowerCase();
+        if (proto.contains("hysteria") || proto.contains("tuic") || proto.contains("wireguard") || proto.contains("kcp")
+                || proto.contains("quic") || !"xray".equals(s.engine) || s.address.isEmpty() || s.port <= 0) {
+            return Text.t("UDP — не проверить", "UDP — can't check");
+        }
+        String host = s.pinnedIp.isEmpty() ? s.address : s.pinnedIp;
+        long t0 = System.currentTimeMillis();
+        java.net.Socket so = new java.net.Socket();
+        try {
+            so.connect(new java.net.InetSocketAddress(host, s.port), 5000);
+            return Text.t("открыт (", "open (") + (System.currentTimeMillis() - t0) + Text.t(" мс)", " ms)");
+        } catch (java.net.SocketTimeoutException e) {
+            return Text.t("закрыт — нет ответа", "closed — no answer");
+        } catch (java.net.UnknownHostException e) {
+            return Text.t("адрес сервера не найден (DNS)", "server address not found (DNS)");
+        } catch (IOException e) {
+            return Text.t("закрыт — ", "closed — ") + Http.human(e);
+        } finally {
+            try {
+                so.close();
+            } catch (IOException ignored) {
+                // закрыт
+            }
+        }
+    }
+
     private static Map<String, Object> dbgItem(String step, String state, String title, String detail, String fix, String action) {
         return Json.obj("step", step, "state", state, "title", title, "detail", detail, "fix", fix, "action", action);
     }
@@ -11062,20 +11090,43 @@ public final class Engine {
         try {
             testServers(true);
             int ok = 0, all = 0;
+            List<Server> pool = new ArrayList<Server>();
             synchronized (lock) {
                 for (Server s : servers) {
                     if (s.usable() && inPool(s)) {
                         all++;
+                        pool.add(s);
                         if (s.ok) {
                             ok++;
                         }
                     }
                 }
             }
+            // 1.39.3: по каждому серверу — почему не отвечает и открыт ли его порт из этой сети (без ядра, просто TCP):
+            // так видно, кто виноват — сеть (порт закрыт) или сам способ подключения (порт открыт, а данные не идут)
+            StringBuilder why = new StringBuilder();
+            int shown = 0;
+            for (Server s : pool) {
+                if (shown++ >= 10) {
+                    why.append("…\n");
+                    break;
+                }
+                why.append(s.ok ? "✓ " : "✗ ").append(s.name).append(" — ");
+                if (s.ok) {
+                    why.append(s.pingMs).append(Text.t(" мс", " ms"));
+                } else {
+                    why.append(s.error.isEmpty() ? Text.t("нет ответа", "no answer") : s.error);
+                    why.append(" · ").append(Text.t("порт: ", "port: ")).append(portProbe(s));
+                }
+                why.append("\n");
+            }
             items.add(all == 0 ? dbgItem("servers", "error", Text.t("Серверов нет", "No servers"), "",
                     Text.t("Добавь подписку или ключ: «+».", "Add a subscription or a key: «+»."), "")
                     : dbgItem("servers", ok > 0 ? "ok" : "error", Text.t("Серверы отвечают: " + ok + " из " + all, "Servers answer: " + ok + " of " + all),
-                    "", ok > 0 ? "" : Text.t("Ни один сервер не отвечает — попробуй мост или другую сеть.", "No server answers — try a bridge or another network."), ""));
+                    why.toString().trim(), ok > 0 ? "" : Text.t("Ни один сервер не отвечает. «порт закрыт» — сеть не пускает к серверу: "
+                            + "попробуй мост, другую сеть или «Обход белых списков». «порт открыт» — пришли этот отчёт.",
+                            "No server answers. “port closed” — the network doesn't let you reach the server: try a bridge, another "
+                                    + "network or the whitelist bypass. “port open” — send this report."), ""));
         } catch (Cancelled c) {
             throw c;
         } catch (Exception e) {

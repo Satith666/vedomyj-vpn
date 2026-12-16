@@ -795,6 +795,10 @@ class UIServer:
             return dev.get("conf", "")  # только в окно программы (127.0.0.1 с ключом) — для роутера
         if action == "vps_list":
             return e.vps_view()
+        if action == "vps_shell":  # 1.39.3: командная строка своего сервера (вывод — событием vps_shell)
+            return task("Свой сервер: команда", e.vps_shell, str(a.get("id", "")), str(a.get("cmd", "")))
+        if action == "vps_password":  # 1.39.3: пароль от сервера из окна программы — не сохраняется, не в журнал
+            return e.vps_password(str(a.get("id", "")), str(a.get("password", "")), bool(a.get("cancel")))
         if action == "vps_add":
             return task("Свой сервер: проверка", e.vps_add, str(a.get("host", "")), a.get("port", 22),
                         str(a.get("user", "root")), str(a.get("name", "")))

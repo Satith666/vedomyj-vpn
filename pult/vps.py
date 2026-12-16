@@ -992,6 +992,143 @@ def start_batch(host: str, port: int, user: str, key_path: str, script_path: str
         return subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr, creationflags=flags)
 
 
+# ---------- 1.39.3: пароль от сервера — в окне программы, без чёрного окна ssh ----------
+# ssh запускается без окна; когда ему нужен пароль, он вызывает помощника (SSH_ASKPASS = pult/askpass.py через
+# обёртку). Помощник получает пароль у программы по 127.0.0.1 с одноразовым токеном. Пароль живёт только в памяти,
+# пока идёт вход, и не записывается ни на диск, ни в журнал.
+
+class Askpass:
+    """Одноразовая выдача пароля помощнику ssh. ask() — функция, которая спрашивает пароль у человека (или ''),
+    её зовут, только когда ssh действительно попросил пароль."""
+
+    def __init__(self, ask):
+        import secrets
+        import socket
+        self._ask = ask
+        self.token = secrets.token_hex(24)
+        self.asked = 0          # сколько раз ssh просил пароль
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(4)
+        self._sock.settimeout(1.0)
+        self.port = self._sock.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        import hmac
+        import socket
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            try:
+                conn.settimeout(10)
+                got = b""
+                while b"\n" not in got and len(got) < 200:
+                    chunk = conn.recv(200)
+                    if not chunk:
+                        break
+                    got += chunk
+                if not hmac.compare_digest(got.split(b"\n")[0], self.token.encode()):
+                    continue
+                self.asked += 1
+                conn.settimeout(None)
+                pw = self._ask() or ""
+                if pw:
+                    conn.sendall(pw.encode("utf-8"))
+                pw = ""
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def env(self, helper: str) -> dict:
+        env = dict(os.environ)
+        env.update({"SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": env.get("DISPLAY") or ":0",
+                    "ENIGMA_ASKPASS_PORT": str(self.port), "ENIGMA_ASKPASS_TOKEN": self.token})
+        return env
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+
+def askpass_helper(work_dir: str) -> str:
+    """Обёртка для SSH_ASKPASS (ssh принимает только путь к программе без параметров): .cmd в Windows, sh — иначе.
+    Запускает pult/askpass.py встроенным Python. '' — нет помощника (тогда — прежнее окно ssh)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(here, "askpass.py")
+    py = sys.executable or ""
+    if IS_WINDOWS:
+        # python.exe, а не pythonw: ему нужен вывод; окна нет — он живёт в невидимой консоли ssh
+        cand = os.path.join(os.path.dirname(py), "python.exe")
+        py = cand if os.path.isfile(cand) else py
+    if not (os.path.isfile(script) and py and os.path.isfile(py)):
+        return ""
+    os.makedirs(work_dir, exist_ok=True)
+    if IS_WINDOWS:
+        path = os.path.join(work_dir, "askpass.cmd")
+        body = f'@echo off\r\nchcp 65001 >nul\r\n"{py}" -I "{script}"\r\n'
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(body)
+    else:
+        path = os.path.join(work_dir, "askpass.sh")
+        q = lambda v: "'" + v.replace("'", "'\\''") + "'"  # noqa: E731
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\nexec {q(py)} -I {q(script)}\n")
+        os.chmod(path, 0o700)
+    return path
+
+
+def start_password(host: str, port: int, user: str, script_path: str, out_path: str, err_path: str, body: str,
+                   ap: "Askpass", helper: str, remote: str = "bash -s") -> subprocess.Popen:
+    """Вход по паролю без окна: пароль ssh берёт у помощника (а тот — у окна программы). Одна попытка пароля."""
+    ssh = ssh_path()
+    if not ssh:
+        raise VpsError("В Windows не включён клиент OpenSSH: Параметры → Приложения → Дополнительные компоненты → "
+                       "«Клиент OpenSSH».")
+    with open(script_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(body)
+    args = [ssh, "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=20",
+            "-o", "NumberOfPasswordPrompts=1", "-o", "PubkeyAuthentication=no",
+            "-o", "PreferredAuthentications=password,keyboard-interactive", "-p", str(port), f"{user}@{host}", remote]
+    flags = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
+    kw = {} if IS_WINDOWS else {"start_new_session": True}  # без управляющего терминала — только помощник
+    with open(script_path, "rb") as fin, open(out_path, "wb") as fout, open(err_path, "wb") as ferr:
+        return subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr, creationflags=flags, env=ap.env(helper), **kw)
+
+
+def password_failure(err_path: str) -> str:
+    """Почему не вошли по паролю: "pass" — пароль не подошёл, "hostkey", "net", "noask" — ssh не смог спросить
+    (старый ssh без помощника), "" — непонятно."""
+    try:
+        with open(err_path, encoding="utf-8", errors="replace") as f:
+            err = f.read(20000).lower()
+    except OSError:
+        return ""
+    if "identification has changed" in err or "host key verification failed" in err:
+        return "hostkey"
+    if "read_passphrase" in err or "can't open /dev/tty" in err or "askpass" in err:
+        return "noask"
+    if "permission denied" in err or "no more authentication methods" in err or "too many authentication" in err:
+        return "pass"
+    if any(x in err for x in ("timed out", "connection refused", "no route", "could not resolve", "network is unreachable",
+                              "connection reset", "connection closed")):
+        return "net"
+    return ""
+
+
 def forget_hostkey(host: str, port: int = 22) -> None:
     """Убрать отпечаток сервера из known_hosts этого пользователя (ssh-keygen -R). Ошибки — молча."""
     kg = keygen_path()
@@ -1402,6 +1539,44 @@ def v6_links(links: list[str], host: str, ip6: str) -> list[str]:
                 out.append(head.replace(f"@{host}:{port}?", f"@[{ip6}]:{port}?") + "#" + quote(unquote(frag) + V6_MARK))
                 break
     return out
+
+
+SHELL_MAX_OUT = 200_000
+
+
+def shell_script(cmd: str, limit_s: int = 110) -> str:
+    """1.39.3: «Командная строка сервера» — одна команда человека на его же сервере. Команда передаётся в base64
+    (никаких кавычек и подстановок по дороге), без ввода с клавиатуры, с ограничением времени и размера вывода.
+    Вывод — строкой PULT_OUT (base64), код возврата — в PULT_RESULT."""
+    cmd = (cmd or "").replace("\r\n", "\n").strip()
+    if not cmd:
+        raise VpsError("пустая команда")
+    if len(cmd) > 8000:
+        raise VpsError("команда слишком длинная")
+    b64 = base64.b64encode(cmd.encode("utf-8")).decode("ascii")
+    return ("export LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=dumb\n"
+            "cd ~ 2>/dev/null\n"
+            "F=$(mktemp)\n"
+            f"printf '%s' '{b64}' | base64 -d > \"$F\"\n"
+            "set -o pipefail\n"
+            f"OUT=$(timeout {int(limit_s)} bash \"$F\" 2>&1 </dev/null | head -c {SHELL_MAX_OUT}); RC=$?\n"
+            "rm -f \"$F\"\n"
+            "printf 'PULT_OUT:%s\\n' \"$(printf '%s' \"$OUT\" | base64 | tr -d '\\n')\"\n"
+            "echo \"PULT_RESULT:rc=$RC\"\n")
+
+
+def read_shell_out(out_path: str) -> str:
+    """Вывод команды из строки PULT_OUT (без цветовых кодов терминала)."""
+    try:
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("PULT_OUT:"):
+                    raw = base64.b64decode(line[9:].strip() or "", validate=False)
+                    text = raw.decode("utf-8", "replace")
+                    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)[:SHELL_MAX_OUT]
+    except (OSError, ValueError):
+        pass
+    return ""
 
 
 def read_backup(out_path: str) -> str:

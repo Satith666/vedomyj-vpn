@@ -134,6 +134,10 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self._tun_skip: dict[str, tuple[float, str]] = {}   # движок TUN → (до какого времени пропускать, почему)
         self._tun_up_at = 0.0       # когда подключились в режиме TUN (0 — не в TUN)
         self._tail_lock = threading.Lock()
+        self._vps_ask_lock = threading.Lock()  # 1.39.3: пароль от сервера в окне программы
+        self._vps_ask = self._vps_ask_event = self._vps_ask_answer = None
+        self._vps_ask_cancelled = False
+        self._vps_last_output = ""
         self._dispatcher_init()     # диспетчер: можно ли автоматике трогать VPN (dispatcher.py)
         self._protect_init()        # предохранители, автооткат, безопасный запуск (protect.py)
         self._collect_init()        # «Сбор ошибок» (collect.py)
@@ -5272,6 +5276,11 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                     except OSError:
                         pass
             full = vps.with_key(body, pub) if pub else body
+            # 1.39.3: пароль — в окне программы (ssh без окна, пароль ему отдаёт помощник); не вышло спросить
+            # (старый ssh) — как раньше, отдельное окно ssh
+            got = self._vps_run_password(h, script_path, out_path, err_path, full, timeout, pub, kid)
+            if got is not None:
+                return got
             self.progress("Открываю окно для входа на сервер — введи там пароль")
             hint = i18n.tr("Enigma: введи пароль от сервера и нажми Enter. Символы пароля не отображаются — "
                            "так и должно быть.")
@@ -5287,11 +5296,91 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             raise RuntimeError(f"{what}: {exc}") from exc
         finally:
             self._vps_last_backup = vps.read_backup(out_path)  # 1.38.3: копия ключей для «Переезда»
+            self._vps_last_output = vps.read_shell_out(out_path)  # 1.39.3: «Командная строка сервера»
             for path in (script_path, out_path, err_path):
                 try:
                     os.remove(path)
                 except OSError:
                     pass
+
+    def _vps_run_password(self, h: dict, script_path: str, out_path: str, err_path: str, body: str, timeout: float,
+                          pub: str, kid: str) -> str | None:
+        """Вход по паролю без окна ssh: пароль спрашивает окно программы — только когда ssh его действительно
+        просит. До 3 попыток. None — этот ssh не умеет брать пароль у помощника (тогда — прежнее окно ssh)."""
+        if self.settings.get("vps_console_pw"):
+            return None
+        helper = vps.askpass_helper(self._vps_key_dir())
+        if not helper:
+            return None
+        host, port, user = h["host"], int(h.get("port", 22)), h.get("user", "root")
+        stop = self.task_stop()
+        err = ""
+        for _attempt in range(3):
+            self._vps_ask_cancelled = False
+            msg = err
+            ap = vps.Askpass(lambda: self._vps_ask_password(h, msg, stop))
+            try:
+                self.progress("Вхожу на сервер")
+                proc = vps.start_password(host, port, user, script_path, out_path, err_path, body, ap, helper)
+                try:
+                    return vps.wait(proc, out_path, self.progress, lambda: stop.is_set() or self._vps_ask_cancelled,
+                                    timeout=timeout)
+                except vps.VpsError as exc:
+                    if self._vps_ask_cancelled:
+                        raise vps.VpsError("остановлено") from None
+                    step, error, result = vps.read_progress(out_path)
+                    if str(exc) == "остановлено" or step or error or result:
+                        raise
+                    why = vps.password_failure(err_path)
+                    if why == "hostkey":
+                        raise vps.VpsError("ключ сервера изменился (сервер переустановили?) — удали сервер из "
+                                           "программы и добавь заново") from None
+                    if why == "net":
+                        raise vps.VpsError("сервер не отвечает — проверь адрес и включён ли сервер") from None
+                    if not ap.asked:
+                        self.log("Свой сервер: ssh не смог спросить пароль у программы — открываю окно ssh.")
+                        return None
+                    if why != "pass":
+                        raise
+                    err = "Пароль не подошёл — попробуй ещё раз."
+                    self.log("Свой сервер: пароль не подошёл.")
+            finally:
+                ap.close()
+                if pub and vps.key_installed(out_path):
+                    h["key"] = kid
+        raise vps.VpsError("пароль трижды не подошёл — проверь его в письме от хостинга или в его панели")
+
+    def _vps_ask_password(self, h: dict, error: str, stop: threading.Event) -> str:
+        """Спросить пароль в окне программы (событие vps_pass) и ждать ответа до 5 минут. '' — отменили."""
+        with self._vps_ask_lock:
+            self._vps_ask_seq = getattr(self, "_vps_ask_seq", 0) + 1
+            ask = {"id": str(self._vps_ask_seq), "host": h.get("host", ""), "user": h.get("user", "root"),
+                   "name": h.get("name", ""), "error": i18n.tr(error) if error else ""}
+            ev = threading.Event()
+            self._vps_ask, self._vps_ask_event, self._vps_ask_answer = ask, ev, None
+        self.progress("Введи пароль от сервера в окне программы")
+        self.notify("vps_pass", **ask)
+        end = time.monotonic() + 300
+        while not ev.wait(0.5):
+            if stop.is_set() or time.monotonic() > end:
+                break
+        with self._vps_ask_lock:
+            ans = self._vps_ask_answer or ""
+            self._vps_ask = self._vps_ask_event = self._vps_ask_answer = None
+        self.notify("vps_pass_done", id=ask["id"])
+        if not ans:
+            self._vps_ask_cancelled = True
+        return ans
+
+    def vps_password(self, ask_id: str, password: str = "", cancel: bool = False) -> bool:
+        """Ответ окна программы на просьбу пароля. Пароль не сохраняется и не пишется в журнал."""
+        with self._vps_ask_lock:
+            ask, ev = getattr(self, "_vps_ask", None), getattr(self, "_vps_ask_event", None)
+            if not ask or ask.get("id") != str(ask_id) or ev is None:
+                return False
+            self._vps_ask_answer = None if cancel else (password or "")[:1024]
+            ev.set()
+        return True
 
     def _vps_known(self, host: str, port: int, user: str) -> dict:
         """Уже сохранённый сервер с этим адресом (чтобы взять его ключ) или новая запись без сохранения."""
@@ -5670,6 +5759,29 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         self.log(f"Свой сервер «{h['name']}» перезагружается — через 1–2 минуты он снова заработает.")
         self.save()
         self.notify("vps")
+
+    def vps_shell(self, vps_id: str, cmd: str) -> dict:
+        """1.39.3: «Командная строка сервера» в окне программы: одна команда — один вход (по ключу; без ключа —
+        пароль в окне программы). Вывод уходит только в окно (событие vps_shell), в журнал — нет: там могут быть
+        ключи и пароли."""
+        h = self._vps_find(vps_id)
+        try:
+            body = vps.shell_script(cmd)
+        except vps.VpsError as exc:
+            raise RuntimeError(f"Команда не выполнена: {exc}") from exc
+        self._vps_last_output = ""
+        rc = -1
+        try:
+            res = self._vps_run(h, body, "Команда не выполнена", timeout=150)
+            m = re.match(r"rc=(\d+)", res or "")
+            rc = int(m.group(1)) if m else -1
+            out = self._vps_last_output
+        except RuntimeError as exc:
+            out = str(exc)
+        self._vps_last_output = ""
+        r = {"id": h["id"], "cmd": (cmd or "")[:8000], "out": out, "rc": rc}
+        self.notify("vps_shell", **r)
+        return r
 
     def vps_key_forget(self, vps_id: str) -> None:
         """Больше не входить на этот сервер ключом: ключ этого компьютера убирается с сервера."""
@@ -7577,6 +7689,7 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
                         "rule": rule, "choice": rule or own.get("value") or "auto", "warn": "" if rule else own.get("warn", ""),
                         "results": self.service_results.get(item["name"], {})})
         return {
+            "vps_ask": dict(self._vps_ask) if self._vps_ask else None,  # 1.39.3: ждём пароль от сервера
             "version": APP_VERSION,
             "connected": self.connected,
             "kill_on": self.kill_on,

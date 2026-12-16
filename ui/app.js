@@ -84,6 +84,7 @@ const ICON_PATHS = {
   moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15H17"/>',
   trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
   edit: '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="m13 7 4 4"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -1796,6 +1797,7 @@ function renderVpsBox() {
         <button class="icon-btn plain" data-vmore="${esc(h.id)}" aria-label="${esc(t("vps_actions"))}">${icon("more")}</button></div>
       <div class="toolbar">
         <button class="btn btn-small" data-vstat="${esc(h.id)}" ${busyNow ? "disabled" : ""}>${icon("refresh")}${t("vps_check")}</button>
+        ${h.bridge_of ? "" : `<button class="btn btn-small" data-vshell="${esc(h.id)}">${icon("terminal")}${t("vsh_btn")}</button>`}
       </div>
       ${h.bridge_of ? `<p class="hint" style="margin:0">${esc(t("vps_is_bridge"))}</p>` : vpsMethods(h, busyNow)}
       <div class="vps-sec-title">${esc(t("vm_people"))}</div>
@@ -1812,15 +1814,14 @@ function renderVpsBox() {
   }).join("") + `<p class="hint" style="margin:0">${icon("lock", "inline-ico soft")}${t("vps_pass_note")}</p>`;
   box.querySelectorAll("[data-vstat]").forEach(b => b.addEventListener("click", async () => {
     const r = await act("vps_status", { id: b.dataset.vstat });
-    if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
+  box.querySelectorAll("[data-vshell]").forEach(b => b.addEventListener("click", () => vpsShellModal(b.dataset.vshell)));
   box.querySelectorAll("[data-vfriend]").forEach(b => b.addEventListener("click", () => vpsFriendModal(b.dataset.vfriend)));
   box.querySelectorAll("[data-vlong]").forEach(b => b.addEventListener("click", () => vpsLongModal(b.dataset.vlong)));
   box.querySelectorAll("[data-vbridge]").forEach(b => b.addEventListener("click", () => vpsBridgeModal(b.dataset.vbridge)));
   box.querySelectorAll("[data-vrelink]").forEach(b => b.addEventListener("click", async (ev) => {
     ev.stopPropagation();
     const r = await act("vps_relink", { id: b.dataset.vrelink });
-    if (r.ok) toast(t("vw_started"), "info", 6000);
   }));
   box.querySelectorAll("[data-vawg]").forEach(b => b.addEventListener("click", () => {
     openModal(`<h2>${esc(t("vps_awg_btn"))}</h2><p class="modal-text">${esc(t("vps_awg_text"))}</p>
@@ -1831,39 +1832,33 @@ function renderVpsBox() {
         const compat = m.querySelector("#mAwgCompat").checked;
         closeModal();
         const r = await act("vps_awg", { id: b.dataset.vawg, compat });
-        if (r.ok) toast(t("vw_started"), "info", 12000);
       });
     });
   }));
   box.querySelectorAll("[data-vsub]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t("vm_sub"), t("vm_sub_text"), t("vm_install"), false)) return;
     const r = await act("vps_sub", { id: b.dataset.vsub });
-    if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
   box.querySelectorAll("[data-vsubpush]").forEach(b => b.addEventListener("click", async () => {
     const r = await act("vps_sub_push", { id: b.dataset.vsubpush });
-    if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
   box.querySelectorAll("[data-vsubcopy]").forEach(b => b.addEventListener("click", () => copy(b.dataset.vsubcopy, t("link_copied"))));
   box.querySelectorAll("[data-vsubqr]").forEach(b => b.addEventListener("click", () => qrModal("vpssub:" + b.dataset.vsubqr, t("vm_sub"), "friend")));
   box.querySelectorAll("[data-vupd]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t("vps_update"), t("vps_update_text"), t("vps_update_go"), false)) return;
     const r = await act("vps_update", { id: b.dataset.vupd });
-    if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
   box.querySelectorAll("[data-vwarp]").forEach(b => b.addEventListener("click", async () => {
     const on = !!b.dataset.on;
     if (!await confirmModal(t(on ? "vps_warp_off" : "vps_warp_on"), t(on ? "vps_warp_off_text" : "vps_warp_text"),
       t(on ? "vps_warp_off_go" : "vps_warp_go"), false)) return;
     const r = await act("vps_warp_exit", { id: b.dataset.vwarp, on: !on });
-    if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
   box.querySelectorAll("[data-vawgdev]").forEach(b => b.addEventListener("click", () => vpsAwgDeviceModal(b.dataset.vawgdev)));
   box.querySelectorAll("[data-vsched]").forEach(b => b.addEventListener("click", () => vpsSchedModal(b.dataset.vsched, !!b.dataset.have)));
   box.querySelectorAll("[data-vicmp]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t(b.dataset.again ? "vps_icmp_again" : "vps_icmp_btn"), t("vps_icmp_text"), t("vps_icmp_go"), false)) return;
     const r = await act("vps_icmp", { id: b.dataset.vicmp });
-    if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
   box.querySelectorAll("[data-vxdns]").forEach(b => b.addEventListener("click", async () => {
     if (!xdnsOn()) await act("pro_set", { values: { exp_xdns: true } });  // кнопка сама включает эксперимент
@@ -1875,7 +1870,6 @@ function renderVpsBox() {
       t(again ? "vps_proto_again_go" : "vps_proto_go"), false)) return;
     if (!protoOn()) await act("pro_set", { values: { exp_proto: true } });
     const r = await act("vps_proto", { id: b.dataset.vproto });
-    if (r.ok) toast(t("vw_started"), "info", 12000);
   }));
   box.querySelectorAll("[data-vawgconf]").forEach(b => b.addEventListener("click", () => awgRouterModal(b.dataset.vawgconf, b.dataset.vname)));
   box.querySelectorAll("[data-vqr]").forEach(b => b.addEventListener("click", () =>
@@ -1883,11 +1877,9 @@ function renderVpsBox() {
   box.querySelectorAll("[data-vdel]").forEach(b => b.addEventListener("click", async () => {
     if (!await confirmModal(t("vps_friend_del"), t("vps_friend_del_text", { name: b.dataset.vname }), t("delete"))) return;
     const r = await act("vps_friend_remove", { id: b.dataset.vid, friend: b.dataset.vdel });
-    if (r.ok) toast(t("vw_started"), "info", 9000);
   }));
   const vpsAct = async (action, id) => {
     const r = await act(action, { id });
-    if (r.ok) toast(t("vw_started"), "info", 9000);
   };
   box.querySelectorAll("[data-vmore]").forEach(b => b.addEventListener("click", () => !$("#popover").hidden && $("#popover")._anchor === b ? closeMenu() : openMenu(b, [
     { icon: "updates", label: t("vps_update"), run: async () => {
@@ -1902,11 +1894,10 @@ function renderVpsBox() {
         if (!await confirmModal(t(on ? "vps_warp_off" : "vps_warp_on"), t(on ? "vps_warp_off_text" : "vps_warp_text"),
           t(on ? "vps_warp_off_go" : "vps_warp_go"), false)) return;
         const r = await act("vps_warp_exit", { id: b.dataset.vmore, on: !on });
-        if (r.ok) toast(t("vw_started"), "info", 9000);
       } };
     })()]),
     ...((vpsList.find(h => h.id === b.dataset.vmore) || {}).bridge_of ? [] : [{ icon: "plus", label: t("vps_relink"),
-      run: async () => { const r = await act("vps_relink", { id: b.dataset.vmore }); if (r.ok) toast(t("vw_started"), "info", 6000); } }]),
+      run: async () => { const r = await act("vps_relink", { id: b.dataset.vmore }); } }]),
     { icon: "refresh", label: t("vps_restart"), run: () => vpsAct("vps_restart", b.dataset.vmore) },
     { icon: "power", label: t("vps_reboot"), run: async () => {
       if (!await confirmModal(t("vps_reboot"), t("vps_reboot_text"), t("vps_reboot_go"))) return;
@@ -1923,6 +1914,77 @@ function renderVpsBox() {
     } }])));
 }
 
+/* 1.39.3: «Командная строка сервера» — команды на своём сервере прямо из программы. Каждая команда — отдельный
+   вход (по ключу), без ввода с клавиатуры (nano, top не подойдут), до 2 минут. Вывод — только в этом окне. */
+const vpsShell = { id: "", hist: [], pos: 0, log: [] };
+function vpsShellModal(id) {
+  if (vpsShell.id !== id) { vpsShell.id = id; vpsShell.log = []; }
+  const h = vpsList.find(x => x.id === id) || {};
+  openModal(`<h2>${icon("terminal", "inline-ico")} ${esc(t("vsh_title", { s: h.name || "" }))}</h2>
+    <p class="hint" style="margin:0 0 8px">${esc(t("vsh_hint"))}</p>
+    <pre class="vsh-out mono" id="vshOut" tabindex="0" aria-live="polite"></pre>
+    <div class="vsh-row"><span class="vsh-prompt mono">$</span>
+      <input class="input mono" id="vshIn" autocomplete="off" spellcheck="false" maxlength="8000" placeholder="${esc(t("vsh_ph"))}"
+        aria-label="${esc(t("vsh_ph"))}">
+      <button class="btn btn-primary" id="vshGo">${esc(t("vsh_run"))}</button></div>
+    <div class="vsh-quick">${["uptime", "df -h /", "free -m", "systemctl status xray --no-pager | head -20", "journalctl -u xray -n 30 --no-pager", "ss -tulpn | head -40"]
+      .map(c => `<button class="chip mono" data-vq="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="vshClear">${esc(t("vsh_clear"))}</button>
+      <button class="btn" id="vshCopy">${icon("copy")}${t("copy")}</button>
+      <button class="btn btn-primary" data-close>${t("close")}</button></div>`, m => {
+    const inp = m.querySelector("#vshIn");
+    vpsShellDraw();
+    const run = async () => {
+      const cmd = inp.value.trim();
+      if (!cmd || vpsShell.busy) return;
+      vpsShell.hist = vpsShell.hist.filter(x => x !== cmd).concat([cmd]).slice(-50);
+      vpsShell.pos = vpsShell.hist.length;
+      inp.value = "";
+      vpsShell.log.push({ cmd, out: null });
+      vpsShell.busy = true;
+      vpsShellDraw();
+      const r = await act("vps_shell", { id, cmd }, { quiet: true });
+      if (!r.ok) { const last = vpsShell.log[vpsShell.log.length - 1]; last.out = r.error || "?"; last.rc = -1; vpsShell.busy = false; vpsShellDraw(); }
+    };
+    m.querySelector("#vshGo").addEventListener("click", run);
+    inp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); run(); }
+      else if (ev.key === "ArrowUp" && vpsShell.pos > 0) { vpsShell.pos--; inp.value = vpsShell.hist[vpsShell.pos]; ev.preventDefault(); }
+      else if (ev.key === "ArrowDown") { vpsShell.pos = Math.min(vpsShell.hist.length, vpsShell.pos + 1); inp.value = vpsShell.hist[vpsShell.pos] || ""; ev.preventDefault(); }
+    });
+    m.querySelectorAll("[data-vq]").forEach(b => b.addEventListener("click", () => { inp.value = b.dataset.vq; inp.focus(); }));
+    m.querySelector("#vshClear").addEventListener("click", () => { vpsShell.log = []; vpsShellDraw(); });
+    m.querySelector("#vshCopy").addEventListener("click", () => copy(vpsShell.log.map(e => "$ " + e.cmd + "\n" + (e.out || "")).join("\n"), t("saved")));
+  }, "modal-wide");
+}
+function vpsShellDraw() {
+  const box = $("#vshOut");
+  if (!box) return;
+  box.textContent = "";
+  if (!vpsShell.log.length) { box.textContent = t("vsh_empty"); box.classList.add("soft"); return; }
+  box.classList.remove("soft");
+  for (const e of vpsShell.log) {
+    const c = document.createElement("div");
+    c.className = "vsh-cmd";
+    c.textContent = "$ " + e.cmd;
+    box.append(c);
+    const o = document.createElement("div");
+    o.className = "vsh-res" + (e.rc > 0 || e.rc === -1 ? " bad" : "");
+    o.textContent = e.out === null ? t("vsh_wait") : (e.out || t("vsh_noout")) + (e.rc > 0 ? "\n" + t("vsh_rc", { n: e.rc }) : "");
+    box.append(o);
+  }
+  box.scrollTop = box.scrollHeight;
+  const go = $("#vshGo");
+  if (go) go.disabled = !!vpsShell.busy;
+}
+function vpsShellResult(d) {
+  if (d.id !== vpsShell.id) return;
+  const last = [...vpsShell.log].reverse().find(e => e.out === null);
+  if (last) { last.out = d.out; last.rc = d.rc; }
+  vpsShell.busy = false;
+  vpsShellDraw();
+}
+
 function vpsFriendModal(id) {
   openModal(`<h2>${t("vps_friend_add")}</h2><p class="modal-text">${t("vps_friend_text")}</p>
     <label class="field"><span>${t("vps_friend_name")}</span><input class="input" id="fName" maxlength="30" placeholder="${esc(t("vps_friend_ph"))}"></label>
@@ -1934,7 +1996,6 @@ function vpsFriendModal(id) {
       const r = await act("vps_friend_add", { id, name: $("#fName").value.trim() }, { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
-      toast(t("vw_started"), "info", 12000);
     });
   });
 }
@@ -1951,7 +2012,6 @@ function vpsAwgDeviceModal(id) {
       const r = await act("vps_awg_device", { id, name: $("#dName").value.trim() }, { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
-      toast(t("vw_started"), "info", 12000);
     });
   });
 }
@@ -2007,7 +2067,6 @@ function vpsSchedModal(id, have) {
       const knock = m.querySelector("#schKnock").checked;
       closeModal();
       const r = await act("vps_sched", { id, knock, renew });
-      if (r.ok) toast(t("vw_started"), "info", 12000);
     };
     m.querySelector("#mOk").addEventListener("click", () => run(false));
     const rn = m.querySelector("#mRenew");
@@ -2041,7 +2100,6 @@ function vpsXdnsModal(h) {
       const r = await act("vps_xdns", { id: h.id, domain: "t." + d }, { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
-      toast(t("vw_started"), "info", 12000);
     });
   });
 }
@@ -2065,7 +2123,6 @@ function vpsMoveModal(id) {
         { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
-      toast(t("vw_started"), "info", 12000);
     });
   });
 }
@@ -2090,7 +2147,6 @@ function vpsBridgeModal(via) {
         name: $("#bName").value.trim() }, { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
-      toast(t("vw_started"), "info", 12000);
     });
   });
 }
@@ -2115,7 +2171,6 @@ function vpsAddModal() {
         name: $("#aName").value.trim() }, { quiet: true });
       if (!r.ok) return showModalError(r.error);
       closeModal();
-      toast(t("vw_started"), "info", 12000);
     });
   });
 }
@@ -3340,12 +3395,50 @@ function renderPage(full = false) {
 let refreshTimer = null;
 let refreshing = false;
 let staleHidden = false;  // пока окно свёрнуто, пришли новые данные — перерисовать при разворачивании
+/* 1.39.3: пароль от своего сервера — в окне программы, только когда вход по ключу не прошёл.
+   Пароль уходит в программу (127.0.0.1 с ключом окна) и не сохраняется. */
+let vpsPassOpen = "";
+function vpsPassModal(ask) {
+  if (!ask || vpsPassOpen === ask.id) return;
+  vpsPassOpen = ask.id;
+  const who = `${ask.user}@${ask.host}`;
+  openModal(`<h2>${esc(t("vpw_title"))}</h2>
+    <p class="modal-text">${esc(t("vpw_text", { s: ask.name || ask.host }))}</p>
+    <p class="hint mono" style="margin:0 0 8px">${esc(who)}</p>
+    ${ask.error ? `<p class="modal-error">${esc(ask.error)}</p>` : ""}
+    <input class="input" id="mVpw" type="password" autocomplete="off" spellcheck="false" maxlength="1024"
+      placeholder="${esc(t("vpw_ph"))}" aria-label="${esc(t("vpw_ph"))}">
+    <label class="check-row"><input type="checkbox" id="mVpwShow"> <span>${esc(t("vpw_show"))}</span></label>
+    <p class="hint">${icon("lock", "inline-ico soft")}${esc(t("vpw_note"))}</p>
+    <div class="modal-actions"><button class="btn btn-ghost" id="mVpwNo">${t("cancel")}</button>
+    <button class="btn btn-primary" id="mVpwOk">${esc(t("vpw_go"))}</button></div>`, m => {
+    const inp = m.querySelector("#mVpw");
+    const send = async (cancel) => {
+      const password = cancel ? "" : inp.value;
+      if (!cancel && !password) { inp.focus(); return; }
+      inp.value = "";
+      vpsPassOpen = "";
+      closeModal();
+      await act("vps_password", { id: ask.id, password, cancel }, { quiet: true });
+    };
+    m.querySelector("#mVpwShow").addEventListener("change", (ev) => { inp.type = ev.target.checked ? "text" : "password"; });
+    m.querySelector("#mVpwOk").addEventListener("click", () => send(false));
+    m.querySelector("#mVpwNo").addEventListener("click", () => send(true));
+    inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") send(false); if (ev.key === "Escape") send(true); });
+  });
+}
+function vpsPassDone(id) {
+  if (vpsPassOpen && vpsPassOpen === id) { vpsPassOpen = ""; closeModal(); }
+}
+
 async function refresh() {
   if (refreshing) { scheduleRefresh(); return; }
   refreshing = true;
   try {
     const wasLocked = S && S.locked;
     S = await api("/api/state");
+    if (S.vps_ask) vpsPassModal(S.vps_ask);
+    else if (vpsPassOpen) vpsPassDone(vpsPassOpen);
     if (wasLocked && !S.locked) { renderPage(true); refreshing = false; return; }
     if (S.lang && S.lang !== LANG) {
       LANG = S.lang;
@@ -3879,7 +3972,6 @@ function modalVps() {
           name: $("#wName").value.trim() }, { quiet: true });
         if (!r.ok) return showModalError(r.error);
         closeModal();
-        toast(t("vw_started"), "info", 12000);
         return;
       }
       let link = "";
@@ -4526,6 +4618,15 @@ function connectEvents() {
         if (page === "status") renderStatus();
         else toast(d.result.errors || d.result.warnings ? t("leaks_found", { e: d.result.errors, w: d.result.warnings }) : t("leaks_none"),
           d.result.errors ? "error" : "ok", 6000);
+        break;
+      case "vps_pass":
+        vpsPassModal(d);
+        break;
+      case "vps_pass_done":
+        vpsPassDone(d.id);
+        break;
+      case "vps_shell":
+        vpsShellResult(d);
         break;
       case "vps":
         if (page === "share") loadShareItems();
