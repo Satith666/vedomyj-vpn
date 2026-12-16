@@ -4205,11 +4205,28 @@ public final class Engine {
         if (Links.isXdns(s) && !Json.bool(settings, "exp_xdns", false)) {
             return false; // DNS-туннель — только когда эксперимент включён (как _exp_ok в engine.py)
         }
-        if (Dialect.isVproto(s) && !Json.bool(settings, "exp_proto", false)) {
-            return false; // свой протокол — тоже
+        if (Links.isXicmp(s)) {
+            return false; // 1.39.3: ICMP-туннель — запасной путь, только выбором руками (как на ПК)
+        }
+        if (Dialect.isVproto(s) && !Json.bool(settings, "exp_proto", false) && !ownServerSub(s)) {
+            return false; // свой протокол — тоже (кроме своего сервера: его поставил сам владелец)
         }
         String pick = Json.str(settings, "engine_pick", "auto");
         return !(pick.equals("xray") || pick.equals("hy2")) || Links.kindOf(s).equals(pick);
+    }
+
+    /** 1.39.3: сервер из подписки своего сервера (короткий ключ Enigma с закреплённым сертификатом). Свой протокол
+     *  на нём поставил сам владелец — в «Авто» он нужен без отдельного включения эксперимента: без него, когда
+     *  провайдер режет REALITY, телефон пишет «ни один сервер не пропустил трафик». */
+    boolean ownServerSub(Server s) {
+        if (s.subId.isEmpty()) {
+            return false;
+        }
+        Map<String, Object> sub;
+        synchronized (lock) {
+            sub = sub(s.subId);
+        }
+        return sub != null && !Http.certPin(Json.str(sub, "url")).isEmpty();
     }
 
     public void setEnginePick(String pick) {
@@ -11119,6 +11136,19 @@ public final class Engine {
                     why.append(" · ").append(Text.t("порт: ", "port: ")).append(portProbe(s));
                 }
                 why.append("\n");
+            }
+            // 1.39.3: серверы, которых нет в «Авто» (ICMP-туннель, эксперименты), — тоже видны: их можно выбрать руками
+            List<String> outside = new ArrayList<String>();
+            synchronized (lock) {
+                for (Server s : servers) {
+                    if (s.usable() && !inPool(s)) {
+                        outside.add(s.name);
+                    }
+                }
+            }
+            if (!outside.isEmpty()) {
+                why.append(Text.t("Не в «Авто» (только выбором руками): ", "Not in Auto (manual pick only): "))
+                        .append(String.join(", ", outside.subList(0, Math.min(outside.size(), 8)))).append("\n");
             }
             items.add(all == 0 ? dbgItem("servers", "error", Text.t("Серверов нет", "No servers"), "",
                     Text.t("Добавь подписку или ключ: «+».", "Add a subscription or a key: «+»."), "")

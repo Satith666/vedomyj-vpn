@@ -1302,8 +1302,16 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
         if links.is_xicmp(s):
             return False  # ICMP-туннель — запасной путь: только выбором руками
         if dialect.is_vproto(s):
-            return bool(self.settings.get("exp_proto"))
+            # 1.39.3: свой протокол со своего сервера (подписка-ключ Enigma с закреплённым сертификатом) поставил сам
+            # владелец — в «Авто» он нужен и без включённого эксперимента
+            return bool(self.settings.get("exp_proto")) or self._own_server_sub(s)
         return True
+
+    def _own_server_sub(self, s: Server) -> bool:
+        if not s.sub_id or s.sub_id == "manual":
+            return False
+        meta = next((m for m in self.settings.get("subscriptions") or [] if m.get("id") == s.sub_id), None)
+        return bool(meta and "#pin=" in str(meta.get("url", "")))
 
     ENGINE_NAMES = {"auto": "Авто", "xray": "Xray", "hy2": "Hysteria2", "singbox": "sing-box", "awg": "AmneziaWG"}
 

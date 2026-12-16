@@ -1372,6 +1372,20 @@ public class CoreTest {
             waitIdle(e);
             check(!e.inPool(full) && !e.inPool(trio[2]) && serverByName(e, name) != null,
                     "эксперимент выключен — «Авто» не трогает, серверы в списке");
+            // 1.39.3: тот же сервер из подписки своего сервера (ключ Enigma с отпечатком) — в «Авто» и без эксперимента
+            String keep = full.subId;
+            List<Map<String, Object>> subsList = new ArrayList<Map<String, Object>>();
+            for (Object o : Json.list(e.settings, "subscriptions")) {
+                subsList.add(Json.map(o));
+            }
+            Map<String, Object> pinned = Json.obj("id", "ownsub", "url", "https://203.0.113.5:2097/tttttttttttttttttttttttt#pin=AAAAAAAAAAAAAAAAAAAAAA", "name", "My");
+            List<Object> withPin = new ArrayList<Object>(Json.list(e.settings, "subscriptions"));
+            withPin.add(pinned);
+            e.settings.put("subscriptions", withPin);
+            full.subId = "ownsub";
+            check(e.inPool(full), "свой протокол из подписки своего сервера — в «Авто» без включения эксперимента");
+            full.subId = keep;
+            e.settings.put("subscriptions", new ArrayList<Object>(subsList));
             in.put("exp_proto", true);
             e.setSettings(in);
             waitIdle(e);

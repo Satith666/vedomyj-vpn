@@ -665,7 +665,7 @@ RULES: list[tuple[str, str]] = [
     (r"^Через VPN сертификат (\S+) поддельный$", r"Via the VPN the \1 certificate is fake"),
     (r"Сервер VPN подменяет защищённые соединения\. Не вводи пароли и смени сервер\.",
      "The VPN server substitutes secure connections. Don't enter passwords and change the server."),
-    (r"^Напрямую сертификат (\S+) подменён$", r"Directly the \1 certificate is substituted"),
+    (r"Напрямую сертификат (\S+) подменён", r"Directly the \1 certificate is substituted"),
     (r"сертификат выдан: ", "issued by: "),
     (r" Через VPN он настоящий\.", " Via the VPN it's genuine."),
     (r"Соединения в этой сети перехватывают\. Включи «Всё через VPN» и kill switch, пароли вводи только через VPN\.",

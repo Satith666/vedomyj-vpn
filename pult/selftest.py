@@ -1419,6 +1419,7 @@ def t_routing_v2():
         check(e2.connected, "подключено")
         e2._poll_stats = lambda: None  # скорость задаёт тест
         e2.settings["autopilot"] = False  # иначе на медленной машине автопилот успевает сменить сервер (и снять «упал»)
+        e2._tun_broken_check = lambda: False  # 1.39.3: настоящий TUN этого компьютера (работающая программа) — не про этот тест
         dead = {"ok": False, "error": "нет ответа", "ping_ms": None, "delay_ms": None}
         netutil.http_ping = lambda *a, **k: dict(dead)
         e2.live.update(main_down=400 * 1024, proxy_down=400 * 1024, proxy_up=0)
