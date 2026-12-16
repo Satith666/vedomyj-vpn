@@ -1104,12 +1104,34 @@ function serverRow(s) {
   </div>`;
 }
 
+/* 1.40.1: трафик и срок подписки — всегда понятно: сколько потрачено, сколько осталось, «без лимита»,
+   «бессрочно», сколько дней до конца. Провайдер ничего не сообщил — так и написано. */
+function subUsageMeta(u, real) {
+  const out = [];
+  const known = u.download != null || u.upload != null || u.total != null;
+  const used = (u.download || 0) + (u.upload || 0);
+  if (u.total) {
+    out.push(t("used_of", { used: bytes(used), total: bytes(u.total) }));
+    out.push(t("traffic_left", { left: bytes(Math.max(0, u.total - used)) }));
+  } else if (known) {
+    out.push(used ? t("traffic_used_nolimit", { used: bytes(used) }) : t("traffic_nolimit"));
+  } else if (real) {
+    out.push(t("traffic_unknown"));
+  }
+  if (u.expire) {
+    const days = Math.floor((u.expire * 1000 - Date.now()) / 86400000);
+    if (days > 3650) out.push(t("sub_forever"));
+    else if (days < 0) out.push(t("sub_expired", { date: dateStr(u.expire) }));
+    else out.push(t("until", { date: dateStr(u.expire) }) + (days <= 30 ? " (" + t("days_left", { n: days }) + ")" : ""));
+  }
+  return out;
+}
+
 function subSection(sub, servers) {
   const collapsed = (S.collapsed || []).includes(sub.id);
   const u = sub.usage || {};
   const meta = [t("servers_n", { n: sub.count, w: plural(sub.count, t("srv1"), t("srv2"), t("srv5")) })];
-  if (u.total) meta.push(t("used_of", { used: bytes((u.download || 0) + (u.upload || 0)), total: bytes(u.total) }));
-  if (u.expire) meta.push(t("until", { date: dateStr(u.expire) }));
+  meta.push(...subUsageMeta(u, sub.id !== "manual" && !!sub.last_update));
   if (sub.id !== "manual") meta.push(ago(sub.last_update));
   const pct = u.total ? Math.min(100, Math.round(((u.download || 0) + (u.upload || 0)) / u.total * 100)) : 0;
   const real = servers.filter(s => !s.stub);
@@ -3545,6 +3567,7 @@ async function refresh() {
   try {
     const wasLocked = S && S.locked;
     S = await api("/api/state");
+    if (pendingAdd && pendingAdd.sent && (pendingAdd.error || realSubs() > pendingAdd.count)) finishAdd();
     if (S.vps_ask) vpsPassModal(S.vps_ask);
     else if (vpsPassOpen) vpsPassDone(vpsPassOpen);
     if (wasLocked && !S.locked) { renderPage(true); refreshing = false; return; }
@@ -3567,16 +3590,33 @@ function scheduleRefresh(delay = 150) {
 
 /* ---------- добавление подписки и серверов ---------- */
 
+const realSubs = () => ((S && S.subs) || []).filter(x => x.id !== "manual").length;
+
+/* 1.40.1: окно «Добавить подписку» закрывается, как только подписка появилась в списке. Раньше оно ждало конца
+   всей задачи — а она после загрузки ещё проверяет все серверы (минуты при сотне серверов): подписка уже видна,
+   а окно висит с «Загружаю…». */
+function finishAdd() {
+  const p = pendingAdd;
+  if (!p) return;
+  pendingAdd = null;
+  if (p.error) showModalError(p.error);
+  else if (p.modal) { closeModal(); toast(t("sub_added"), "ok"); }
+}
+
 function startAddSub(url, name, modal) {
-  pendingAdd = { error: null, modal: !!modal };
+  const mine = pendingAdd = { error: null, modal: !!modal, count: realSubs(), sent: false };
   act("add_sub", { url, name }, { quiet: !!modal }).then(r => {
+    if (pendingAdd !== mine) return;  // окно уже закрыто (или открыто заново) — эту просьбу больше не ждём
     if (!r.ok) {
       if (modal) showModalError(r.error);
       pendingAdd = null;
-    } else if (modal) {
-      $("#mOk").disabled = true;
-      $("#mOk").textContent = t("loading");
+      return;
     }
+    mine.sent = true;
+    const ok = $("#mOk");
+    if (modal && ok) { ok.disabled = true; ok.textContent = t("loading"); }
+    if (S && !S.busy && realSubs() > mine.count) finishAdd();
+    else scheduleRefresh(300);
   });
 }
 
@@ -4672,12 +4712,7 @@ function connectEvents() {
           if (d.active) { const r = $("#nwRes"); if (r) r.innerHTML = nwResultHtml(); }
           else setTimeout(() => { if (nwModal && nwModal.waiting) { nwModal.waiting = false; drawNw(); } }, 1500);
         }
-        if (!d.active && pendingAdd) {
-          const p = pendingAdd;
-          pendingAdd = null;
-          if (p.error) showModalError(p.error);
-          else if (p.modal) { closeModal(); toast(t("sub_added"), "ok"); }
-        }
+        if (!d.active && pendingAdd) finishAdd();
         scheduleRefresh();
         break;
       case "conn":

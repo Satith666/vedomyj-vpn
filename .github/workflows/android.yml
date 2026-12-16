@@ -110,6 +110,13 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp tunnel/build/outputs/aar/tunnel-release.aar "$GITHUB_WORKSPACE/android/app/libs/awg-tunnel.aar"
 
+      # 1.40.1: библиотека — отдельным файлом, чтобы APK можно было собрать и на своём компьютере
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awg-tunnel
+          path: android/app/libs/awg-tunnel.aar
+          if-no-files-found: warn
+
       - name: Проверка библиотеки AmneziaWG
         run: |
           f=android/app/libs/awg-tunnel.aar

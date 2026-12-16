@@ -51,11 +51,13 @@ def usage_text(u: dict) -> str:
     parts = []
     if u.get("download") is not None or u.get("upload") is not None:
         used = (u.get("download") or 0) + (u.get("upload") or 0)
+        # 1.40.1: без лимита — так и пишем; срок дальше 10 лет — «бессрочно»
         parts.append(f"трафик: {human_bytes(used)} из {human_bytes(u['total'])}" if u.get("total")
-                     else f"трафик: {human_bytes(used)}")
+                     else f"трафик: {human_bytes(used)}, без лимита")
     if u.get("expire"):
         days = int((u["expire"] - time.time()) // 86400)
-        parts.append(f"до {time.strftime('%d.%m.%Y', time.localtime(u['expire']))} (осталось {max(days, 0)} дн.)")
+        parts.append("бессрочно" if days > 3650 else
+                     f"до {time.strftime('%d.%m.%Y', time.localtime(u['expire']))} (осталось {max(days, 0)} дн.)")
     return ", ".join(parts)
 
 

@@ -380,6 +380,8 @@ RULES: list[tuple[str, str]] = [
     (r"трафик: (.+?) из (.+?)(,|$)", r"traffic: \1 of \2\3"),
     (r"Трафик: (.+?) из (.+?)(,|$)", r"Traffic: \1 of \2\3"),
     (r"Трафик: ", "Traffic: "),
+    (r", без лимита", ", no limit"),
+    (r"бессрочно", "no end date"),
     (r"трафик: ", "traffic: "),
     (r"до (\S+) \(осталось (\d+) дн\.\)", r"until \1 (\2 days left)"),
     (r"Провайдер: ", "Provider: "),

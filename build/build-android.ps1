@@ -176,6 +176,24 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 & robocopy (Join-Path $root 'android') $work /MIR /XD keystore build .gradle libs .idea /XF local.properties /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw 'Не удалось скопировать папку android.' }
 $global:LASTEXITCODE = 0
+# 1.40.1: библиотеку туннеля AmneziaWG собирает только GitHub (ей нужен Linux). Без неё APK здесь не собрать —
+# говорим об этом сразу и понятно, а не ошибкой Gradle. Файл awg-tunnel.aar можно положить в «Загрузки».
+$awgLib = Join-Path $work 'app\libs\awg-tunnel.aar'
+if (-not (Test-Path $awgLib)) {
+    $found = $null
+    foreach ($c in @((Join-Path $root 'android\app\libs\awg-tunnel.aar'), (Join-Path $env:USERPROFILE 'Downloads\awg-tunnel.aar'))) {
+        if (Test-Path $c) { $found = $c; break }
+    }
+    if ($found) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $awgLib) | Out-Null
+        Copy-Item $found $awgLib -Force
+        Write-Host "  - Библиотека AmneziaWG: взял $found"
+    } else {
+        throw ('На этом компьютере APK не собрать: нет файла awg-tunnel.aar (библиотека AmneziaWG, её собирает GitHub). ' +
+               'Готовый APK лежит на GitHub: Actions - «Android APK» - последний запуск - внизу «Artifacts». ' +
+               'Чтобы собирать здесь, скачай там же архив «awg-tunnel», достань из него awg-tunnel.aar и положи в «Загрузки».')
+    }
+}
 $sdkEsc = $sdk.Replace('\', '\\').Replace(':', '\:')
 Set-Content -Path (Join-Path $work 'local.properties') -Value "sdk.dir=$sdkEsc" -Encoding ASCII
 # один и тот же ключ подписи для всех сборок: иначе новая версия не встанет поверх старой

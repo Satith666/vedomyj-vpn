@@ -54,12 +54,14 @@ public final class Subscription {
         if (up >= 0 || down >= 0) {
             long used = Math.max(up, 0) + Math.max(down, 0);
             parts.add(total > 0 ? Text.t("трафик: " + human(used) + " из " + human(total),
-                    "traffic: " + human(used) + " of " + human(total)) : Text.t("трафик: ", "traffic: ") + human(used));
+                    "traffic: " + human(used) + " of " + human(total))
+                    : Text.t("трафик: ", "traffic: ") + human(used) + Text.t(", без лимита", ", no limit"));
         }
         if (expire > 0) {
             long days = Math.max(0, (expire - System.currentTimeMillis() / 1000) / 86400);
             String date = new SimpleDateFormat("dd.MM.yyyy", Locale.US).format(new Date(expire * 1000));
-            parts.add(Text.t("до " + date + " (осталось " + days + " дн.)", "until " + date + " (" + days + " days left)"));
+            parts.add(days > 3650 ? Text.t("бессрочно", "no end date")
+                    : Text.t("до " + date + " (осталось " + days + " дн.)", "until " + date + " (" + days + " days left)"));
         }
         return String.join(", ", parts);
     }
