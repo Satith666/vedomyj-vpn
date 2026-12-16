@@ -398,7 +398,14 @@ def stage_battle(c: Collector, engine, with_services: bool = True) -> None:
             res = services.check_all({"direct": False, "vpn": srv_ports[0], "current": False})
             bad = [name for name, cols in res.items() if (cols.get("vpn") or {}).get("state") == services.BLOCKED]
             total = len(res)
-            if bad:
+            ru = {x["name"] for x in services.SERVICES if x.get("russian")}
+            if bad and all(b in ru for b in bad):
+                # 1.40.1: российские сайты и не должны открываться с зарубежного адреса — программа ведёт их напрямую
+                c.add("info", T(f"Через зарубежный сервер не открываются российские: {', '.join(bad)}",
+                                f"Russian services don't open via a foreign server: {', '.join(bad)}"),
+                      T("Так и должно быть — программа ведёт их напрямую, мимо VPN.",
+                        "That is expected — the program sends them directly, past the VPN."))
+            elif bad:
                 c.add("warn", T(f"Через лучший сервер не открываются: {', '.join(bad)}",
                                 f"Don't open via the best server: {', '.join(bad)}"),
                       T("Для них подойдёт «Свой маршрут → Через другой сервер».", "Use “Own route → Via another server” for them."))

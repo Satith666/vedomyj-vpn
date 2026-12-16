@@ -668,7 +668,8 @@ def check_warp_xray(paths: xray.Paths, acct: dict | None, app: dict | None = Non
         passed += got in ("on", "plus")
         if got in ("on", "plus"):
             working.append(p)
-        add("ok" if got in ("on", "plus") else "warn",
+        # 1.40.1: один не ответивший набор — не предупреждение: программа сама берёт рабочий (итог — строкой ниже)
+        add("ok" if got in ("on", "plus") else "info",
             T(f"WARP в ядре {p['label']} ({p['endpoint']}): ", f"WARP in the core {p['label']} ({p['endpoint']}): ") + got)
     add("ok" if passed else "error", T(f"WARP во встроенном ядре: работают {passed} из {len(warp.PRESETS)} наборов обманок",
                                        f"WARP in the built-in core: {passed} of {len(warp.PRESETS)} decoy sets work"))
@@ -1207,7 +1208,7 @@ def check_bypass() -> None:
             ms = int((time.monotonic() - t0) * 1000)
         finally:
             netutil.DOH_SERVERS = saved
-        add("ok" if got else "warn", T(f"Защищённый DNS {host}", f"Secure DNS {host}"),
+        add("ok" if got else "info", T(f"Защищённый DNS {host}", f"Secure DNS {host}"),
             T(f"отвечает, {ms} мс", f"answers, {ms} ms") if got else
             T("не отвечает — программа возьмёт другой", "no answer — the program uses another one"))
     netutil._DOH_CACHE.clear()
