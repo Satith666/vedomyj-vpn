@@ -2965,8 +2965,14 @@ public class CoreTest {
             check(!el.netId().equals(w1), "другой роутер — другая сеть");
             fl.net = Json.obj("kind", "cell");
             // сторож данных: уходит, а не приходит — проверка данных и лестница
+            waitIdle(el);  // 1.39.3: переход по памяти сети мог ещё идти — иначе выбор «Пустого» перебивался им
             el.select(empty.key());
             waitIdle(el);
+            for (int i = 0; i < 10 && !"Пустой".equals(currentName(el)); i++) {
+                Thread.sleep(300);
+                el.select(empty.key());
+                waitIdle(el);
+            }
             el.settings.put("selected", "");
             el.settings.put("autopilot", true); // выбор сервера в списке выключает автосмену («VPN-сервер»)
             check("Пустой".equals(currentName(el)), "снова на пустом: " + currentName(el));
