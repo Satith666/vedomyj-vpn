@@ -9169,14 +9169,21 @@ public final class Engine {
                 @Override
                 public void run() {
                     try {
+                        // 1.39.3: сначала — как узнаёт адреса само подключение (DNS Cloudflare/Google), и только потом
+                        // DNS провайдера: тот может отдавать адреса «своих» узлов YouTube, которые закрыты, — тогда
+                        // проверка врала «время вышло» у всех способов, хотя в работе адреса другие
                         List<Object> ips = new ArrayList<Object>();
-                        for (java.net.InetAddress a : java.net.InetAddress.getAllByName(h)) {
-                            if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && !a.isAnyLocalAddress()) {
-                                ips.add(a.getHostAddress());
-                            }
+                        try {
+                            ips.addAll(Http.dohResolve(h, 4000));
+                        } catch (Exception ignored) {
+                            // защищённый DNS недоступен — спросим телефон
                         }
                         if (ips.isEmpty()) {
-                            ips.addAll(Http.dohResolve(h, 5000));
+                            for (java.net.InetAddress a : java.net.InetAddress.getAllByName(h)) {
+                                if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && !a.isAnyLocalAddress()) {
+                                    ips.add(a.getHostAddress());
+                                }
+                            }
                         }
                         if (!ips.isEmpty()) {
                             out.put(h, ips);
