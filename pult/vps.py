@@ -647,7 +647,9 @@ PINWHY=""
 if [ "$PPORT" != "0" ]; then
   command -v openssl >/dev/null 2>&1 || { apt-get install -y -qq openssl >/dev/null 2>&1 || dnf install -y -q openssl >/dev/null 2>&1; }
   if [ ! -s "$D/pin.crt" ] || [ ! -s "$D/pin.key" ]; then
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 7300 -subj "/CN=enigma" \
+    # 1.39.5: a random name - a fixed one ("enigma") let a scanner find every server set up by the app
+    CNAME=$(openssl rand -hex 6 2>/dev/null); [ -n "$CNAME" ] || CNAME=srv
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 7300 -subj "/CN=$CNAME" \
       -addext "subjectAltName=IP:__HOSTRAW__" -keyout "$D/pin.key" -out "$D/pin.crt" >/dev/null 2>&1
     chmod 600 "$D/pin.key"
   fi

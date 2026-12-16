@@ -7100,6 +7100,38 @@ def t_zapret2_exclude_ips():
     check(dpi.exclude_ips_every_profile(args, set()) == args, "без адресов параметры изменились")
 
 
+@case("Zapret 1.39.5: в исключениях — адреса IPv6, свои серверы и входы своего протокола")
+def t_zapret_exclude_v6():
+    tmp = tempfile.mkdtemp()
+    e = None
+    try:
+        e = make_engine(tmp)
+        e._closing = True
+        e.startup()
+        e.add_servers("vless://74444444-4444-4444-8444-444444444444@45.11.22.33:443?security=reality&pbk=K&sni=a.com&type=tcp#A\n"
+                      "vless://74444444-4444-4444-8444-444444444444@[2a01:4f8:c0c:1::2]:443?security=reality&pbk=K&sni=a.com&type=tcp#A6\n"
+                      "vless://74444444-4444-4444-8444-444444444444@192.168.1.5:443?security=reality&pbk=K&sni=a.com&type=tcp#Home")
+        wait_idle(e)
+        e.settings["vps_hosts"] = [{"id": "x", "host": "45.11.22.34", "ip6": "2a01:4f8::9", "name": "Мой"}, "мусор"]
+        by = {x.name: x for x in e.servers}
+        e.current = by["A6"]   # подключены к запасному входу по IPv6
+        ips = e._vpn_server_ips()
+        check({"2a01:4f8:c0c:1::2", "45.11.22.34", "2a01:4f8::9"} <= ips, f"не все адреса в исключениях: {sorted(ips)}")
+        e.current = by["Home"]
+        check("192.168.1.5" not in e._vpn_server_ips(), "домашний адрес попал в исключения zapret")
+        e.current = by["A"]
+        ips = e._vpn_server_ips()
+        check("45.11.22.33" in ips, f"адрес текущего сервера не в исключениях: {sorted(ips)}")
+        out = dpi.exclude_ips_every_profile(["--filter-tcp=443", "--lua-desync=fake"], ips)
+        check(any(a.startswith("--ipset-exclude-ip=") and "2a01:4f8::9" in a and "45.11.22.33" in a for a in out),
+              f"адреса не дошли до параметров zapret2: {out}")
+        e.current = None
+    finally:
+        if e:
+            e.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("Падение движка TUN (1.36.3): одна запись, а не каждую секунду, пока занята другая задача")
 def t_tun_death_once():
     tmp = tempfile.mkdtemp()

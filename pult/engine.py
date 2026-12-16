@@ -4366,7 +4366,9 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
 
     def _vpn_server_ips(self, limit: int = 12) -> set[str]:
         """Адреса VPN-серверов, к которым программа подключается (текущий, лучшие из пула и свои), — чтобы zapret
-        их не трогал. Имена — через DNS (по 3 с на имя, параллельно)."""
+        их не трогал. Имена — через DNS (по 3 с на имя, параллельно).
+        1.39.5: и адреса IPv6 (раньше отбрасывались — запасной вход «· IPv6» своего сервера zapret «чинил»), все
+        входы своего протокола и адреса своих серверов из списка (даже если сервер сейчас не в лучших «Авто»)."""
         servers = []
         if self.current:
             servers.append(self.current)
@@ -4376,29 +4378,39 @@ class Engine(ladder.LadderMixin, amneziawg.AwgMixin, dispatcher.DispatcherMixin,
             pass
         # 1.39.3: и AmneziaWG/WARP (их нет в пуле «Авто») — чтобы zapret не трогал их UDP рядом с туннелем
         servers += [s for s in self.servers if s.engine == "awg"][:limit]
+        servers += [s for s in self.servers if dialect.is_vproto(s)][:limit * 2]
         ips, names = set(), set()
-        for srv in servers:
-            h = (srv.address or "").strip("[]")
-            if not h or srv.stub or is_private_host(h):
-                continue
-            if srv.pinned_ip:
-                ips.add(srv.pinned_ip)
+
+        def take(h: str) -> None:
+            h = (h or "").strip().strip("[]")
+            if not h or is_private_host(h):
+                return
             try:
-                ipaddress.ip_address(h)
-                ips.add(h)
+                ips.add(str(ipaddress.ip_address(h)))
             except ValueError:
                 names.add(h)
 
+        for srv in servers:
+            if srv.stub:
+                continue
+            if srv.pinned_ip:
+                take(srv.pinned_ip)
+            take(srv.address)
+        for h in self.settings.get("vps_hosts") or []:
+            if isinstance(h, dict):
+                take(str(h.get("host") or ""))
+                take(str(h.get("ip6") or ""))
+
         def look(h):
             try:
-                return {i[4][0] for i in socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM)}
+                return {i[4][0] for i in socket.getaddrinfo(h, None, 0, socket.SOCK_STREAM)}
             except (OSError, UnicodeError):
                 return set()
         if names:
             with ThreadPoolExecutor(max_workers=8) as pool:
-                for got in pool.map(look, sorted(names)):
-                    ips |= {ip for ip in got if not self._bogus_ip(ip)}
-        return {ip for ip in ips if ":" not in ip}
+                for got in pool.map(look, sorted(names)[:limit * 3]):
+                    ips |= {ip.split("%")[0] for ip in got if not self._bogus_ip(ip.split("%")[0])}
+        return {ip for ip in ips if not self._bogus_ip(ip)}
 
     def _zapret_exclude_update(self) -> None:
         """Подключились к серверу, которого нет в исключениях zapret, — дописать и перезапустить zapret."""

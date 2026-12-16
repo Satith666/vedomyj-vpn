@@ -5,13 +5,28 @@ plugins {
 // ---------- ядро Xray для Android (AndroidLibXrayLite) ----------
 // Скачивается при первой сборке в app/libs и заново — когда здесь меняется версия (coreTag).
 def coreTag = 'v26.12.11'  // 1.39.1: та же сборка Xray 26.11.9 (676eaf6), свежие зависимости
+// 1.39.5: контрольная сумма (SHA-256) файла libv2ray.aar этой версии. Меняешь coreTag — впиши сюда сумму нового файла
+// (sha256sum libv2ray.aar); с другой суммой сборка остановится: ядро не должно подмениться по дороге.
+def coreSha = '228e169a49c44a7f49474c8eff900201c035f2e1abe16088dfeeaee491544d20'
 def coreAar = file('libs/libv2ray.aar')
 def coreMark = file('libs/libv2ray.version')
+def sha256Of = { File f ->
+    def md = java.security.MessageDigest.getInstance('SHA-256')
+    f.withInputStream { input ->
+        byte[] buf = new byte[1 << 16]
+        int n
+        while ((n = input.read(buf)) > 0) md.update(buf, 0, n)
+    }
+    md.digest().collect { String.format('%02x', it) }.join()
+}
+if (coreAar.exists() && sha256Of(coreAar) != coreSha) {
+    println 'Enigma: libv2ray.aar не совпал с контрольной суммой — скачиваю заново'
+    coreAar.delete()
+}
 if (!coreAar.exists() || !coreMark.exists() || coreMark.text.trim() != coreTag) {
     coreAar.delete()
     coreAar.parentFile.mkdirs()
-    def urls = ["https://github.com/2dust/AndroidLibXrayLite/releases/download/${coreTag}/libv2ray.aar",
-                'https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar']
+    def urls = ["https://github.com/2dust/AndroidLibXrayLite/releases/download/${coreTag}/libv2ray.aar"]
     def done = false
     for (u in urls) {
         if (done) break
@@ -24,13 +39,17 @@ if (!coreAar.exists() || !coreMark.exists() || coreMark.text.trim() != coreTag) 
             def tmp = new File(coreAar.path + '.part')
             conn.inputStream.withStream { input -> tmp.withOutputStream { out -> out << input } }
             if (tmp.length() < 1000000) throw new GradleException('слишком маленький файл')
+            if (sha256Of(tmp) != coreSha) {
+                tmp.delete()
+                throw new GradleException('файл не совпал с контрольной суммой (coreSha)')
+            }
             tmp.renameTo(coreAar)
             done = true
         } catch (Exception e) {
             println "Enigma: не удалось (${e.message})"
         }
     }
-    if (!done) throw new GradleException('Не удалось скачать ядро Xray (libv2ray.aar). Проверь интернет или положи файл в app/libs вручную.')
+    if (!done) throw new GradleException('Не удалось скачать ядро Xray (libv2ray.aar) с верной контрольной суммой. Проверь интернет или положи файл версии ' + coreTag + ' в app/libs сам.')
     coreMark.text = coreTag
 }
 
@@ -72,8 +91,8 @@ android {
         applicationId 'com.vedomyj.vpn'
         minSdk 26
         targetSdk 35
-        versionCode 57
-        versionName '1.39.4'
+        versionCode 58
+        versionName '1.39.5'
     }
 
     signingConfigs {
