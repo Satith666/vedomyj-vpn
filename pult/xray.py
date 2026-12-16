@@ -111,12 +111,68 @@ def xray_zip_name() -> str:
     return "Xray-linux-arm64-v8a.zip" if machine in ("arm64", "aarch64") else "Xray-linux-64.zip"
 
 
+# 1.39.4: контрольные суммы ядра. Совместимая версия не меняется никогда — её суммы вписаны сюда (из файлов .dgst
+# выпуска на GitHub). У последней версии сумма берётся из файла .dgst того же выпуска.
+LEGACY_SHA256 = {
+    "Xray-windows-64.zip": "97f16a0701dbf931c9c4375399f8188e31615fdd5c863be5c612f946acd4dd01",
+    "Xray-windows-arm64-v8a.zip": "e9dbd1b54ebcd272691fc67535297315eda642905cf5a5076b495d857c480ecb",
+    "Xray-windows-32.zip": "99dc061d92790eef737821f221c3698b0b15367d17dce205a71f96c439c62293",
+    "Xray-linux-64.zip": "b3e5902d06d6282fe53cfa2fc426058b9aeaa429b2c812e20887cd47f26d08bf",
+    "Xray-linux-arm64-v8a.zip": "13a251379bea366c2cf10363ad71e75734193d401f26f518bf0c25e5c8f8c931",
+    "Xray-macos-64.zip": "e917da78383b631d2bc7f8d9412f619e648fc3cd73a5a0f62f031425e5330ff1",
+    "Xray-macos-arm64-v8a.zip": "5b63cf477b4281dc0d9d3af4d7b87391ab868a842b430e9ce8957ea0b60ecab7",
+}
+BAD_SUM = "скачанное ядро Xray не совпало с контрольной суммой — не ставлю, попробую позже"
+
+
+def parse_dgst(text: str) -> str:
+    """Сумма SHA-256 из файла .dgst выпуска Xray («SHA2-256= …»; в старых выпусках — «SHA256= …»)."""
+    m = re.search(r"^SHA2?-?256\s*=\s*([0-9a-fA-F]{64})\s*$", text or "", re.M)
+    return m.group(1).lower() if m else ""
+
+
+def file_sha256(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_dgst(url: str, proxy_port: int | None = None) -> str:
+    """Сумма архива из соседнего файла .dgst; "" — файл не скачался (тогда сверить не с чем)."""
+    try:
+        status, _, body = netutil.http_get(url + ".dgst", proxy_port=proxy_port, timeout=20, max_bytes=4096, doh=True)
+    except Exception:
+        return ""
+    return parse_dgst(body.decode("utf-8", "replace")) if status == 200 else ""
+
+
+def verify_zip(zip_path: str, url: str, proxy_port: int | None = None, want: str = "") -> None:
+    """Архив ядра совпадает с суммой (want — вписанная; иначе из .dgst выпуска). Не совпал — XrayError и архив
+    удаляется. Между двумя запросами мог выйти новый выпуск — тогда сумма берётся ещё раз."""
+    have = file_sha256(zip_path)
+    for _ in range(2):
+        expect = want or fetch_dgst(url, proxy_port)
+        if not expect or expect == have:
+            return
+        if want:
+            break
+    try:
+        os.remove(zip_path)
+    except OSError:
+        pass
+    raise XrayError(BAD_SUM)
+
+
 def download_xray(paths: Paths, proxy_port: int | None = None, progress=None, install: bool = True) -> str:
     """Скачивает последнюю версию ядра. install=False — оставить файл рядом (.new), чтобы поставить позже,
     когда ядро будет остановлено (работающий .exe в Windows заменить нельзя)."""
     url = "https://github.com/XTLS/Xray-core/releases/latest/download/" + xray_zip_name()
     zip_path = os.path.join(paths.data_dir, "xray_download.zip")
     netutil.download_file(url, zip_path, proxy_port=proxy_port, timeout=90, progress=progress)
+    verify_zip(zip_path, url, proxy_port)
     exe_name = os.path.basename(paths.xray)
     new_path = paths.xray + ".new"
     try:
@@ -150,6 +206,7 @@ def download_legacy_xray(paths: Paths, proxy_port: int | None = None) -> str:
     os.makedirs(paths.legacy_dir, exist_ok=True)
     zip_path = os.path.join(paths.data_dir, "xray_legacy.zip")
     netutil.download_file(url, zip_path, proxy_port=proxy_port, timeout=90)
+    verify_zip(zip_path, url, proxy_port, want=LEGACY_SHA256.get(xray_zip_name(), ""))
     exe_name = os.path.basename(paths.xray)
     try:
         with zipfile.ZipFile(zip_path) as zf:

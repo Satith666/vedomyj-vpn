@@ -613,7 +613,16 @@ final class AndroidPlatform implements Engine.Platform, Engine.ByeDpi, Engine.Aw
     @Override
     public void sshRun(String host, int port, String user, String password, String script, Engine.LineSink out,
                        Engine.Stop stop) throws Exception {
-        Ssh.run(host, port, user, password, script, out, stop);
+        Ssh.run(hostKeys(), host, port, user, password, script, out, stop);
+    }
+
+    private com.pultvpn.app.core.HostKeys hostKeys() {
+        return new com.pultvpn.app.core.HostKeys(new java.io.File(ctx.getFilesDir(), "ssh_hosts.json"));
+    }
+
+    @Override
+    public void sshForget(String host, int port) {
+        hostKeys().forget(host, port);
     }
 
     @Override

@@ -476,7 +476,22 @@ S["com.jcraft.jsch.Session"] = """public class Session {
   public void disconnect() {}
   public Channel openChannel(String type) throws JSchException { return null; }
 }"""
-S["com.jcraft.jsch.JSch"] = "public class JSch { public Session getSession(String user, String host, int port) throws JSchException { return null; } }"
+S["com.jcraft.jsch.JSch"] = """public class JSch {
+  public Session getSession(String user, String host, int port) throws JSchException { return null; }
+  public void setHostKeyRepository(HostKeyRepository r) {}
+}"""
+S["com.jcraft.jsch.UserInfo"] = "public interface UserInfo {}"
+S["com.jcraft.jsch.HostKey"] = "public class HostKey {}"
+S["com.jcraft.jsch.HostKeyRepository"] = """public interface HostKeyRepository {
+  int OK = 0; int NOT_INCLUDED = 1; int CHANGED = 2;
+  int check(String host, byte[] key);
+  void add(HostKey hostkey, UserInfo ui);
+  void remove(String host, String type);
+  void remove(String host, String type, byte[] key);
+  String getKnownHostsRepositoryID();
+  HostKey[] getHostKey();
+  HostKey[] getHostKey(String host, String type);
+}"""
 S["android.os.Parcelable"] = "public interface Parcelable {}"
 S["android.net.TrafficStats"] = """public class TrafficStats {
   public static long getUidRxBytes(int uid) { return 0; }

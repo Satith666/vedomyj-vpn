@@ -4055,9 +4055,18 @@ def t_zapret2():
         # помощник с правами администратора: winws2 — только со скриптами lua из папки сборки
         from pult import admin_helper
         h = admin_helper.Helper.__new__(admin_helper.Helper)
-        h.allowed = {"winws2": admin_helper._norm(paths.winws2)}
-        h.data_dir = tmp
+        h.allowed = {"winws2": admin_helper._norm(paths.winws2), "winws": admin_helper._norm(paths.winws1)}
+        h.src = {}
+        h.data_dir = os.path.join(tmp, "data")
         own = os.path.join(paths.zapret_dir, "lua", "blobs.lua")
+        # 1.39.4: строгая проверка параметров не ломает настоящие стратегии сборок (2.0 и прежней)
+        err = h._check_args("winws2", st[0]["args"], os.path.dirname(paths.winws2))
+        check(err == "", f"стратегия сборки 2.0 не прошла проверку помощника: {err}")
+        old_args = dpi.parse_strategy(SAMPLE_BAT, paths.zapret_dir + os.sep) or []
+        err = h._check_args("winws", old_args, os.path.dirname(paths.winws1))
+        check(old_args and err == "", f"стратегия прежней сборки не прошла проверку помощника: {err}")
+        extra = dpi.exclude_ips_every_profile(st[0]["args"], ["203.0.113.5"])
+        check(h._check_args("winws2", extra, os.path.dirname(paths.winws2)) == "", "исключения адресов VPN не прошли проверку")
         check(h._check_args("winws2", ["--wf-tcp-out=443", f"--lua-init=@{own}"]) == ""
               and h._check_args("winws2", ["--lua-init=@" + os.path.join(tmp, "evil.lua")]) != ""
               and h._check_args("winws2", ["--debug=1"]) != "",
@@ -7138,6 +7147,147 @@ def t_tun_death_once():
         if e:
             e.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("Ядро Xray 1.39.4: сверка контрольной суммы скачанного архива")
+def t_xray_sum():
+    import hashlib
+    with tempfile.TemporaryDirectory() as tmp:
+        z = os.path.join(tmp, "x.zip")
+        with open(z, "wb") as f:
+            f.write(b"core")
+        good = hashlib.sha256(b"core").hexdigest()
+        dgst = f"MD5= 00\nSHA1= 11\nSHA2-256= {good}\nSHA2-512= {'a' * 128}\n"
+        check(xray.parse_dgst(dgst) == good and xray.parse_dgst("SHA256= " + good.upper()) == good
+              and xray.parse_dgst("SHA2-512= " + "a" * 128) == "" and xray.parse_dgst("") == "", "разбор файла .dgst")
+        check(all(re.fullmatch(r"[0-9a-f]{64}", v) for v in xray.LEGACY_SHA256.values())
+              and "Xray-windows-64.zip" in xray.LEGACY_SHA256, "вписанные суммы совместимого ядра")
+        old = netutil.http_get
+        calls = []
+        try:
+            def fake(url, **kw):
+                calls.append(url)
+                return fake.answer
+            netutil.http_get = fake
+            fake.answer = (200, {}, dgst.encode())
+            xray.verify_zip(z, "https://example.invalid/x.zip")
+            check(calls == ["https://example.invalid/x.zip.dgst"] and os.path.isfile(z), "верная сумма не принята")
+            fake.answer = (404, {}, b"")
+            xray.verify_zip(z, "https://example.invalid/x.zip")   # сверить не с чем — как раньше
+            check(os.path.isfile(z), "без файла .dgst архив должен остаться")
+            fake.answer = (200, {}, dgst.replace(good, "0" * 64).encode())
+            try:
+                xray.verify_zip(z, "https://example.invalid/x.zip")
+                check(False, "архив с чужой суммой принят")
+            except xray.XrayError as exc:
+                check("контрольной суммой" in str(exc) and not os.path.exists(z), "чужой архив не удалён")
+            with open(z, "wb") as f:
+                f.write(b"core")
+            calls.clear()
+            try:
+                xray.verify_zip(z, "https://example.invalid/x.zip", want="1" * 64)
+                check(False, "совместимое ядро с чужой суммой принято")
+            except xray.XrayError:
+                check(calls == [], "вписанная сумма не должна ходить в сеть")
+            with open(z, "wb") as f:
+                f.write(b"core")
+            xray.verify_zip(z, "https://example.invalid/x.zip", want=good)
+        finally:
+            netutil.http_get = old
+
+
+@case("Помощник администратора 1.39.4: zapret не пишет файлы, файлы только свои, ядро — с проверенной копии конфига")
+def t_helper_strict():
+    from pult import admin_helper as ah
+    with tempfile.TemporaryDirectory() as tmp:
+        bin_dir = os.path.join(tmp, "app", "bin")
+        zap = os.path.join(bin_dir, "zapret")
+        data = os.path.join(tmp, "app", "data")
+        for rel in ("xray.exe", "zapret/bin/winws.exe", "zapret/bin/winws2.exe", "zapret/lists/list-general.txt",
+                    "zapret/bin/quic_initial.bin", "zapret/general.bat"):
+            path = os.path.join(bin_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('--lua-desync=luaexec:code="desync.rnd=brandom(8)" ^\n' if rel.endswith(".bat") else rel)
+        os.makedirs(data)
+        allowed = {"xray": os.path.join(bin_dir, "xray.exe"), "winws": os.path.join(zap, "bin", "winws.exe"),
+                   "winws2": os.path.join(zap, "bin", "winws2.exe")}
+        h = ah.Helper("t", allowed, 0, data)
+        cwd = os.path.join(zap, "bin")
+        lists = os.path.join(zap, "lists", "list-general.txt")
+        good = ["--wf-tcp=80,443", "--wf-udp=443,50000-50100", "--filter-tcp=443", "--hostlist=" + lists,
+                "--ipset-exclude=" + os.path.join(zap, "lists", "ipset-exclude.txt"), "--dpi-desync=fake,multisplit",
+                "--dpi-desync-fake-quic=" + os.path.join(zap, "bin", "quic_initial.bin"), "--dpi-desync-fake-tls=0x1603",
+                "--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com", "--new", "--wf-iface=12",
+                "--hostlist-auto-fail-threshold=3", "--dpi-desync-split-seqovl-pattern=quic_initial.bin",
+                "--ipset=" + os.path.join(data, "dpi", "own.txt")]
+        check(h._check_args("winws", good, cwd) == "", f"обычные параметры zapret не приняты: {h._check_args('winws', good, cwd)}")
+        outside = os.path.join(tmp, "elsewhere", "x.txt")
+        for bad, what in (
+                ("--debug=@" + os.path.join(data, "d.log"), "журнал в файл"),
+                ("--DEBUG=1", "журнал (другой регистр)"),
+                ("--wf-save=" + outside, "сохранение фильтра в файл"),
+                ("--hostlist-auto=" + lists, "автосписок (запись в файл)"),
+                ("--hostlist-auto-debug=" + outside, "журнал автосписка"),
+                ("--writeable=" + outside, "папка для записи из lua"),
+                ("@" + os.path.join(data, "opts.txt"), "файл с параметрами"),
+                ("$" + os.path.join(data, "opts.txt"), "файл с параметрами ($)"),
+                ("--hostlist=" + outside, "список вне программы"),
+                ("--wf-raw=@" + outside, "фильтр из файла вне программы"),
+                ("--blob=x:@" + outside, "файл-обманка вне программы"),
+                ("--hostlist=" + os.path.join("..", "..", "..", "..", "elsewhere", "x.txt"), "путь с «..»"),
+                ("--dpi-desync-fake-tls=C:\\Windows\\win.ini", "файл Windows"),
+        ):
+            for kind in ("winws", "winws2"):
+                check(h._check_args(kind, ["--wf-tcp=443", bad], cwd) != "", f"{kind}: принят параметр — {what}")
+        check(ah.winws_path("--blob=quic:+5@C:\\z\\f.bin") == "C:\\z\\f.bin" and ah.winws_path("--wf-tcp=80,443") == ""
+              and ah.winws_path("--filter-l7=discord,stun") == "" and ah.winws_flag("--WF-Save=x") == "--wf-save",
+              "разбор параметров zapret")
+        # код lua прямо в параметре: при запуске без окна Windows — только тот, что есть в сборке
+        dst = os.path.join(tmp, "pf", "VEDOMYJ", "Helper", "bin", "zapret")
+        os.makedirs(os.path.join(dst, "bin"))
+        with open(os.path.join(dst, "general.bat"), "w", encoding="utf-8") as f:
+            f.write('--lua-desync=luaexec:code="desync.rnd=brandom(8)" ^\n')
+        ht = ah.Helper("t", {"winws2": os.path.join(dst, "bin", "winws2.exe")}, 0, data, src={"winws2": allowed["winws2"]})
+        check(ht._check_args("winws2", ["--lua-desync=luaexec:code=desync.rnd=brandom(8)"], cwd) == "",
+              "код lua из сборки (без кавычек после разбора .bat) не принят")
+        check(ht._check_args("winws2", ["--lua-desync=fake:blob=fake_default_tls:repeats=6"], cwd) == "", "обычная стратегия lua не принята")
+        check(ht._check_args("winws2", ["--lua-desync=luaexec:code=io.open('C:/x','w')"], cwd) != "", "чужой код lua принят без окна Windows")
+        check(ht._check_args("winws2", ["--hostlist=" + lists], cwd) == "", "списки сборки (лежат у программы) не приняты в режиме задачи")
+        # конфиг ядра: проверяется и запускается одна и та же копия в папке администратора
+        run = os.path.join(tmp, "pf", "VEDOMYJ", "Run")
+        h.run_dir, h.secure_dir = (lambda: run), (lambda folder: os.makedirs(folder, exist_ok=True) or True)
+        cfg = os.path.join(data, "run.json")
+        with open(cfg, "w", encoding="utf-8") as f:
+            json.dump({"log": {"error": os.path.join(data, "e.log")}, "inbounds": []}, f)
+        args, err = h._freeze_config("main", "xray", ["run", "-c", cfg])
+        check(err == "" and ah._inside(args[2], run) and args[2].endswith(".json")
+              and open(args[2], encoding="utf-8").read() == open(cfg, encoding="utf-8").read(), f"копия конфига: {err} {args}")
+        with open(cfg, "w", encoding="utf-8") as f:   # подмена после проверки — ядро её уже не увидит
+            json.dump({"log": {"error": os.path.join(tmp, "elsewhere", "pwn.log")}}, f)
+        check("e.log" in open(args[2], encoding="utf-8").read(), "копия изменилась вслед за исходным файлом")
+        check(h._check_args("xray", args, "", args[2]) == "" and h._check_args("xray", args) != "",
+              "копия принимается только как только что проверенная")
+        check("журнал" in h._freeze_config("main", "xray", ["run", "-c", cfg])[1], "конфиг с журналом вне программы принят")
+        check(h._freeze_config("main", "xray", ["run", "-c", os.path.join(tmp, "elsewhere.json")])[1] != ""
+              and h._freeze_config("main", "xray", ["run", "-config", cfg])[1] != "", "чужой конфиг или параметры приняты")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write("[1, 2]")
+        check(h._freeze_config("main", "xray", ["run", "-c", cfg])[1] != "", "конфиг-не-словарь принят")
+        # копия убирается при остановке; остатки — при запуске помощника
+        h.frozen["main"] = args[2]
+        h.stop("main")
+        check(not os.path.exists(args[2]), "копия конфига осталась после остановки")
+        with open(os.path.join(run, "old-xray-1-2.json"), "w") as f:
+            f.write("{}")
+        ah.clean_run_dir(run)
+        check(os.listdir(run) == [], "остатки копий не убраны")
+        # нет папки администратора (не Windows, нет прав) — как раньше, с исходного файла
+        h.secure_dir = lambda folder: False
+        with open(cfg, "w", encoding="utf-8") as f:
+            json.dump({"inbounds": []}, f)
+        args, err = h._freeze_config("main", "xray", ["run", "-c", cfg])
+        check(err == "" and args[2] == cfg, "без папки администратора ядро должно запускаться с исходного файла")
 
 
 @case("Разрешение Windows один раз (1.36.3): копия помощника, задача Планировщика, проверки")

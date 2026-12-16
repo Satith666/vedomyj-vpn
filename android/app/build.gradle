@@ -72,8 +72,8 @@ android {
         applicationId 'com.vedomyj.vpn'
         minSdk 26
         targetSdk 35
-        versionCode 56
-        versionName '1.39.3'
+        versionCode 57
+        versionName '1.39.4'
     }
 
     signingConfigs {

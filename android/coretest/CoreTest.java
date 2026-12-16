@@ -407,6 +407,12 @@ public class CoreTest {
         static final String FRIEND = "7e57f00d-1b2c-4d5e-8f90-1234567890ab";
         static final String AWG_SPUB = "qgIEo+uU039puNbXT/0Dp83v1gKwmUMtxRlqB1VdrX4=";
 
+        String sshForgot = "";
+
+        public void sshForget(String host, int port) {
+            sshForgot = host + ":" + port;
+        }
+
         public void sshRun(String host, int port, String user, String password, String script, Engine.LineSink out,
                            Engine.Stop stop) throws Exception {
             check(script.contains("PULT_RESULT"), "скрипт установки передаётся на сервер");
@@ -1274,6 +1280,27 @@ public class CoreTest {
             check(!Json.write(e.settings).contains("secret"), "пароль не сохранён");
             e.vpsForget(id);
             check(Json.list(e.state(), "vps").isEmpty(), "сервер убирается из приложения");
+            check(fake.sshForgot.endsWith(":22") && fake.sshForgot.length() > 3, "ключ SSH убранного сервера забыт: " + fake.sshForgot);
+        });
+        test("SSH 1.39.4: ключ сервера запоминается, подменённый — отказ, убранный сервер забывается", () -> {
+            File f = new File(tmpDir(), "ssh_hosts.json");
+            HostKeys k = new HostKeys(f);
+            byte[] a = "key-a".getBytes("UTF-8"), b = "key-b".getBytes("UTF-8");
+            check(HostKeys.name("Example.NET", 22).equals("example.net") && HostKeys.name("203.0.113.5", 2222).equals("[203.0.113.5]:2222"),
+                    "имя сервера в памяти");
+            check(HostKeys.fingerprint(a).matches("[0-9a-f]{64}") && !HostKeys.fingerprint(a).equals(HostKeys.fingerprint(b))
+                    && HostKeys.fingerprint("abc".getBytes("UTF-8")).startsWith("ba7816bf8f01cfea"),
+                    "отпечаток ключа");
+            String n = HostKeys.name("203.0.113.5", 22);
+            check(HostKeys.NEW.equals(k.check(n, a)), "новый сервер запоминается");
+            check(HostKeys.SAME.equals(new HostKeys(f).check(n, a)), "тот же ключ после перезапуска приложения");
+            check(HostKeys.CHANGED.equals(k.check(n, b)) && HostKeys.CHANGED.equals(k.check(n, b)), "другой ключ — отказ, и память не меняется");
+            check(HostKeys.SAME.equals(k.check(n, a)), "прежний ключ по-прежнему принимается");
+            check(HostKeys.NEW.equals(k.check(HostKeys.name("203.0.113.5", 2222), b)), "другой порт — другой сервер");
+            k.forget("203.0.113.5", 22);
+            check(HostKeys.NEW.equals(k.check(n, b)), "после «убрать сервер» ключ запоминается заново");
+            Files.write(f.toPath(), "мусор".getBytes("UTF-8"));
+            check(HostKeys.NEW.equals(k.check(n, a)), "испорченный файл памяти не роняет вход");
         });
 
         test("Свой сервер: AmneziaWG 2.0 (ключ телефона не уходит на сервер) и устройство для роутера", () -> {

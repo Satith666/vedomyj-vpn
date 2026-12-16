@@ -74,6 +74,9 @@ public final class Engine {
         void sshRun(String host, int port, String user, String password, String script, LineSink out, Stop stop)
                 throws Exception;
 
+        /** 1.39.4: сервер убрали из списка — забыть запомненный ключ SSH (сервер могли переустановить). */
+        void sshForget(String host, int port);
+
         /** Состояние изменилось: обновить уведомление и т.п. */
         void changed();
     }
@@ -7379,14 +7382,22 @@ public final class Engine {
 
     /** Убрать сервер из списка (на самом сервере ничего не меняется). */
     public void vpsForget(String id) {
-        vpsFind(id);
+        Map<String, Object> gone = vpsFind(id);
+        String goneHost = Json.str(gone, "host");
+        boolean shared = false;
         synchronized (lock) {
             Iterator<Object> it = vpsHosts().iterator();
             while (it.hasNext()) {
-                if (id.equals(Json.str(Json.map(it.next()), "id"))) {
+                Map<String, Object> x = Json.map(it.next());
+                if (id.equals(Json.str(x, "id"))) {
                     it.remove();
+                } else if (goneHost.equals(Json.str(x, "host"))) {
+                    shared = true;
                 }
             }
+        }
+        if (!shared && !goneHost.isEmpty()) {
+            p.sshForget(goneHost, (int) Json.num(gone, "port", 22));  // как на компьютере: сервер могли переустановить
         }
         saveSettings();
         changed();

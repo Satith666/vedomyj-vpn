@@ -75,6 +75,7 @@ def _inside(path: str, folder: str) -> bool:
 AWG_NAME = re.compile(r"^[A-Za-z0-9_=+.-]{1,32}$")
 AWG_SCRIPT_KEYS = {"preup", "postup", "predown", "postdown"}  # команды в конфиге WireGuard — с правами администратора нельзя
 AWG_CONF_MAX = 65536
+CONFIG_MAX = 8 * 1024 * 1024   # конфиг ядра: больше не бывает (сотни серверов — сотни килобайт)
 
 
 # 1.30 «Своя Амнезия»: движок AmneziaWG без установки отдельной программы. Официальный установщик Amnezia
@@ -220,6 +221,40 @@ def msiexec_unpack(msi: str, target: str, timeout: float) -> int:
 TASK_NAME = "VedomyjVPN Helper"
 TRUST_MANIFEST = "manifest.json"
 TRUST_SKIP_DIRS = {"lists", "__pycache__"}   # списки zapret — данные, их программа меняет сама; остаются на месте
+
+
+def run_dir() -> str:
+    """1.39.4: папка для копий конфигов ядра, запущенного с правами администратора (пишет только администратор)."""
+    root = _program_files() if IS_WINDOWS else ""
+    return os.path.join(root, "VEDOMYJ", "Run") if root else ""
+
+
+def clean_run_dir(folder: str) -> None:
+    """Копии конфигов, оставшиеся от прошлого запуска (программа упала, компьютер выключили)."""
+    if not folder or not os.path.isdir(folder):
+        return
+    for name in os.listdir(folder):
+        if name.endswith((".json", ".tmp")):
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
+
+
+def secure_dir(folder: str) -> bool:
+    """Создать папку и оставить доступ только администраторам и системе: в копии конфига — ключи серверов,
+    другим пользователям компьютера их видеть незачем. False — не вышло (тогда папкой не пользуемся)."""
+    if not IS_WINDOWS:
+        return False
+    icacls = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "icacls.exe")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        r = subprocess.run([icacls, folder, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+                            "/grant:r", "*S-1-5-18:(OI)(CI)F"], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=20, creationflags=0x08000000)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
 
 
 def trust_dir() -> str:
@@ -392,6 +427,31 @@ def dns_commands(args: list) -> list[list[str]] | None:
     return cmds
 
 
+# 1.39.4: параметры zapret, которые пишут файлы (журнал, сохранённый фильтр, «автосписок», папка для записи из lua).
+# С правами администратора это запись в любое место компьютера, поэтому они не принимаются никогда.
+WINWS_WRITE_FLAGS = ("--debug", "--wf-save", "--hostlist-auto", "--hostlist-auto-debug", "--pidfile", "--writeable",
+                     "--chdir", "--daemon")
+_ABS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/])")
+
+
+def winws_flag(arg: str) -> str:
+    """Имя параметра zapret без значения, строчными: «--WF-Save=x» → «--wf-save»."""
+    return arg.split("=", 1)[0].strip().lower()
+
+
+def winws_path(arg: str) -> str:
+    """Путь к файлу в параметре zapret или "" (значение — не файл). Файл — после «@» (--wf-raw=@файл,
+    --blob=имя:@файл) или всё значение, если оно похоже на путь (--hostlist=C:\\…\\list.txt)."""
+    if "=" not in arg:
+        return ""
+    value = arg.split("=", 1)[1].strip().strip('"')
+    if "@" in value:
+        value = value.split("@", 1)[1].strip().strip('"')
+    if _ABS_PATH.match(value) or ".." in re.split(r"[\\/]", value):
+        return value
+    return ""
+
+
 T2P_FLAGS_WITH_VALUE = {"--proxy", "--dns", "--tun", "--bypass", "--verbosity", "-v"}
 T2P_FLAGS = {"--setup", "--ipv6-enabled", "--exit-on-fatal-error"}
 
@@ -423,17 +483,30 @@ class Helper:
         self.msiexec_unpack = msiexec_unpack
         self.list_processes = list_processes
         self.kill_pid = kill_pid
+        self.run_dir = run_dir
+        self.secure_dir = secure_dir
+        self.frozen: dict[str, str] = {}   # имя процесса → копия его конфига (убирается при остановке)
 
     # ---------- проверка параметров ----------
 
-    def _check_config(self, path: str, kind: str) -> str:
-        """Конфиг ядра читается помощником сам: пути журналов — только в папке data программы."""
-        if not _inside(path, self.data_dir) or not os.path.isfile(path):
-            return "конфиг вне папки программы"
+    def _check_config(self, path: str, kind: str, raw: bytes | None = None) -> str:
+        """Конфиг ядра читается помощником сам: пути журналов — только в папке data программы.
+        raw — уже прочитанный текст конфига (1.39.4: проверяется ровно то, что потом запустится)."""
+        if raw is None:
+            if not _inside(path, self.data_dir) or not os.path.isfile(path):
+                return "конфиг вне папки программы"
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read(CONFIG_MAX + 1)
+            except OSError:
+                return "конфиг не читается"
+        if len(raw) > CONFIG_MAX:
+            return "конфиг слишком большой"
         try:
-            with open(path, encoding="utf-8") as f:
-                cfg = json.load(f)
-        except (OSError, ValueError):
+            cfg = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return "конфиг не читается"
+        if not isinstance(cfg, dict):
             return "конфиг не читается"
         log = cfg.get("log") if isinstance(cfg.get("log"), dict) else {}
         bad = self._config_paths(cfg, kind)
@@ -448,6 +521,40 @@ class Helper:
             if log.get("output") or "experimental" in cfg:
                 return "лишние параметры в конфиге"
         return ""
+
+    def _freeze_config(self, name: str, kind: str, args: list) -> tuple[list, str]:
+        """1.39.4: конфиг ядра лежит в папке программы, куда пишет любая программа этого пользователя, — между
+        проверкой и запуском его можно было подменить. Теперь он читается один раз, проверяется, и ядро запускается
+        с копии в папке, куда пишет только администратор (Program Files → VEDOMYJ → Run). Нет такой папки
+        (не Windows, нет прав) — как раньше, с исходного файла. → (параметры, ошибка)."""
+        if len(args) != 3 or args[0] != "run" or args[1] != "-c":
+            return args, "неверные параметры"
+        path = args[2]
+        if not _inside(path, self.data_dir) or not os.path.isfile(path) or os.path.islink(path):
+            return args, "конфиг вне папки программы"
+        try:
+            with open(path, "rb") as f:
+                raw = f.read(CONFIG_MAX + 1)
+        except OSError:
+            return args, "конфиг не читается"
+        error = self._check_config(path, kind, raw)
+        if error:
+            return args, error
+        folder = self.run_dir()
+        if not folder or not self.secure_dir(folder):
+            return args, ""
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", name)[:40] or "main"
+        # расширение .json — по нему ядро узнаёт формат; имя каждый раз новое (старую копию уберёт остановка)
+        target = os.path.join(folder, f"{safe}-{kind}-{os.getpid()}-{time.monotonic_ns()}.json")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            tmp = target + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            os.replace(tmp, target)
+        except OSError:
+            return args, ""
+        return [args[0], args[1], target], ""
 
     def _config_paths(self, cfg, kind: str) -> str:
         """1.38.2: ядро с правами администратора не должно читать файлы вне программы по указке конфига
@@ -473,12 +580,31 @@ class Helper:
                 return "путь к файлу в конфиге"
         return ""
 
-    def _check_args(self, kind: str, args: list) -> str:
+    def _check_args(self, kind: str, args: list, cwd: str = "", frozen: str = "") -> str:
         if not all(isinstance(a, str) for a in args):
             return "неверные параметры"
         if kind in ("winws", "winws2"):
-            if any(a.lower().startswith("--debug") for a in args):
-                return "неверные параметры"
+            # 1.39.4: только параметры вида «--имя[=значение]» (файл с параметрами «@файл» обошёл бы проверку),
+            # ничего, что пишет файлы, и файлы — только из сборки zapret или папки программы
+            roots = self._winws_roots(kind, cwd)
+            for a in args:
+                if not a.startswith("--") or winws_flag(a).startswith(WINWS_WRITE_FLAGS[0]) \
+                        or winws_flag(a) in WINWS_WRITE_FLAGS:
+                    return "неверные параметры"
+                low = a.lower()
+                if low.startswith(("--lua-init", "--lua-gc")):
+                    continue  # скрипты lua — отдельная, более строгая проверка ниже
+                if low.startswith("--lua-desync"):
+                    # код lua прямо в параметре (luaexec:code=…) при запуске без окна Windows — только если
+                    # ровно такой параметр есть в файлах самой сборки
+                    if self.src and "code=" in low and not self._lua_in_build(a.split("=", 1)[1], roots[0] if roots else ""):
+                        return "неверные параметры"
+                    continue
+                path = winws_path(a)
+                if path:
+                    full = path if _ABS_PATH.match(path) or not cwd else os.path.join(cwd, path)
+                    if not any(_inside(full, r) for r in roots):
+                        return "файл вне папки программы"
             if kind == "winws2":  # скрипты lua — только из папки самой сборки zapret (рядом с winws2.exe)
                 base = os.path.dirname(os.path.dirname(self.allowed["winws2"]))
                 for a in args:
@@ -498,6 +624,8 @@ class Helper:
         if kind in ("xray", "xray_legacy", "singbox"):
             if len(args) != 3 or args[0] != "run" or args[1] != "-c":
                 return "неверные параметры"
+            if frozen and _norm(args[2]) == _norm(frozen):
+                return ""  # копия в папке администратора: уже проверена в _freeze_config
             return self._check_config(args[2], kind)
         if kind == "tun2proxy":
             i = 0
@@ -513,6 +641,16 @@ class Helper:
                     return "неверные параметры"
             return ""
         return "запрещённая программа"
+
+    def _winws_roots(self, kind: str, cwd: str = "") -> list:
+        """Откуда zapret может читать файлы: своя сборка (и её место у программы — там списки), папка data."""
+        roots = []
+        for exe in (self.allowed.get(kind), self.src.get(kind)):
+            if exe:
+                roots.append(os.path.dirname(os.path.dirname(exe)))
+        if self.data_dir:
+            roots.append(self.data_dir)
+        return roots
 
     def _check_run(self, kind: str, args: list) -> str:
         """Разовые команды: клиент AmneziaWG («включить наш конфиг» или «выключить туннель») и DNS адаптера
@@ -746,13 +884,23 @@ class Helper:
             args = self._remap(kind, list(args))
             if kind in ("xray", "xray_legacy"):  # geoip.dat / geosite.dat — данные, лежат у программы
                 env = dict(os.environ, XRAY_LOCATION_ASSET=os.path.dirname(self.src[kind]))
-        error = self._check_args(kind, list(args))
+        frozen = ""
+        if kind in ("xray", "xray_legacy", "singbox"):
+            args, error = self._freeze_config(name, kind, list(args))
+            if error:
+                return {"ok": False, "error": error}
+            if not _inside(args[2], self.data_dir):
+                frozen = args[2]
+        error = self._check_args(kind, list(args), cwd, frozen)
         if error:
             return {"ok": False, "error": error}
         homes = [os.path.dirname(self.allowed[kind])] + ([os.path.dirname(self.src[kind])] if self.src.get(kind) else [])
         if cwd and not any(_inside(cwd, h) for h in homes):
             return {"ok": False, "error": "рабочая папка вне программы"}  # 1.38.2: не запускать из чужой папки
         self.stop(name)
+        if frozen:
+            with self.lock:
+                self.frozen[name] = frozen
         flags = 0x08000000 if IS_WINDOWS else 0  # без окна консоли
         try:
             proc = subprocess.Popen([exe] + list(args), cwd=cwd or None, stdin=subprocess.DEVNULL, env=env,
@@ -785,7 +933,12 @@ class Helper:
                         except OSError:
                             pass
             self._build_text = "\n".join(parts)
-        return code in self._build_text
+        if code in self._build_text:
+            return True
+        # кавычки внутри строки теряются при разборе .bat — сравниваем и без них
+        if not hasattr(self, "_build_plain"):
+            self._build_plain = self._build_text.replace('"', "")
+        return code.replace('"', "") in self._build_plain
 
     def _remap(self, kind: str, args: list) -> list:
         """Скрипты lua zapret2 (=@путь в сборке у программы) — из копии: код с правами администратора берётся только
@@ -892,12 +1045,18 @@ class Helper:
     def stop(self, name: str) -> dict:
         with self.lock:
             proc = self.procs.pop(name, None)
+            copy = self.frozen.pop(name, "")
         if proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        if copy:
+            try:
+                os.remove(copy)
+            except OSError:
+                pass
         return {"ok": True}
 
     def stop_all(self) -> None:
@@ -949,6 +1108,7 @@ def serve(helper: Helper, port_file: str) -> None:
         json.dump({"port": srv.getsockname()[1], "pid": os.getpid()}, f)
     os.replace(tmp, port_file)
     threading.Thread(target=helper.watchdog, daemon=True).start()
+    clean_run_dir(helper.run_dir())
     while not helper.stop_flag.is_set():
         try:
             conn, _ = srv.accept()

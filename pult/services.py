@@ -33,7 +33,10 @@ SERVICES: list[dict] = [
     {"name": "Twitch", "urls": ["https://www.twitch.tv/"], "domains": ["twitch.tv", "ttvnw.net", "jtvnw.net"]},
     {"name": "Spotify", "urls": ["https://open.spotify.com/"], "domains": ["spotify.com", "scdn.co"]},
     {"name": "Steam", "urls": ["https://store.steampowered.com/", "https://steamcommunity.com/"],
-     "domains": ["steampowered.com", "steamcommunity.com", "steamstatic.com"]},
+     # 1.39.4: ещё картинки и файлы людей, чат друзей, старые адреса картинок. Загрузка игр (steamcontent.com) —
+     # не здесь: она идёт напрямую (десятки гигабайт через VPN съели бы трафик подписки)
+     "domains": ["steampowered.com", "steamcommunity.com", "steamstatic.com", "steamusercontent.com", "steam-chat.com",
+                 "steamgames.com", "steamcdn-a.akamaihd.net"]},
     {"name": "Google", "urls": ["https://www.google.com/generate_204"], "domains": ["google.com"]},
     {"name": "Госуслуги", "urls": ["https://www.gosuslugi.ru/"], "russian": True, "domains": ["gosuslugi.ru"]},
     {"name": "Сбербанк", "urls": ["https://online.sberbank.ru/"], "russian": True,
