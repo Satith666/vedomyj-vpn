@@ -184,11 +184,16 @@ if (-not (Test-Path $awgLib)) {
     foreach ($c in @((Join-Path $root 'android\app\libs\awg-tunnel.aar'), (Join-Path $env:USERPROFILE 'Downloads\awg-tunnel.aar'))) {
         if (Test-Path $c) { $found = $c; break }
     }
+    New-Item -ItemType Directory -Force -Path (Split-Path $awgLib) | Out-Null
     if ($found) {
-        New-Item -ItemType Directory -Force -Path (Split-Path $awgLib) | Out-Null
         Copy-Item $found $awgLib -Force
         Write-Host "  - Библиотека AmneziaWG: взял $found"
     } else {
+        # 1.40.2: GitHub выкладывает её файлом в выпуск «build-deps» — скачиваем сами
+        Step 'Библиотека AmneziaWG'
+        try { Get-File @('https://github.com/Satith666/vedomyj-vpn/releases/download/build-deps/awg-tunnel.aar') $awgLib 200KB } catch { }
+    }
+    if (-not (Test-Path $awgLib)) {
         throw ('На этом компьютере APK не собрать: нет файла awg-tunnel.aar (библиотека AmneziaWG, её собирает GitHub). ' +
                'Готовый APK лежит на GitHub: Actions - «Android APK» - последний запуск - внизу «Artifacts». ' +
                'Чтобы собирать здесь, скачай там же архив «awg-tunnel», достань из него awg-tunnel.aar и положи в «Загрузки».')

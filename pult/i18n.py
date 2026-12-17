@@ -1796,6 +1796,8 @@ RULES: list[tuple[str, str]] = [
      "did not get administrator rights — click “Yes” in the Windows prompt when it appears"),
     (r"Windows не дала права администратора — zapret без них не работает",
      "Windows did not grant administrator rights — zapret doesn't work without them"),
+    # 1.40.2: та же фраза внутри других сообщений («Режим TUN … не включился: Windows не дала права…»)
+    (r"Windows не дала права администратора", "Windows did not grant administrator rights"),
     (r"ByeDPI ещё не скачан", "ByeDPI is not downloaded yet"),
     (r"zapret ещё не скачан", "zapret is not downloaded yet"),
     (r"ByeDPI не запустился: (.+)", r"ByeDPI did not start: \1"),

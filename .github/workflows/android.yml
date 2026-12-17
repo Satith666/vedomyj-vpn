@@ -209,3 +209,28 @@ jobs:
           name: VedomyjVPN-Android
           path: out/*.apk
           if-no-files-found: error
+
+  # 1.40.2: библиотека AmneziaWG — файлом в выпуске «build-deps» (не программа, только для сборки): тогда APK
+  # собирается и на своём компьютере — build-android.ps1 скачивает её сам. Только из main и не из «Выпуска».
+  publish-awg:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.workflow == 'Android APK'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: awg-tunnel
+          path: awg
+      - name: Файл в выпуск build-deps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          test -s awg/awg-tunnel.aar
+          gh release view build-deps --repo "$REPO" >/dev/null 2>&1 || gh release create build-deps --repo "$REPO" \
+            --prerelease --title "Файлы для сборки (не программа)" \
+            --notes "Библиотека AmneziaWG для сборки APK на своём компьютере. Саму программу здесь не ищи — она в Telegram-канале."
+          gh release upload build-deps awg/awg-tunnel.aar --repo "$REPO" --clobber

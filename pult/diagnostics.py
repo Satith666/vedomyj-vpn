@@ -182,9 +182,14 @@ def run(e, include_selftest: bool = True, stop=None, progress=None, app_running:
         r.warn(T("Подписок нет", "No subscriptions"), T("Добавь подписку на главной.", "Add a subscription on the home screen."))
     for meta in e.settings["subscriptions"]:
         name = e.sub_name(meta)
+        # 1.40.2: проверку запускают рядом с работающей программой — тогда подписку пробуем и через неё (её порт):
+        # сайт провайдера напрямую часто закрыт, а сама программа обновляет подписку через VPN
+        via = e.ports.get("health") if e.connected else None
+        if not via and app_running and not netutil.is_port_free(int(e.settings["http_port"])):
+            via = int(e.settings["http_port"])
         try:
             sub = subscription.fetch(meta["url"], meta.get("user_agent") or e.settings.get("user_agent", ""),
-                                     proxy_port=e.ports.get("health") if e.connected else None,
+                                     proxy_port=via,
                                      own_http_port=e.settings["http_port"], hwid=e.settings.get("hwid", ""), timeout=15)
             good = sum(1 for s in sub.servers if s.supported)
             if good:
@@ -193,7 +198,12 @@ def run(e, include_selftest: bool = True, stop=None, progress=None, app_running:
                 r.warn(T(f"Подписка «{name}»: нет рабочих серверов", f"Subscription “{name}”: no usable servers"),
                        i18n.tr("; ".join(sub.notices + sub.warnings)))
         except Exception as exc:
-            r.error(T(f"Подписка «{name}» не загружается", f"Subscription “{name}” does not load"), i18n.tr(str(exc)))
+            have = sum(1 for s in e.servers if s.sub_id == meta.get("id"))
+            if have:  # серверы от прошлого обновления на месте — программа работает, это не поломка
+                r.warn(T(f"Подписка «{name}» сейчас не обновляется (серверов в программе: {have})",
+                         f"Subscription “{name}” does not update right now (servers in the app: {have})"), i18n.tr(str(exc)))
+            else:
+                r.error(T(f"Подписка «{name}» не загружается", f"Subscription “{name}” does not load"), i18n.tr(str(exc)))
 
     # --- серверы ---
     if stopped():

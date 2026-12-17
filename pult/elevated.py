@@ -19,6 +19,22 @@ import time
 IS_WINDOWS = sys.platform == "win32"
 
 
+# 1.40.2: во время самопроверки («Полная проверка») права администратора не запрашиваются: раньше тесты на
+# обычном компьютере показывали окно Windows «Разрешить?» и могли запустить настоящего помощника. Там, где
+# программа уже запущена от администратора (проверка на GitHub), всё как было.
+NO_PROMPT = False
+
+
+def is_admin() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (OSError, AttributeError):
+        return False
+
+
 class AdminError(RuntimeError):
     """Windows не дала прав администратора."""
 
@@ -154,6 +170,8 @@ class AdminHelper:
         with self._lock:
             if self.alive():
                 return
+            if NO_PROMPT and IS_WINDOWS and not is_admin():
+                raise AdminError("Windows не дала права администратора")
             self.token = secrets.token_hex(16)
             port_file = os.path.join(self.data_dir, "admin_helper.json")
             try:

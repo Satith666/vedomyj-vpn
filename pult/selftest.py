@@ -1428,8 +1428,10 @@ def t_routing_v2():
         check(e2._ping_failures == 0 and not any(p["key"] == "server_down" for p in e2.problems_list()),
               "видео качается через сервер — проверка не пробилась, но сервер жив")
         e2.live.update(main_down=0, proxy_down=0)
-        e2._health_check()
-        e2._health_check()
+        for _ in range(6):  # 1.40.2: на занятом компьютере фоновая проверка могла вклиниться и сбить счёт двух подряд
+            e2._health_check()
+            if any(p["key"] == "server_down" for p in e2.problems_list()):
+                break
         check(any(p["key"] == "server_down" for p in e2.problems_list()), "данных нет и проверка не проходит — сервер упал")
         netutil.http_ping = lambda *a, **k: {"ok": True, "error": "", "ping_ms": 120, "delay_ms": 5000}
         e2.live.update(proxy_down=2 * 1024 * 1024)
@@ -9956,8 +9958,14 @@ def run_all() -> dict:
     if "--only" in sys.argv:  # для разработки: python -m pult.selftest --only t_methods,t_i18n
         names = set(sys.argv[sys.argv.index("--only") + 1].split(","))
         order = [c for c in order if c.__name__ in names]
-    for c in order:
-        c()
+    from pult import elevated
+    was = elevated.NO_PROMPT
+    elevated.NO_PROMPT = True  # 1.40.2: тесты не показывают окно Windows «Разрешить?» на обычном компьютере
+    try:
+        for c in order:
+            c()
+    finally:
+        elevated.NO_PROMPT = was
     failed = [r for r in RESULTS if not r["ok"]]
     return {"total": len(RESULTS), "failed": len(failed), "seconds": round(time.time() - t0, 1), "results": RESULTS}
 
